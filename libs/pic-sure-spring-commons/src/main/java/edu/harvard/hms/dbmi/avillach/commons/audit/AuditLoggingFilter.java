@@ -22,18 +22,18 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Base {@link OncePerRequestFilter} that maps each non-skipped request to an {@link AuditRoute} and emits an audit event through the
- * {@link LoggingClient}. Both the skip check and route matching use {@link RoutedRequestPath}, the decoded path a path-pattern router
+ * {@link LoggingClient}. Both the event-skip check and route matching use {@link RoutedRequestPath}, the decoded path a path-pattern router
  * matches, so an encoded spelling of a path is skipped or gets the same event type and action exactly as its plain spelling does; the
- * event's {@code url} stays the raw request URI. {@code shouldNotFilter} is deliberately {@code protected} and non-final so gateway
- * subclasses can widen the skip set for pass-through paths. Skipped paths and {@code OPTIONS} still run inside the filter, so a request
- * marked with {@link #AUDIT_REQUIRED_ATTRIBUTE} on its way through is audited anyway. <p> Each event reports {@code dest_ip} and {@code dest_port}, the configured
- * values when present and otherwise the request's local address and port. <p> {@code bytes} is the number of response body bytes written to
- * the response's output stream while the rest of the chain ran, before compression or chunk framing, counted by a
- * {@link ByteCountingResponseWrapper}. It is left unset when that count is not what the client received: after {@code sendError}, where the
- * container renders the body later, when the response's writer was used, since characters written to it are not counted, when the chain
- * exits by throwing, and when asynchronous processing has started and the body may still be being written. It is 0 for a {@code HEAD}
- * request, for a status that cannot carry a body (1xx, 204 and 304) and after a redirect, where the client receives no body whatever was
- * written, and 0 for a response with no body.
+ * event's {@code url} stays the raw request URI. Requests {@link #skipsEvent} matches still run inside the filter and emit nothing, unless
+ * the chain marks them with {@link #AUDIT_REQUIRED_ATTRIBUTE}; subclasses widen that skip set by overriding {@code skipsEvent}. Overriding
+ * the protected, non-final {@code shouldNotFilter} bypasses the filter outright, so such requests are never audited, marked or not. <p>
+ * Each event reports {@code dest_ip} and {@code dest_port}, the configured values when present and otherwise the request's local address
+ * and port. <p> {@code bytes} is the number of response body bytes written to the response's output stream while the rest of the chain ran,
+ * before compression or chunk framing, counted by a {@link ByteCountingResponseWrapper}. It is left unset when that count is not what the
+ * client received: after {@code sendError}, where the container renders the body later, when the response's writer was used, since
+ * characters written to it are not counted, when the chain exits by throwing, and when asynchronous processing has started and the body may
+ * still be being written. It is 0 for a {@code HEAD} request, for a status that cannot carry a body (1xx, 204 and 304) and after a
+ * redirect, where the client receives no body whatever was written, and 0 for a response with no body.
  */
 public class AuditLoggingFilter extends OncePerRequestFilter {
 
