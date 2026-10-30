@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,6 +50,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
     private final ClientTypeAllowlist clientTypes;
     private final String destIp;
     private final Integer destPort;
+    private final Predicate<String> forwardAuthorization;
 
     /**
      * Creates a filter that records the client-supplied {@code X-Client-Type} header as the audit event's {@code caller}.
@@ -96,6 +98,19 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
         String destIp, Integer destPort
     ) {
+        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, authorization -> true);
+    }
+
+    /**
+     * @param destIp as for the seven-argument constructor
+     * @param destPort as for the seven-argument constructor
+     * @param forwardAuthorization whether a request's {@code Authorization} value is passed on to the logging service, which reads user
+     *        claims from it; a rejected value is dropped and the event is sent without one
+     */
+    public AuditLoggingFilter(
+        LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
+        String destIp, Integer destPort, Predicate<String> forwardAuthorization
+    ) {
         this.client = client;
         this.routes = routes;
         this.audit = audit;
@@ -103,6 +118,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         this.clientTypes = clientTypes;
         this.destIp = destIp == null || destIp.isBlank() ? null : destIp;
         this.destPort = destPort;
+        this.forwardAuthorization = forwardAuthorization;
     }
 
     @Override
@@ -209,6 +225,9 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         LoggingEvent event = eventBuilder.build();
 
         String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && !forwardAuthorization.test(authHeader)) {
+            authHeader = null;
+        }
         if (authHeader != null || requestId != null) {
             client.send(event, authHeader, requestId);
         } else {
