@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Predicate;
 
 import org.slf4j.Logger;
@@ -118,7 +119,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         this.clientTypes = clientTypes;
         this.destIp = destIp == null || destIp.isBlank() ? null : destIp;
         this.destPort = destPort;
-        this.forwardAuthorization = forwardAuthorization;
+        this.forwardAuthorization = Objects.requireNonNull(forwardAuthorization, "forwardAuthorization");
     }
 
     @Override
