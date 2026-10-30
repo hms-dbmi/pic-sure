@@ -25,7 +25,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * {@link LoggingClient}. Both the skip check and route matching use {@link RoutedRequestPath}, the decoded path a path-pattern router
  * matches, so an encoded spelling of a path is skipped or gets the same event type and action exactly as its plain spelling does; the
  * event's {@code url} stays the raw request URI. {@code shouldNotFilter} is deliberately {@code protected} and non-final so gateway
- * subclasses can widen the skip set for pass-through paths. <p> Each event reports {@code dest_ip} and {@code dest_port}, the configured
+ * subclasses can widen the skip set for pass-through paths. Skipped paths and {@code OPTIONS} still run inside the filter, so a request
+ * marked with {@link #AUDIT_REQUIRED_ATTRIBUTE} on its way through is audited anyway. <p> Each event reports {@code dest_ip} and {@code dest_port}, the configured
  * values when present and otherwise the request's local address and port. <p> {@code bytes} is the number of response body bytes written to
  * the response's output stream while the rest of the chain ran, before compression or chunk framing, counted by a
  * {@link ByteCountingResponseWrapper}. It is left unset when that count is not what the client received: after {@code sendError}, where the
@@ -35,6 +36,9 @@ import jakarta.servlet.http.HttpServletResponse;
  * written, and 0 for a response with no body.
  */
 public class AuditLoggingFilter extends OncePerRequestFilter {
+
+    /** Request attribute that, when {@link Boolean#TRUE}, forces an event for a path or method this filter otherwise skips. */
+    public static final String AUDIT_REQUIRED_ATTRIBUTE = AuditLoggingFilter.class.getName() + ".required";
 
     private static final Logger logger = LoggerFactory.getLogger(AuditLoggingFilter.class);
 
@@ -103,9 +107,11 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        if (client == null || !client.isEnabled()) {
-            return true;
-        }
+        return client == null || !client.isEnabled();
+    }
+
+    /** Whether the request's event is dropped unless {@link #AUDIT_REQUIRED_ATTRIBUTE} is set. */
+    protected boolean skipsEvent(HttpServletRequest request) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
@@ -135,10 +141,12 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, countedResponse);
             chainReturned = true;
         } finally {
-            try {
-                emit(request, countedResponse, System.currentTimeMillis() - startTime, chainReturned);
-            } catch (Exception e) {
-                logger.warn("AuditLoggingFilter failed to log request", e);
+            if (!skipsEvent(request) || Boolean.TRUE.equals(request.getAttribute(AUDIT_REQUIRED_ATTRIBUTE))) {
+                try {
+                    emit(request, countedResponse, System.currentTimeMillis() - startTime, chainReturned);
+                } catch (Exception e) {
+                    logger.warn("AuditLoggingFilter failed to log request", e);
+                }
             }
         }
     }
