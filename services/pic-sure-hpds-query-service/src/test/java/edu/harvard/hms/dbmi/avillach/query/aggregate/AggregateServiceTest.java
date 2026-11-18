@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -167,14 +169,44 @@ class AggregateServiceTest {
         });
     }
 
-    @Test
-    void syncRefusesSampleWith400SampleDisabledWhenSamplingIsOff() {
+    @ParameterizedTest
+    @EnumSource(value = ResultType.class, names = {"COUNT", "CROSS_COUNT", "CATEGORICAL_CROSS_COUNT", "DATAFRAME"})
+    void syncRefusesSampleWith400BadRequest(ResultType type) {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         AggregateService svc = service(backend, new AggregateProperties());
 
-        assertRefused(() -> svc.querySync(sampleOf(ResultType.COUNT)), "sample_disabled");
+        assertRefused(() -> svc.querySync(sampleOf(type)), "bad_request");
 
         verifyNoInteractions(backend);
+    }
+
+    @Test
+    void syncRefusesSampleWhenObfuscationIsOff() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        AggregateProperties passthrough = new AggregateProperties();
+        passthrough.getObfuscation().setEnabled(false);
+        AggregateService svc = new AggregateService(
+            backend, obfuscation(), passthrough, mock(QueryService.class), new ConceptMetadataLookup(backend),
+            new StudyConsentPathProvider(backend), sampleRules
+        );
+
+        assertRefused(() -> svc.querySync(sampleOf(ResultType.DATAFRAME)), "bad_request");
+
+        verifyNoInteractions(backend);
+    }
+
+    @Test
+    void asyncOpenCrossCountSampleIsRefusedBeforeTheStudyConsentsLookup() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        QueryService queryService = mock(QueryService.class);
+        AggregateService svc = new AggregateService(
+            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend),
+            sampleRules
+        );
+
+        assertRefused(() -> svc.query(sampleOf(ResultType.CROSS_COUNT)), "bad_request");
+
+        verifyNoInteractions(backend, queryService);
     }
 
     @Test

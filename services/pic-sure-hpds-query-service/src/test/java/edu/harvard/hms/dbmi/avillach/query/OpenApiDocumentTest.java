@@ -205,7 +205,7 @@ class OpenApiDocumentTest {
             assertThat(operation.path("responses").path("409").path("description").asText()).as("GET %s 409", path)
                 .contains("`result_not_ready`", "ran it again", "Poll the status");
             assertThat(operation.path("responses").path("400").path("description").asText()).as("GET %s 400", path)
-                .contains("`sample_disabled`");
+                .isEqualTo("Unknown backend, or a query that failed and has no result.");
         }
     }
 
@@ -227,7 +227,7 @@ class OpenApiDocumentTest {
         assertThat(operation(document, "get", STATUS).path("description").asText())
             .contains("consents changed", "no longer holds the result", "run again", "keep polling");
         assertThat(operation(document, "get", STATUS).path("responses").path("400").path("description").asText())
-            .contains("Unknown backend", "`sample_disabled`");
+            .isEqualTo("Unknown backend.");
     }
 
     @Test
@@ -358,8 +358,9 @@ class OpenApiDocumentTest {
 
         for (JsonNode submit : List.of(operation(document, "post", QUERY), operation(authDocument, "post", "/hpds/auth/query"))) {
             assertThat(submit.path("responses").path("400").path("description").asText()).contains(
-                "a query with `sample` set to true while sample datasets are turned off (error type `sample_disabled`)",
-                "on a backend other than auth", "or with a result type other than DATAFRAME, DATAFRAME_PFB and DATAFRAME_TIMESERIES",
+                "a query with `sample` set to true on a backend other than auth",
+                "or with a result type other than DATAFRAME, DATAFRAME_PFB and DATAFRAME_TIMESERIES",
+                "or from a caller who is not a signed-in user (error type `sample_requires_owner`)",
                 "a query on auth with no `expectedResultType` that the caller has not run before",
                 "An expected result type is required for a query that has not run before"
             );
@@ -368,7 +369,7 @@ class OpenApiDocumentTest {
             assertThat(sync.path("responses").path("400").path("description").asText()).doesNotContain("has not run before");
             assertThat(sync.path("responses").path("400").path("description").asText()).contains(
                 "a result type not served inline", "a query with `sample` set to true, which this endpoint never runs",
-                "error type `sample_disabled` while sample datasets are turned off"
+                "error type `sample_requires_owner` from a caller who is not a signed-in user"
             );
         }
     }

@@ -131,8 +131,7 @@ class QueryServiceUnsettledRowTest {
         hpdsProperties.setAuthUrl("http://hpds/PIC-SURE");
         return new QueryService(
             operationsClient, hpds, new HpdsBackendSelector(hpdsProperties),
-            new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), true), new SampleRules(), rowLocks,
-            unsettledRows
+            new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), true), new SampleRules(), rowLocks, unsettledRows
         );
     }
 
