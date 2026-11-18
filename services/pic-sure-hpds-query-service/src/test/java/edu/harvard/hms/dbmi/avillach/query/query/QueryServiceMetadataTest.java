@@ -84,8 +84,8 @@ class QueryServiceMetadataTest {
     @BeforeEach
     void buildService() {
         service = new QueryService(
-            operationsClient, hpds, new HpdsBackendSelector(new HpdsProperties()), consentAuthorization,
-            new SampleRules(), new QueryRowLocks(new QueryRowLockProperties()), new UnsettledQueryRows()
+            operationsClient, hpds, new HpdsBackendSelector(new HpdsProperties()), consentAuthorization, new SampleRules(),
+            new QueryRowLocks(new QueryRowLockProperties()), new UnsettledQueryRows()
         );
     }
 
