@@ -148,16 +148,21 @@ class QueryServiceTest {
     }
 
     @Test
-    void createRefusesSampleBeforeConsentScopingWhenSamplingIsOff() {
+    void createRefusesSampleOnTheOpenBackend() {
+        assertRefusedBeforeAnyCall(() -> service.query("open", sampleRequest(ResultType.DATAFRAME)), "bad_request");
+    }
+
+    @Test
+    void createRefusesADataframeSampleFromACallerWithNoGatewayUser() {
         assertRefusedBeforeAnyCall(
-            () -> service.query("auth", sampleRequest(ResultType.DATAFRAME), "Bearer caller-token"), "sample_disabled"
+            () -> service.query("auth", sampleRequest(ResultType.DATAFRAME_PFB), "Bearer caller-token"), "sample_requires_owner"
         );
     }
 
     @Test
-    void syncRefusesSampleBeforeConsentScopingWhenSamplingIsOff() {
+    void syncRefusesSampleOnAResultTypeItServes() {
         assertRefusedBeforeAnyCall(
-            () -> service.querySync("auth", sampleRequest(ResultType.COUNT), null, "Bearer caller-token"), "sample_disabled"
+            () -> service.querySync("auth", sampleRequest(ResultType.COUNT), null, "Bearer caller-token"), "bad_request"
         );
     }
 
@@ -609,6 +614,20 @@ class QueryServiceTest {
         assertThat(saved.picsureId()).isEqualTo(QueryIdentity.idFor(ALICE, cohort()));
     }
 
+    @Test
+    void ownedSubmitKeepsSampleInTheIdTheHpdsQueryAndTheStoredBody() {
+        Query sample = new Query(List.of(), List.of(), null, List.of(), ResultType.DATAFRAME, null, null, true);
+        Query full = new Query(List.of(), List.of(), null, List.of(), ResultType.DATAFRAME, null, null, false);
+        callerHoldsConsents("phs001.c1");
+        hpdsAcceptsOwnedSubmits();
+
+        QueryStatus out = ownedService.query("auth", envelope(sample), TOKEN, user(ALICE));
+
+        assertThat(out.getPicsureResultId()).isEqualTo(QueryIdentity.idFor(ALICE, sample)).isNotEqualTo(QueryIdentity.idFor(ALICE, full));
+        assertThat(((Query) queriesSentToHpds.get(0)).sample()).isTrue();
+        assertThat(onlySave().query()).contains("\"sample\":true");
+    }
+
     private static Query cohortAs(ResultType type, boolean sample) {
         return new Query(List.of("\\demographics\\AGE\\"), List.of(), null, List.of(), type, null, null, sample);
     }
@@ -617,6 +636,22 @@ class QueryServiceTest {
         ArgumentCaptor<SaveQueryRequest> saved = ArgumentCaptor.forClass(SaveQueryRequest.class);
         verify(operationsClient, times(count)).save(saved.capture());
         return saved.getAllValues();
+    }
+
+    @Test
+    void firstSubmitSavesTheGeneralIdSampleAndResultType() {
+        Query pfbSample = cohortAs(ResultType.DATAFRAME_PFB, true);
+        callerHoldsConsents("phs001.c1");
+        hpdsAcceptsOwnedSubmits();
+
+        ownedService.query("auth", envelope(pfbSample), TOKEN, user(ALICE));
+
+        SaveQueryRequest saved = onlySave();
+        assertThat(saved.trigger()).isEqualTo("FIRST_SUBMIT");
+        assertThat(saved.picsureId()).isEqualTo(QueryIdentity.idFor(ALICE, pfbSample));
+        assertThat(saved.queryToVariantUuid()).isEqualTo(QueryIdentity.generalIdFor(ALICE, pfbSample)).isNotEqualTo(saved.picsureId());
+        assertThat(saved.sample()).isTrue();
+        assertThat(saved.resultType()).isEqualTo("DATAFRAME_PFB");
     }
 
     @Test
@@ -641,6 +676,24 @@ class QueryServiceTest {
         ownedService.query("auth", envelope(fromTheClient), TOKEN, user(ALICE));
 
         assertThat(onlySave().queryToVariantUuid()).isEqualTo(QueryIdentity.generalIdFor(ALICE, cohort()));
+    }
+
+    @Test
+    void sampleAndFullSubmitsShareAGeneralIdAndHaveDifferentRowIds() {
+        Query full = cohortAs(ResultType.DATAFRAME, false);
+        Query sample = cohortAs(ResultType.DATAFRAME, true);
+        callerHoldsConsents("phs001.c1");
+        hpdsAcceptsOwnedSubmits();
+
+        ownedService.query("auth", envelope(full), TOKEN, user(ALICE));
+        ownedService.query("auth", envelope(sample), TOKEN, user(ALICE));
+
+        List<SaveQueryRequest> saved = saves(2);
+        assertThat(saved).extracting(SaveQueryRequest::queryToVariantUuid).containsOnly(QueryIdentity.generalIdFor(ALICE, full));
+        assertThat(saved).extracting(SaveQueryRequest::picsureId)
+            .containsExactly(QueryIdentity.idFor(ALICE, full), QueryIdentity.idFor(ALICE, sample)).doesNotHaveDuplicates();
+        assertThat(saved).extracting(SaveQueryRequest::sample).containsExactly(false, true);
+        assertThat(saved).extracting(SaveQueryRequest::resultType).containsExactly("DATAFRAME", "DATAFRAME");
     }
 
     @Test
@@ -675,6 +728,27 @@ class QueryServiceTest {
     }
 
     @Test
+    void rerunSavesTheSameGeneralId() {
+        Query pfbSample = cohortAs(ResultType.DATAFRAME_PFB, true);
+        UUID id = QueryIdentity.idFor(ALICE, pfbSample);
+        callerHoldsConsents("phs001.c1");
+        hpdsAcceptsOwnedSubmits();
+
+        ownedService.query("auth", envelope(pfbSample), TOKEN, user(ALICE));
+        StoredQuery stored = rowOwnedByAlice(pfbSample, "AVAILABLE", BOTH_CONSENTS);
+        ownedService.queryStatus("auth", stored.picsureId(), TOKEN, user(ALICE));
+        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, "ERROR", ONE_CONSENT)));
+        ownedService.query("auth", envelope(pfbSample), TOKEN, user(ALICE));
+
+        List<SaveQueryRequest> saved = saves(3);
+        assertThat(saved).extracting(SaveQueryRequest::trigger).containsExactly("FIRST_SUBMIT", "CONSENT_CHANGE", "RESUBMIT");
+        assertThat(saved).extracting(SaveQueryRequest::picsureId).containsOnly(id);
+        assertThat(saved).extracting(SaveQueryRequest::queryToVariantUuid).containsOnly(QueryIdentity.generalIdFor(ALICE, pfbSample));
+        assertThat(saved).extracting(SaveQueryRequest::sample).containsOnly(true);
+        assertThat(saved).extracting(SaveQueryRequest::resultType).containsOnly("DATAFRAME_PFB");
+    }
+
+    @Test
     void ownerlessSubmitSavesNoGeneralId() {
         callerHoldsConsents("phs001.c1");
         when(hpds.query(any(HpdsTarget.class), any())).thenReturn(hpdsStatus("rr-legacy"));
@@ -684,6 +758,50 @@ class QueryServiceTest {
         ownedService.query("auth", envelope(cohortAs(ResultType.DATAFRAME_PFB, false)), TOKEN, notAUuid);
 
         assertSavedWithoutAnOwner("rr-legacy", ResultType.DATAFRAME_PFB);
+    }
+
+    /**
+     * An open-access grant on the auth backend reaches the query service with the gateway's {@code OPEN_ACCESS:<host>} marker as its user
+     * id and no Authorization header, and a signed-in caller from an older identity provider can carry an id that is not a UUID. Either can
+     * reach the path without an owner with a sample query that passes the other sample rules when PSAMA runs with
+     * {@code enable.public.access=true} and consent authorization is off. The submit is refused before HPDS runs anything or a row is
+     * saved, because the row could not record the sample.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"OPEN_ACCESS:picsure.example.org", "auth0|alice"})
+    void createRefusesASampleFromACallerWithNoOwnerOnTheAuthBackend(String userId) {
+        QueryService consentOff = new QueryService(
+            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), false), sampleRules,
+            rowLocks, unsettledRows
+        );
+        GatewayUser noOwner = new GatewayUser(userId, null, null, null, Set.of());
+
+        assertThatThrownBy(() -> consentOff.query("auth", envelope(cohortAs(ResultType.DATAFRAME, true)), null, noOwner))
+            .isInstanceOfSatisfying(PicsureException.class, refused -> {
+                assertThat(refused.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(refused.getErrorType()).isEqualTo("sample_requires_owner");
+                assertThat(refused.getMessage()).isEqualTo("Sample datasets are only available to a signed-in user");
+            });
+        verifyNoInteractions(hpds, operationsClient, psama);
+    }
+
+    @Test
+    void syncRefusesASampleFromAnOpenAccessGrantBeforeItReachesHpds() {
+        GatewayUser openAccessGrant = new GatewayUser("OPEN_ACCESS:picsure.example.org", null, null, null, Set.of());
+
+        assertRefusedBeforeAnyCall(
+            () -> service.querySync("auth", sampleRequest(ResultType.DATAFRAME), null, null, openAccessGrant), "sample_requires_owner"
+        );
+    }
+
+    @Test
+    void syncLeavesASampleFromAnOwnerForHpdsToAnswer() {
+        QueryRequest request = sampleRequest(ResultType.DATAFRAME);
+        when(hpds.querySync(any(HpdsTarget.class), any(), any())).thenReturn(new ResourceWebClient.QuerySyncResult(new byte[0], null));
+
+        service.querySync("auth", request, null, TOKEN, user(ALICE));
+
+        verify(hpds).querySync(any(HpdsTarget.class), eq(request), any());
     }
 
     private static StoredQueryVariant storedVariant(boolean sample, String resultType, Long createdAt) {
@@ -753,36 +871,49 @@ class QueryServiceTest {
         verifyNoInteractions(psama, hpds);
     }
 
-    private void assertSampleDisabledWithoutAnyLookup(Query untypedSample) {
+    @Test
+    void ownedSampleSubmitWithNoResultTypeRunsAsASampleOfTheOriginalDataframeType() {
+        Query untypedSample = cohortAs(null, true);
+        Query sampleOfTheOriginal = cohortAs(ResultType.DATAFRAME, true);
+        callerHasVariantsOf(untypedSample, storedVariant(false, "DATAFRAME", 1000L), storedVariant(true, "DATAFRAME_PFB", 2000L));
+        callerHoldsConsents("phs001.c1");
+        hpdsAcceptsOwnedSubmits();
+
+        ownedService.query("auth", envelope(untypedSample), TOKEN, user(ALICE));
+
+        SaveQueryRequest saved = onlySave();
+        assertThat(saved.picsureId()).isEqualTo(QueryIdentity.idFor(ALICE, sampleOfTheOriginal));
+        assertThat(saved.queryToVariantUuid()).isEqualTo(QueryIdentity.generalIdFor(ALICE, sampleOfTheOriginal));
+        assertThat(saved.resultType()).isEqualTo("DATAFRAME");
+        assertThat(saved.sample()).isTrue();
+        Query sent = (Query) queriesSentToHpds.get(0);
+        assertThat(sent.expectedResultType()).isEqualTo(ResultType.DATAFRAME);
+        assertThat(sent.sample()).isTrue();
+    }
+
+    @Test
+    void ownedSampleSubmitWithNoResultTypeWhoseOriginalIsNotADataframeIsRefusedByTheSampleRule() {
+        Query untypedSample = cohortAs(null, true);
+        callerHasVariantsOf(untypedSample, storedVariant(false, "COUNT", 1000L), storedVariant(false, "DATAFRAME", 2000L));
+
         assertThatThrownBy(() -> ownedService.query("auth", envelope(untypedSample), TOKEN, user(ALICE)))
             .isInstanceOfSatisfying(PicsureException.class, refused -> {
                 assertThat(refused.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
-                assertThat(refused.getErrorType()).isEqualTo("sample_disabled");
+                assertThat(refused.getErrorType()).isEqualTo("bad_request");
+                assertThat(refused.getMessage()).isEqualTo(
+                    "Sample datasets are not available for the result type COUNT. "
+                        + "They are only available for the result types DATAFRAME, DATAFRAME_PFB and DATAFRAME_TIMESERIES."
+                );
             });
 
-        verifyNoInteractions(psama, hpds, operationsClient);
+        verifyNoInteractions(psama, hpds);
+        verify(operationsClient, never()).find(any());
+        verify(operationsClient, never()).save(any());
     }
 
     @Test
-    void ownedSampleSubmitWithNoResultTypeAndNoVariantIsSampleDisabledWithoutALookupWhenSamplingIsOff() {
-        assertSampleDisabledWithoutAnyLookup(cohortAs(null, true));
-    }
-
-    @Test
-    void ownedSampleSubmitWithNoResultTypeAndVariantsIsSampleDisabledWithoutALookupWhenSamplingIsOff() {
-        Query untypedSample = cohortAs(null, true);
-        when(operationsClient.variantsOf(QueryIdentity.generalIdFor(ALICE, untypedSample), ALICE))
-            .thenReturn(List.of(storedVariant(false, "DATAFRAME", 1000L)));
-
-        assertSampleDisabledWithoutAnyLookup(untypedSample);
-    }
-
-    @Test
-    void ownedSampleSubmitWithNoResultTypeIsSampleDisabledWhenSamplingIsOffEvenIfTheLookupWouldFail() {
-        when(operationsClient.variantsOf(any(), any()))
-            .thenThrow(new PicsureException(HttpStatus.BAD_GATEWAY, "bad_gateway", "operations-service variants failed"));
-
-        assertSampleDisabledWithoutAnyLookup(cohortAs(null, true));
+    void ownedSampleSubmitWithNoResultTypeAndNoVariantIsResultTypeRequired() {
+        assertResultTypeRequired(() -> ownedService.query("auth", envelope(cohortAs(null, true)), TOKEN, user(ALICE)));
     }
 
     @Test
@@ -868,12 +999,9 @@ class QueryServiceTest {
     }
 
     @Test
-    void ownedSubmitRunsTheSampleRulesBeforeAnythingIsLookedUpSentOrSaved() {
-        assertThatThrownBy(() -> ownedService.query("auth", sampleRequest(ResultType.DATAFRAME), TOKEN, user(ALICE)))
-            .isInstanceOfSatisfying(PicsureException.class, refused -> {
-                assertThat(refused.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
-                assertThat(refused.getErrorType()).isEqualTo("sample_disabled");
-            });
+    void ownedSubmitWithAWrongSampleResultTypeIsRefusedBeforeAnythingIsLookedUpSentOrSaved() {
+        assertThatThrownBy(() -> ownedService.query("auth", sampleRequest(ResultType.COUNT), TOKEN, user(ALICE)))
+            .isInstanceOfSatisfying(PicsureException.class, refused -> assertThat(refused.getErrorType()).isEqualTo("bad_request"));
 
         verifyNoInteractions(psama, hpds, operationsClient);
     }
@@ -1256,7 +1384,7 @@ class QueryServiceTest {
 
         assertThatThrownBy(() -> refusing.query("auth", new GeneralQueryRequest().setQuery("not a query"), TOKEN, user(ALICE)))
             .isInstanceOf(PicsureException.class);
-        assertThatThrownBy(() -> refusing.query("auth", sampleRequest(ResultType.DATAFRAME), TOKEN, user(ALICE)))
+        assertThatThrownBy(() -> refusing.query("auth", sampleRequest(ResultType.COUNT), TOKEN, user(ALICE)))
             .isInstanceOf(PicsureException.class);
 
         verifyNoInteractions(locks, psama, hpds, operationsClient);
@@ -1562,6 +1690,23 @@ class QueryServiceTest {
             });
 
         verifyNoInteractions(hpds);
+        verify(operationsClient, never()).update(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"true", "false"})
+    void legacyRowCarryingASampleKeyIs422WithoutRerunningOrPatching(String sampleValue) {
+        UUID id = UUID.randomUUID();
+        String body = "{\"query\":{\"expectedResultType\":\"DATAFRAME\",\"categoryFilters\":{\"\\\\sex\\\\\":[\"M\"]},\"sample\":"
+            + sampleValue + "}}";
+        when(operationsClient.get(id)).thenReturn(new StoredQuery(id, body, "rr-old", "AVAILABLE", null, null));
+        assertThatThrownBy(() -> service.queryStatus("auth", id, "Bearer caller-token"))
+            .isInstanceOfSatisfying(PicsureException.class, e -> {
+                assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                assertThat(e.getErrorType()).isEqualTo("untranslatable_query");
+            });
+
+        verifyNoInteractions(hpds, consent);
         verify(operationsClient, never()).update(any(), any());
     }
 
@@ -2388,40 +2533,20 @@ class QueryServiceTest {
         return new Query(List.of("\\demographics\\AGE\\"), List.of(), null, List.of(), ResultType.DATAFRAME, null, null, true);
     }
 
-    @ParameterizedTest
-    @EnumSource(Read.class)
-    void sampleRowRerunWithFlagOffIs400SampleDisabled(Read read) {
-        StoredQuery changed = rowOwnedByAlice(sampleCohort(), "AVAILABLE", ONE_CONSENT);
+    @Test
+    void sampleRowRerunSendsTheSampleFlagAgain() {
+        StoredQuery row = rowOwnedByAlice(sampleCohort(), "AVAILABLE", ONE_CONSENT);
         callerHoldsConsents("phs001.c1", "phs001.c2");
         hpdsAcceptsOwnedSubmits();
 
-        assertThatThrownBy(() -> read.call(ownedService, "auth", changed.picsureId(), TOKEN, user(ALICE)))
-            .isInstanceOfSatisfying(PicsureException.class, refused -> {
-                assertThat(refused.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
-                assertThat(refused.getErrorType()).isEqualTo("sample_disabled");
-            });
+        ownedService.queryStatus("auth", row.picsureId(), TOKEN, user(ALICE));
 
-        verifyNoResultWasFetched();
-        verifyNothingWasRunOrWritten();
-    }
-
-    @ParameterizedTest
-    @EnumSource(Read.class)
-    void sampleRowWhoseResultIsLostWithFlagOffIs400SampleDisabled(Read read) {
-        StoredQuery lost = rowOwnedByAlice(sampleCohort(), "AVAILABLE", BOTH_CONSENTS);
-        callerHoldsConsents("phs001.c1", "phs001.c2");
-        hpdsHasLostTheJob(lost.picsureId());
-        hpdsAcceptsOwnedSubmits();
-
-        assertThatThrownBy(() -> read.call(ownedService, "auth", lost.picsureId(), TOKEN, user(ALICE)))
-            .isInstanceOfSatisfying(PicsureException.class, refused -> assertThat(refused.getErrorType()).isEqualTo("sample_disabled"));
-
-        verifyNoResultWasFetched();
-        verifyNothingWasRunOrWritten();
+        assertThat(((Query) queriesSentToHpds.get(0)).sample()).isTrue();
+        assertThat(onlySave().trigger()).isEqualTo("CONSENT_CHANGE");
     }
 
     @Test
-    void sampleRowThatNeedsNoRerunIsReadWithFlagOff() {
+    void sampleRowThatNeedsNoRerunIsRead() {
         StoredQuery row = rowOwnedByAlice(sampleCohort(), "AVAILABLE", BOTH_CONSENTS);
         callerHoldsConsents("phs001.c1", "phs001.c2");
         hpdsHoldsTheJob(row.picsureId(), PicSureStatus.AVAILABLE);

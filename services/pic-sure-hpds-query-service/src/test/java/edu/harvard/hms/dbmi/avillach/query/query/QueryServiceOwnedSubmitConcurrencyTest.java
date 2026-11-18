@@ -93,8 +93,7 @@ class QueryServiceOwnedSubmitConcurrencyTest {
         hpdsProperties.setAuthUrl("http://hpds/PIC-SURE");
         return new QueryService(
             operationsClient, hpds, new HpdsBackendSelector(hpdsProperties),
-            new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), true), new SampleRules(), locks,
-            new UnsettledQueryRows()
+            new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), true), new SampleRules(), locks, new UnsettledQueryRows()
         );
     }
 
