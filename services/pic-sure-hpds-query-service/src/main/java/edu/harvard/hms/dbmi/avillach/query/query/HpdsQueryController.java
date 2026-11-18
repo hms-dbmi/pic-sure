@@ -163,14 +163,14 @@ public class HpdsQueryController {
 
     private static final String UNREADABLE_BODY = " or a body that cannot be read as a query request.";
 
-    private static final String SUBMIT_BAD_REQUEST = "Unknown backend, missing query data, a query with `sample` set to true while sample "
-        + "datasets are turned off (error type `sample_disabled`), on a backend other than auth, or with a result type other than "
-        + "DATAFRAME, DATAFRAME_PFB and DATAFRAME_TIMESERIES, a query on auth with no `expectedResultType` that the caller has not run "
-        + "before (message `An expected result type is required for a query that has not run before`)," + UNREADABLE_BODY;
+    private static final String SUBMIT_BAD_REQUEST = "Unknown backend, missing query data, a query with `sample` set to true on a backend "
+        + "other than auth, or with a result type other than DATAFRAME, DATAFRAME_PFB and DATAFRAME_TIMESERIES, or from a caller who is "
+        + "not a signed-in user (error type `sample_requires_owner`), a query on auth with no `expectedResultType` that the caller has not "
+        + "run before (message `An expected result type is required for a query that has not run before`)," + UNREADABLE_BODY;
 
     private static final String SYNC_BAD_REQUEST = "Unknown backend, missing query data, a result type not served inline, a query with "
-        + "`sample` set to true, which this endpoint never runs (error type `sample_disabled` while sample datasets are turned off),"
-        + UNREADABLE_BODY;
+        + "`sample` set to true, which this endpoint never runs (error type `sample_requires_owner` from a caller who is not a signed-in "
+        + "user)," + UNREADABLE_BODY;
 
     private static final String SUBMIT_UNAVAILABLE = "Backend not configured, or an earlier submit of the same query by the same caller "
         + "was still in progress when this one stopped waiting for it (error type `service_unavailable`). Submit again.";
@@ -182,12 +182,9 @@ public class HpdsQueryController {
         + "running, or this request ran it again because the caller's consents changed or the server no longer held the result. Poll "
         + "the status and ask again once it reports AVAILABLE.";
 
-    private static final String RERUN_SAMPLE_DISABLED =
-        " or a sample query that has to run again while sample datasets are turned off (error type `sample_disabled`).";
+    private static final String STATUS_BAD_REQUEST = "Unknown backend.";
 
-    private static final String STATUS_BAD_REQUEST = "Unknown backend," + RERUN_SAMPLE_DISABLED;
-
-    private static final String RESULT_BAD_REQUEST = "Unknown backend, a query that failed and has no result," + RERUN_SAMPLE_DISABLED;
+    private static final String RESULT_BAD_REQUEST = "Unknown backend, or a query that failed and has no result.";
 
     private static final String NOT_THE_OWNER_OR_NO_CONSENTS = "The caller is not the user who submitted the query (error type "
         + "`forbidden`), or holds no consents, or holds consents that do not permit the query (error type `consent_denied`).";
