@@ -193,38 +193,40 @@ public class QueryService {
      * Submits a query for asynchronous execution and stores it.
      *
      * <p>On {@code auth}, for a caller whose gateway user id is a canonical UUID and a body that carries a query, the row belongs to that
-     * caller: <ol> <li>A query that cannot be read as a v3 query is refused.</li> <li>A sample query is refused while sampling is turned
-     * off, before anything is looked up.</li> <li>A query that names no result type takes the result type of the caller's original variant
-     * of it, as {@link #withOriginalResultType} describes, and is refused when the caller has none.</li> <li>The other {@link SampleRules}
-     * run on the query with that result type.</li> <li>The authorization filters the body carried are dropped.</li> <li>The row id is
-     * derived from the caller's UUID and the query, and replaces any {@code picsureId} the body carried.</li> <li>The request takes the
-     * {@link QueryRowLocks} lock of that id and holds it for every step below. A second submit of the same query by the same caller waits
-     * here until the first has saved its row.</li> <li>The caller's consents are fetched once and the query is scoped with them, so HPDS
-     * receives the filters built from those consents, and none when consent authorization is off.</li> <li>With no row under that id, the
-     * query is sent to HPDS under the id and the row is saved with its owner, the consents and a first-submit run. Nothing is marked in
-     * {@link UnsettledQueryRows} for an id that has no row.</li> <li>With a row whose consents equal the caller's current ones and whose
-     * status is {@code QUEUED}, {@code PENDING} or {@code AVAILABLE}, nothing is sent or saved and the stored status is returned, unless
-     * the row is marked in {@link UnsettledQueryRows}. A marked row does not describe the job HPDS holds, so the query is sent again and
-     * the row is saved with a lost-result run.</li> <li>With a row whose consents equal the caller's current ones and whose status is
-     * {@code ERROR} or absent, the query is sent again and the row is saved with a resubmit run.</li> <li>With a row whose consents differ,
-     * the query is sent again and the row is saved with the new consents and a consent-change run.</li> </ol> A row is saved only for an
-     * answer from HPDS that carries a status and names no result id other than the derived one. The stored body carries the derived id and
-     * no authorization filters. The row's result id is the row id.
+     * caller: <ol> <li>A query that cannot be read as a v3 query is refused.</li> <li>A query that names no result type takes the result
+     * type of the caller's original variant of it, as {@link #withOriginalResultType} describes, and is refused when the caller has
+     * none.</li> <li>The {@link SampleRules} run on the query with that result type.</li> <li>The authorization filters the body carried
+     * are dropped.</li> <li>The row id is derived from the caller's UUID and the query, and replaces any {@code picsureId} the body
+     * carried.</li> <li>The request takes the {@link QueryRowLocks} lock of that id and holds it for every step below. A second submit of
+     * the same query by the same caller waits here until the first has saved its row.</li> <li>The caller's consents are fetched once and
+     * the query is scoped with them, so HPDS receives the filters built from those consents, and none when consent authorization is
+     * off.</li> <li>With no row under that id, the query is sent to HPDS under the id and the row is saved with its owner, the consents and
+     * a first-submit run. Nothing is marked in {@link UnsettledQueryRows} for an id that has no row.</li> <li>With a row whose consents
+     * equal the caller's current ones and whose status is {@code QUEUED}, {@code PENDING} or {@code AVAILABLE}, nothing is sent or saved
+     * and the stored status is returned, unless the row is marked in {@link UnsettledQueryRows}. A marked row does not describe the job
+     * HPDS holds, so the query is sent again and the row is saved with a lost-result run.</li> <li>With a row whose consents equal the
+     * caller's current ones and whose status is {@code ERROR} or absent, the query is sent again and the row is saved with a resubmit
+     * run.</li> <li>With a row whose consents differ, the query is sent again and the row is saved with the new consents and a
+     * consent-change run.</li> </ol> A row is saved only for an answer from HPDS that carries a status and names no result id other than
+     * the derived one. The stored body carries the derived id and no authorization filters. The row's result id is the row id.
      *
      * <p>Every other submit keeps the path without an owner: the {@code open} backend, a caller with no gateway user or one whose id is not
      * a canonical UUID, and a body with no query. HPDS runs the query under a key it derives, and operations-service stores it under a
-     * random id, with the result type {@link #saveWithoutAnOwner} reads from the query and nothing else that an owned row carries.
+     * random id, with the result type {@link #saveWithoutAnOwner} reads from the query and nothing else that an owned row carries. A sample
+     * query from a caller with no owner is refused before anything is sent to HPDS or saved, because a row with no owner cannot record a
+     * sample.
      *
      * @param backend the ingress {@code {backend}} segment
      * @param req the envelope holding the query; its query is replaced by the scoped one
      * @param authorizationHeader the caller's {@code Authorization} header, needed by consent scoping on {@code auth}
      * @param user the caller as the gateway identified them, or null when there is none
      * @return the status of the query, with {@code picsureResultId} set to the id of its row
-     * @throws PicsureException 400 when the request is missing, breaks a sample rule, or carries for a caller identified by UUID a query
-     *         that is not a v3 query or one that names no result type and has no variant of that caller to take one from; 403
-     *         {@code consent_denied} when the caller's consents do not permit the query; 500 when the row under the derived id is not the
-     *         caller's; 503 {@code service_unavailable} when another submit of the same query by the same caller holds the row for longer
-     *         than the configured wait; whatever consent lookup, HPDS or operations-service raise
+     * @throws PicsureException 400 when the request is missing, breaks a sample rule, asks for a sample from a caller with no owner (error
+     *         type {@code sample_requires_owner}), or carries for a caller identified by UUID a query that is not a v3 query or one that
+     *         names no result type and has no variant of that caller to take one from; 403 {@code consent_denied} when the caller's
+     *         consents do not permit the query; 500 when the row under the derived id is not the caller's; 503 {@code service_unavailable}
+     *         when another submit of the same query by the same caller holds the row for longer than the configured wait; whatever consent
+     *         lookup, HPDS or operations-service raise
      * @throws HpdsCommunicationException when HPDS answers a submit for a caller identified by UUID without a status, or with a result id
      *         other than the derived one
      */
@@ -234,11 +236,10 @@ public class QueryService {
         }
         Optional<UUID> owner = ownerOf(backend, user);
         if (owner.isEmpty() || req.getQuery() == null) {
-            sampleRules.check(backend, req.getQuery());
+            sampleRules.check(backend, req.getQuery(), owner.isPresent());
             return createWithoutOwner(backend, req, authorizationHeader);
         }
         Query submitted = readableV3Query(backend, req.getQuery());
-        sampleRules.checkEnabled(submitted);
         Query typed = submitted.expectedResultType() == null ? withOriginalResultType(owner.get(), submitted) : submitted;
         sampleRules.check(backend, typed);
         return createOwned(backend, req, typed, authorizationHeader, owner.get());
@@ -650,8 +651,9 @@ public class QueryService {
      * result type it computes as a query; INFO_COLUMN_LISTING is a listing rather than a query and carries no id, so nothing is recorded
      * for it. An HPDS rejection propagates from {@link ResourceWebClient} before anything is persisted.
      *
-     * <p>A sample query never runs here. {@link SampleRules} refuses it unless it asks for a dataframe export on {@code auth} with sampling
-     * turned on, and HPDS answers that one with 400 because its synchronous route does not serve the dataframe exports.
+     * <p>A sample query never runs here. {@link SampleRules} refuses it unless it asks for a dataframe export on {@code auth}, and HPDS
+     * answers that one with 400 because its synchronous route does not serve the dataframe exports. A sample query from a caller with no
+     * owner is refused with 400 {@code sample_requires_owner} before it reaches HPDS.
      */
     public QuerySyncResponse querySync(String backend, QueryRequest req, String requestSource, String authorizationHeader) {
         return querySync(backend, req, requestSource, authorizationHeader, null);
@@ -659,15 +661,19 @@ public class QueryService {
 
     /**
      * Runs a query on HPDS's synchronous route as {@link #querySync(String, QueryRequest, String, String)} describes. A synchronous query
-     * is stored without an owner whoever sends it, so the caller's identity changes nothing here. The row is stored with the result type
-     * {@link #saveWithoutAnOwner} reads from the query, and with no status and no metadata.
+     * is stored without an owner whoever sends it, so the caller's identity changes nothing here but whether a sample query is refused
+     * before it reaches HPDS. The row is stored with the result type {@link #saveWithoutAnOwner} reads from the query, and with no status
+     * and no metadata.
      *
      * @param backend the ingress {@code {backend}} segment
      * @param req the envelope holding the query
      * @param requestSource the {@code request-source} header to forward to HPDS, or null
      * @param authorizationHeader the caller's {@code Authorization} header, needed by consent scoping on {@code auth}
-     * @param user the caller as the gateway identified them, or null when there is none; not read
+     * @param user the caller as the gateway identified them, or null when there is none; read only to refuse a sample query from a caller
+     *        with no owner
      * @return the result bytes and the HPDS query id header
+     * @throws PicsureException 400 when the request is missing or breaks a sample rule, including 400 {@code sample_requires_owner} for a
+     *         sample query from a caller with no owner; whatever consent scoping, HPDS or operations-service raise
      */
     public QuerySyncResponse querySync(
         String backend, QueryRequest req, String requestSource, String authorizationHeader, GatewayUser user
@@ -675,7 +681,7 @@ public class QueryService {
         if (req == null) {
             throw new PicsureException(HttpStatus.BAD_REQUEST, "bad_request", "Missing query data");
         }
-        sampleRules.check(backend, req.getQuery());
+        sampleRules.check(backend, req.getQuery(), ownerOf(backend, user).isPresent());
         consentAuthorization.scopeQuery(backend, req, authorizationHeader);
         HpdsTarget target = selector.select(backend);
 
@@ -810,7 +816,7 @@ public class QueryService {
      * @return the status of the job HPDS holds for the query, with {@code picsureResultId} set to the id of the row
      * @throws PicsureException 404 {@code not_found} when no row has the id; 403 {@code forbidden} when the row has an owner and the caller
      *         is not that owner; 403 {@code consent_denied} when the owner holds no consents, or the consents do not cover a query that has
-     *         to run again; 400 {@code sample_disabled} when a sample query has to run again while sampling is turned off; 503
+     *         to run again; 400 {@code bad_request} when a sample query that has to run again breaks a {@link SampleRules} rule; 503
      *         {@code service_unavailable} when another request holds the row for longer than the configured wait; whatever consent lookup,
      *         HPDS or operations-service raise
      * @throws HpdsCommunicationException when HPDS fails, answers for an owned row without a status, refuses the status request of an owned
@@ -879,9 +885,9 @@ public class QueryService {
      *         {@code forbidden} when the row has an owner and the caller is not that owner; 403 {@code consent_denied} when the caller
      *         holds no consents or, for a row without an owner, no longer holds the saved ones; 409 {@code result_not_ready} when the query
      *         is queued or running, or was run again by this request; 400 {@code bad_request} when the query failed, also when it failed in
-     *         the run this request started; 400 {@code sample_disabled} when a sample query has to run again while sampling is turned off;
-     *         503 {@code service_unavailable} when another request holds the row for longer than the configured wait; whatever consent
-     *         lookup, HPDS or operations-service raise
+     *         the run this request started, or when a sample query that has to run again breaks a {@link SampleRules} rule; 503
+     *         {@code service_unavailable} when another request holds the row for longer than the configured wait; whatever consent lookup,
+     *         HPDS or operations-service raise
      * @throws HpdsCommunicationException when HPDS fails. A query is never run again because HPDS failed.
      */
     public ResponseEntity<byte[]> queryResult(String backend, UUID picsureId, String authorizationHeader, GatewayUser user) {
@@ -1042,7 +1048,7 @@ public class QueryService {
      * @param consents the caller's current consents
      * @param trigger why the query runs again, as a run trigger name
      * @return HPDS's answer to the submit, with the row id as its PIC-SURE id and its result id
-     * @throws PicsureException 400 {@code sample_disabled} when the row is a sample query and sampling is turned off; 403
+     * @throws PicsureException 400 {@code bad_request} when the row is a sample query that breaks a {@link SampleRules} rule; 403
      *         {@code consent_denied} when the consents do not cover a filter the query needs; 500 when the stored body cannot be read as a
      *         v3 query; whatever HPDS or operations-service raise. Nothing is saved unless HPDS accepted the query.
      * @throws HpdsCommunicationException when HPDS does not accept the query
