@@ -348,8 +348,15 @@ public class QueryV3Service {
         return asyncResult.setQueueDepth(queueDepth);
     }
 
+    /**
+     * Decides which executor a query belongs to. A sample query always runs on the small executor, whatever its column count, so it never
+     * waits behind a long full export. Any other query runs there only when it selects no more than {@code SMALL_JOB_LIMIT} columns.
+     *
+     * @param query the submitted query
+     * @return true for the small executor, false for the large one
+     */
     private boolean runsOnSmallExecutor(Query query) {
-        return query.select().size() <= SMALL_JOB_LIMIT;
+        return query.sample() || query.select().size() <= SMALL_JOB_LIMIT;
     }
 
     /**
