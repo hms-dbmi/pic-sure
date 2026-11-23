@@ -1,14 +1,12 @@
 package edu.harvard.dbmi.avillach.dictionary.concept;
 
-import java.util.List;
-
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
-import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportMetadata;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportRequest;
+import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportResponse;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import io.swagger.v3.oas.annotations.Hidden;
 
@@ -34,16 +32,17 @@ public class InternalConceptController {
 
     /**
      * Returns what an export writes about each requested concept, with metadata keys as stored and without the no-show list applied. HPDS
-     * calls it to write the data dictionary table of a PFB export.
+     * calls it to write the data dictionary table of a PFB export. A requested metadata key the deployment does not allow for export is not
+     * an error: the rows come back without it and the answer names it.
      *
      * @param request the concept paths and the raw metadata keys to return
-     * @return one row per concept found; a path that matches no concept is left out
-     * @throws InvalidConceptExportRequestException answered as 400, if a list is missing, there are more than
-     *         {@value ConceptService#MAX_EXPORT_CONCEPT_PATHS} paths, or a metadata key is not allowed for export
+     * @return one row per concept found, with a path that matches no concept left out, and the requested metadata keys that were not served
+     * @throws InvalidConceptExportRequestException answered as 400, if a list is missing or holds a null, or there are more than
+     *         {@value ConceptService#MAX_EXPORT_CONCEPT_PATHS} paths
      */
     @AuditEvent(type = "SEARCH", action = "internal_concept.export_metadata")
     @PostMapping(path = "/internal/concepts/export-metadata")
-    public ResponseEntity<List<ConceptExportMetadata>> exportMetadata(@RequestBody ConceptExportRequest request) {
+    public ResponseEntity<ConceptExportResponse> exportMetadata(@RequestBody ConceptExportRequest request) {
         return ResponseEntity.ok(conceptService.exportMetadata(request));
     }
 }

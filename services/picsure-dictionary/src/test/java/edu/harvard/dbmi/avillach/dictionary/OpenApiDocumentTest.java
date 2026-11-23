@@ -194,7 +194,7 @@ class OpenApiDocumentTest {
         assertThat(paths).isNotEmpty().noneMatch(path -> path.contains("/internal"));
         List<String> schemas = new ArrayList<>();
         document.path("components").path("schemas").fieldNames().forEachRemaining(schemas::add);
-        assertThat(schemas).doesNotContain("ConceptExportRequest", "ConceptExportMetadata");
+        assertThat(schemas).doesNotContain("ConceptExportRequest", "ConceptExportMetadata", "ConceptExportResponse");
     }
 
     @Test

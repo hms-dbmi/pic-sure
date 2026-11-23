@@ -12,7 +12,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param display the concept's display name
  * @param dataset the {@code ref} of the dataset the concept belongs to
  * @param description the concept's {@code description} metadata value, null when it has none
- * @param meta the requested metadata the concept has, keyed by raw metadata key
+ * @param meta the requested metadata the deployment exports and the concept has, keyed by raw metadata key
  */
 @Schema(description = "The dictionary columns and raw metadata an export writes for one concept.")
 public record ConceptExportMetadata(
@@ -23,7 +23,7 @@ public record ConceptExportMetadata(
     @Schema(description = "The concept's description. Null when it has none.", example = "Sex of the participant") String description,
     @Schema(
         description = "The requested metadata the concept has, keyed by the metadata key as stored, such as drs_uri. Empty when the "
-            + "concept has none of the requested keys."
+            + "concept has none of the requested keys or the deployment exports none of them."
     ) Map<String, String> meta
 ) {
 }

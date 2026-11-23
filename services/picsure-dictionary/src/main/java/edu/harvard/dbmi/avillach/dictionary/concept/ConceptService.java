@@ -4,6 +4,7 @@ import edu.harvard.dbmi.avillach.dictionary.concept.model.CategoricalConcept;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.Concept;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportMetadata;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportRequest;
+import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportResponse;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptShell;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ContinuousConcept;
 import edu.harvard.dbmi.avillach.dictionary.dataset.Dataset;
@@ -107,14 +108,17 @@ public class ConceptService {
     }
 
     /**
-     * Looks up what an export writes about each requested concept, with metadata keys as stored and without the no-show list applied.
+     * Looks up what an export writes about each requested concept, with metadata keys as stored and without the no-show list applied. A
+     * requested metadata key that {@code metadata.internal_export_keys} does not list is never looked up. The answer names it instead, so
+     * the caller can tell a key this deployment does not export from a key no concept has a value for.
      *
      * @param request the concept paths and the raw metadata keys to return
-     * @return one row per concept found, empty when no paths were requested; a path that matches no concept is left out
-     * @throws InvalidConceptExportRequestException if either list is null or holds a null, there are more than
-     *         {@value #MAX_EXPORT_CONCEPT_PATHS} paths, or a metadata key is not in {@code metadata.internal_export_keys}
+     * @return one row per concept found, with no rows when no paths were requested and a path that matches no concept left out, together
+     *         with the requested metadata keys that were not served
+     * @throws InvalidConceptExportRequestException if either list is null or holds a null, or there are more than
+     *         {@value #MAX_EXPORT_CONCEPT_PATHS} paths
      */
-    public List<ConceptExportMetadata> exportMetadata(ConceptExportRequest request) {
+    public ConceptExportResponse exportMetadata(ConceptExportRequest request) {
         List<String> conceptPaths = request.conceptPaths();
         List<String> metaKeys = request.metaKeys();
         if (conceptPaths == null || metaKeys == null) {
@@ -128,12 +132,13 @@ public class ConceptService {
         if (conceptPaths.stream().anyMatch(Objects::isNull)) {
             throw new InvalidConceptExportRequestException("conceptPaths must not hold a null");
         }
-        if (metaKeys.stream().anyMatch(key -> key == null || !internalExportKeys.contains(key))) {
-            throw new InvalidConceptExportRequestException("metaKeys holds a key that is not allowed for export");
+        if (metaKeys.stream().anyMatch(Objects::isNull)) {
+            throw new InvalidConceptExportRequestException("metaKeys must not hold a null");
         }
-        if (conceptPaths.isEmpty()) {
-            return List.of();
-        }
-        return conceptRepository.getExportMetadata(conceptPaths, metaKeys);
+        List<String> servedMetaKeys = metaKeys.stream().filter(internalExportKeys::contains).toList();
+        List<String> unservedMetaKeys = metaKeys.stream().filter(key -> !internalExportKeys.contains(key)).distinct().toList();
+        List<ConceptExportMetadata> concepts =
+            conceptPaths.isEmpty() ? List.of() : conceptRepository.getExportMetadata(conceptPaths, servedMetaKeys);
+        return new ConceptExportResponse(concepts, unservedMetaKeys);
     }
 }
