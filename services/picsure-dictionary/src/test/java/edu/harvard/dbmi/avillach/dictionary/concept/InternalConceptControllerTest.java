@@ -1,5 +1,7 @@
 package edu.harvard.dbmi.avillach.dictionary.concept;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -23,10 +25,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import edu.harvard.dbmi.avillach.dictionary.AuditAttributes;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportMetadata;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportRequest;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportResponse;
@@ -36,8 +40,9 @@ import edu.harvard.hms.dbmi.avillach.commons.security.InternalTokenFilter;
  * Pins what {@code POST /internal/concepts/export-metadata} accepts once the token gate lets a request through, with the real
  * {@link ConceptService} in front of a mocked {@link ConceptRepository}. A valid body reaches the repository and its rows come back as they
  * are. A metadata key outside {@code metadata.internal_export_keys} never reaches the repository and is named in the response as unserved,
- * while the keys that are listed are still served. A body that sends more than 5000 paths, leaves a list out, or holds a null answers 400
- * and never reaches the repository.
+ * while the keys that are listed are still served. Every answered request records those unserved key names, and nothing else, in its audit
+ * metadata as {@code unserved_meta_keys}. A body that sends more than 5000 paths, leaves a list out, or holds a null answers 400, never
+ * reaches the repository and records no {@code unserved_meta_keys}.
  */
 @SpringBootTest(properties = {"picsure.internal.token=" + InternalConceptControllerTest.TOKEN, "metadata.internal_export_keys=drs_uri,dcc"})
 @AutoConfigureMockMvc
@@ -47,6 +52,7 @@ class InternalConceptControllerTest {
 
     private static final String URL = "/internal/concepts/export-metadata";
     private static final String PATH = "\\phs000007\\pht000021\\phv00003844\\FL200\\";
+    private static final String UNSERVED_META_KEYS_AUDIT_METADATA = "unserved_meta_keys";
 
     @Autowired
     private MockMvc mockMvc;
@@ -63,6 +69,10 @@ class InternalConceptControllerTest {
 
     private List<String> strings(String jsonArray) throws Exception {
         return objectMapper.readerForListOf(String.class).readValue(jsonArray);
+    }
+
+    private static Map<String, Object> auditMetadata(MvcResult result) {
+        return AuditAttributes.getMetadata(result.getRequest());
     }
 
     private static List<String> paths(int count) {
@@ -123,12 +133,46 @@ class InternalConceptControllerTest {
         ConceptExportMetadata row = new ConceptExportMetadata(PATH, "FL200", "phs000007", "cola per day", Map.of());
         when(conceptRepository.getExportMetadata(List.of(PATH), servedKeys)).thenReturn(List.of(row));
 
-        mockMvc.perform(export("{\"conceptPaths\":" + objectMapper.writeValueAsString(List.of(PATH)) + ",\"metaKeys\":" + metaKeys + "}"))
+        MvcResult result = mockMvc
+            .perform(export("{\"conceptPaths\":" + objectMapper.writeValueAsString(List.of(PATH)) + ",\"metaKeys\":" + metaKeys + "}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.concepts.length()").value(1))
             .andExpect(jsonPath("$.concepts[0].display").value("FL200")).andExpect(jsonPath("$.concepts[0].dataset").value("phs000007"))
-            .andExpect(jsonPath("$.unservedMetaKeys").value(strings(unserved)));
+            .andExpect(jsonPath("$.unservedMetaKeys").value(strings(unserved))).andReturn();
 
         verify(conceptRepository).getExportMetadata(List.of(PATH), servedKeys);
+        assertEquals(strings(unserved), auditMetadata(result).get(UNSERVED_META_KEYS_AUDIT_METADATA));
+    }
+
+    @Test
+    void auditsOnlyTheNamesOfTheUnservedMetaKeys() throws Exception {
+        ConceptExportMetadata row =
+            new ConceptExportMetadata(PATH, "FL200", "phs000007", "cola per day", Map.of("drs_uri", "[\"drs://dg.4503:dg.4503/aaa\"]"));
+        when(conceptRepository.getExportMetadata(List.of(PATH), List.of("drs_uri"))).thenReturn(List.of(row));
+
+        MvcResult result =
+            mockMvc.perform(export(objectMapper.writeValueAsString(new ConceptExportRequest(List.of(PATH), List.of("values", "drs_uri")))))
+                .andExpect(status().isOk()).andReturn();
+
+        assertEquals(Map.of(UNSERVED_META_KEYS_AUDIT_METADATA, List.of("values")), auditMetadata(result));
+    }
+
+    @Test
+    void auditsAnEmptyListWhenEveryMetaKeyIsServed() throws Exception {
+        when(conceptRepository.getExportMetadata(List.of(PATH), List.of("drs_uri"))).thenReturn(List.of());
+
+        MvcResult result =
+            mockMvc.perform(export(objectMapper.writeValueAsString(new ConceptExportRequest(List.of(PATH), List.of("drs_uri")))))
+                .andExpect(status().isOk()).andReturn();
+
+        assertEquals(List.of(), auditMetadata(result).get(UNSERVED_META_KEYS_AUDIT_METADATA));
+    }
+
+    @Test
+    void auditsNoUnservedMetaKeysForARejectedRequest() throws Exception {
+        MvcResult result = mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"values\",null]}"))
+            .andExpect(status().isBadRequest()).andReturn();
+
+        assertFalse(auditMetadata(result).containsKey(UNSERVED_META_KEYS_AUDIT_METADATA));
     }
 
     @ParameterizedTest(name = "{0} is a 400")
