@@ -1,5 +1,11 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing.dictionary;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -10,6 +16,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -22,6 +29,7 @@ import org.springframework.web.client.RestTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,8 +57,31 @@ class DictionaryServiceTest {
     @Captor
     private ArgumentCaptor<HttpEntity<ConceptExportRequest>> requestCaptor;
 
+    private final ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    private final Logger serviceLogger = (Logger) LoggerFactory.getLogger(DictionaryService.class);
+
+    @BeforeEach
+    void attachLogAppender() {
+        logAppender.start();
+        serviceLogger.addAppender(logAppender);
+    }
+
+    @AfterEach
+    void detachLogAppender() {
+        serviceLogger.detachAppender(logAppender);
+    }
+
     private static Concept concept(String path) {
         return new Concept(path, path, path, "dataset", "description", null);
+    }
+
+    private List<String> warnings() {
+        return logAppender.list.stream().filter(event -> event.getLevel() == Level.WARN).map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    private void stubDictionaryAnswering(ConceptExportResponse response) {
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenReturn(ResponseEntity.ok(response));
     }
 
     private static List<String> paths(int count) {
@@ -58,11 +89,97 @@ class DictionaryServiceTest {
     }
 
     private void stubEchoingDictionary(String url) {
-        when(restTemplate.exchange(eq(url), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE)))
+        stubEchoingDictionary(url, List.of());
+    }
+
+    private void stubEchoingDictionary(String url, List<String> unservedMetaKeys) {
+        when(restTemplate.exchange(eq(url), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
             .thenAnswer(invocation -> {
                 HttpEntity<ConceptExportRequest> request = invocation.getArgument(2);
-                return ResponseEntity.ok(request.getBody().conceptPaths().stream().map(DictionaryServiceTest::concept).toList());
+                List<Concept> concepts = request.getBody().conceptPaths().stream().map(DictionaryServiceTest::concept).toList();
+                return ResponseEntity.ok(new ConceptExportResponse(concepts, unservedMetaKeys));
             });
+    }
+
+    @Test
+    void getConcepts_dictionaryNotConfiguredToExportDrsUri_returnsEveryConceptAndWarnsOnceAcrossBatches() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 2, restTemplate);
+        List<String> conceptPaths = paths(5);
+        stubEchoingDictionary(EXPORT_URL, List.of("drs_uri"));
+
+        List<Concept> concepts = dictionaryService.getConcepts(conceptPaths);
+
+        verify(restTemplate, times(3))
+            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class));
+        assertEquals(conceptPaths.stream().map(DictionaryServiceTest::concept).toList(), concepts);
+        assertEquals(1, warnings().size(), warnings().toString());
+        String warning = warnings().getFirst();
+        assertTrue(warning.contains("not configured to export drs_uri"), warning);
+        assertTrue(warning.contains("without DRS URIs"), warning);
+        assertTrue(warning.contains("metadata.internal_export_keys"), warning);
+        assertFalse(warning.contains(TOKEN), warning);
+        assertFalse(warning.contains(BASE_URL), warning);
+        assertFalse(warning.contains(conceptPaths.getFirst()), warning);
+    }
+
+    @Test
+    void getConcepts_onlyOneBatchReportsDrsUriUnserved_stillWarnsOnce() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1, restTemplate);
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of())))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of("drs_uri"))))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of())));
+
+        dictionaryService.getConcepts(paths(3));
+
+        assertEquals(1, warnings().size(), warnings().toString());
+    }
+
+    @Test
+    void getConcepts_dictionaryExportsDrsUri_returnsItAndLogsNoWarning() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
+        Concept withDrsUri = new Concept("\\study\\a\\", "a", "A", "study", "first", Map.of("drs_uri", "[\"drs://a\"]"));
+        stubDictionaryAnswering(new ConceptExportResponse(List.of(withDrsUri), List.of()));
+
+        List<Concept> concepts = dictionaryService.getConcepts(List.of("\\study\\a\\"));
+
+        assertEquals(List.of(withDrsUri), concepts);
+        assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void getConcepts_dictionaryReportsOnlyAKeyHpdsDidNotAskFor_logsNoWarning() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
+        stubDictionaryAnswering(new ConceptExportResponse(List.of(concept("a")), List.of("dcc")));
+
+        assertEquals(List.of(concept("a")), dictionaryService.getConcepts(List.of("a")));
+
+        assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void getConcepts_bodyWithoutConcepts_throwsUnavailableNamingUrlAndLogsNoWarning() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
+        stubDictionaryAnswering(new ConceptExportResponse(null, List.of("drs_uri")));
+
+        DictionaryUnavailableException thrown =
+            assertThrows(DictionaryUnavailableException.class, () -> dictionaryService.getConcepts(paths(2)));
+
+        assertTrue(thrown.getMessage().contains(EXPORT_URL), thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("concepts"), thrown.getMessage());
+        assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void getConcepts_bodyWithoutUnservedMetaKeys_throwsUnavailableNamingUrl() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
+        stubDictionaryAnswering(new ConceptExportResponse(List.of(concept("a")), null));
+
+        DictionaryUnavailableException thrown =
+            assertThrows(DictionaryUnavailableException.class, () -> dictionaryService.getConcepts(paths(2)));
+
+        assertTrue(thrown.getMessage().contains(EXPORT_URL), thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("unservedMetaKeys"), thrown.getMessage());
     }
 
     @Test
@@ -74,7 +191,7 @@ class DictionaryServiceTest {
         List<Concept> concepts = dictionaryService.getConcepts(conceptPaths);
 
         verify(restTemplate, times(3))
-            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), requestCaptor.capture(), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE));
+            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), requestCaptor.capture(), eq(ConceptExportResponse.class));
         assertEquals(
             List.of(1000, 1000, 500), requestCaptor.getAllValues().stream().map(request -> request.getBody().conceptPaths().size()).toList()
         );
@@ -90,7 +207,7 @@ class DictionaryServiceTest {
         dictionaryService.getConcepts(conceptPaths);
 
         verify(restTemplate, times(2))
-            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), requestCaptor.capture(), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE));
+            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), requestCaptor.capture(), eq(ConceptExportResponse.class));
         assertEquals(
             List.of(
                 new ConceptExportRequest(conceptPaths.subList(0, 2), List.of("drs_uri")),
@@ -122,10 +239,8 @@ class DictionaryServiceTest {
     void getConcepts_dictionaryRejectsTheToken_throwsUnavailablePointingAtTheTokenWithoutPrintingIt(HttpStatus status) {
         DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
         HttpClientErrorException cause = HttpClientErrorException.create(status, status.getReasonPhrase(), HttpHeaders.EMPTY, null, null);
-        when(
-            restTemplate
-                .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE))
-        ).thenThrow(cause);
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenThrow(cause);
 
         DictionaryUnavailableException thrown =
             assertThrows(DictionaryUnavailableException.class, () -> dictionaryService.getConcepts(paths(2)));
@@ -138,17 +253,15 @@ class DictionaryServiceTest {
     }
 
     @Test
-    void getConcepts_badRequest_throwsUnavailableNamingTheRequestedKeysAndTheAllowlistProperty() {
+    void getConcepts_badRequest_throwsUnavailableWithoutBlamingTheAllowlistEvenWhenTheBodyNamesAnUnservedKey() {
         DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
         List<String> conceptPaths = paths(2);
         HttpClientErrorException cause = HttpClientErrorException.create(
-            HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY, "response-body-text".getBytes(StandardCharsets.UTF_8),
-            StandardCharsets.UTF_8
+            HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY,
+            "{\"concepts\":[],\"unservedMetaKeys\":[\"drs_uri\"]}".getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8
         );
-        when(
-            restTemplate
-                .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE))
-        ).thenThrow(cause);
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenThrow(cause);
 
         DictionaryUnavailableException thrown =
             assertThrows(DictionaryUnavailableException.class, () -> dictionaryService.getConcepts(conceptPaths));
@@ -156,22 +269,20 @@ class DictionaryServiceTest {
         assertTrue(thrown.getMessage().contains(EXPORT_URL), thrown.getMessage());
         assertTrue(thrown.getMessage().contains("rejected the request"), thrown.getMessage());
         assertTrue(thrown.getMessage().contains("400"), thrown.getMessage());
-        assertTrue(thrown.getMessage().contains("drs_uri"), thrown.getMessage());
-        assertTrue(thrown.getMessage().contains("metadata.internal_export_keys"), thrown.getMessage());
-        assertFalse(thrown.getMessage().contains("response-body-text"), thrown.getMessage());
+        assertFalse(thrown.getMessage().contains("drs_uri"), thrown.getMessage());
+        assertFalse(thrown.getMessage().contains("metadata.internal_export_keys"), thrown.getMessage());
+        assertFalse(thrown.getMessage().contains("unservedMetaKeys"), thrown.getMessage());
         assertFalse(thrown.getMessage().contains(TOKEN), thrown.getMessage());
         assertFalse(thrown.getMessage().contains("picsure.internal.token"), thrown.getMessage());
         assertFalse(thrown.getMessage().contains(conceptPaths.get(0)), thrown.getMessage());
         assertSame(cause, thrown.getCause());
+        assertEquals(List.of(), warnings());
     }
 
     @Test
     void getConcepts_otherClientError_throwsUnavailableNamingUrlNotTheTokenOrTheAllowlistProperty() {
         DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
-        when(
-            restTemplate
-                .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE))
-        ).thenThrow(
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class))).thenThrow(
             HttpClientErrorException.create(
                 HttpStatus.NOT_FOUND, "Not Found", HttpHeaders.EMPTY, "response-body-text".getBytes(StandardCharsets.UTF_8),
                 StandardCharsets.UTF_8
@@ -194,10 +305,8 @@ class DictionaryServiceTest {
         DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
         HttpServerErrorException cause =
             HttpServerErrorException.create(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", HttpHeaders.EMPTY, null, null);
-        when(
-            restTemplate
-                .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE))
-        ).thenThrow(cause);
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenThrow(cause);
 
         DictionaryUnavailableException thrown =
             assertThrows(DictionaryUnavailableException.class, () -> dictionaryService.getConcepts(paths(2)));
@@ -211,10 +320,8 @@ class DictionaryServiceTest {
     void getConcepts_restClientException_throwsUnavailableNamingUrl() {
         DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
         ResourceAccessException cause = new ResourceAccessException("connection refused");
-        when(
-            restTemplate
-                .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE))
-        ).thenThrow(cause);
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenThrow(cause);
 
         DictionaryUnavailableException thrown =
             assertThrows(DictionaryUnavailableException.class, () -> dictionaryService.getConcepts(paths(2)));
@@ -226,10 +333,8 @@ class DictionaryServiceTest {
     @Test
     void getConcepts_nullBody_throwsUnavailableNamingUrl() {
         DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
-        when(
-            restTemplate
-                .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE))
-        ).thenReturn(ResponseEntity.ok().build());
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenReturn(ResponseEntity.ok().build());
 
         DictionaryUnavailableException thrown =
             assertThrows(DictionaryUnavailableException.class, () -> dictionaryService.getConcepts(paths(2)));
@@ -343,6 +448,6 @@ class DictionaryServiceTest {
 
         assertEquals(5000, dictionaryService.getConcepts(paths(5000)).size());
         verify(restTemplate, times(1))
-            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(DictionaryService.CONCEPT_LIST_TYPE_REFERENCE));
+            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class));
     }
 }

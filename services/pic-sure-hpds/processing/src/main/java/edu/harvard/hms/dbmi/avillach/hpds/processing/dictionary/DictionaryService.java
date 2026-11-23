@@ -2,9 +2,10 @@ package edu.harvard.hms.dbmi.avillach.hpds.processing.dictionary;
 
 import com.google.common.collect.Lists;
 import edu.harvard.dbmi.avillach.logging.HttpUrls;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -22,17 +23,19 @@ import java.util.List;
  * Fetches concept details from the dictionary service's internal export metadata endpoint for exports that write a data dictionary table.
  * Every call carries the shared internal token and names HPDS as its caller. The bean always exists. A deployment that sets no
  * {@code dictionary.url} or no {@code picsure.internal.token} gets a {@link DictionaryUnavailableException} when an export asks for
- * concepts.
+ * concepts. A dictionary that is not configured to export {@code drs_uri} is not a failure: it still answers with every other concept
+ * detail, and the export is written without DRS URIs.
  */
 @Service
 public class DictionaryService {
 
-    public static final ParameterizedTypeReference<List<Concept>> CONCEPT_LIST_TYPE_REFERENCE = new ParameterizedTypeReference<>() {};
+    private static final Logger log = LoggerFactory.getLogger(DictionaryService.class);
     private static final String URL_PROPERTY = "dictionary.url";
     private static final String TOKEN_PROPERTY = "picsure.internal.token";
     private static final String TOKEN_ENVIRONMENT_VARIABLE = "PICSURE_INTERNAL_TOKEN";
     private static final String EXPORT_METADATA_PATH = "/internal/concepts/export-metadata";
-    private static final List<String> EXPORT_META_KEYS = List.of("drs_uri");
+    private static final String DRS_URI_META_KEY = "drs_uri";
+    private static final List<String> EXPORT_META_KEYS = List.of(DRS_URI_META_KEY);
     private static final String DICTIONARY_EXPORT_KEYS_PROPERTY = "metadata.internal_export_keys";
 
     /**
@@ -116,10 +119,15 @@ public class DictionaryService {
      * dictionary does not know is left out of the result. Each concept's {@code meta} holds only {@code drs_uri}, under that raw key, when
      * the dictionary has one for it.
      *
+     * <p>A dictionary whose {@code metadata.internal_export_keys} does not list {@code drs_uri} answers with every other detail and names
+     * the key as unserved. That is not a failure: the concepts are returned with no {@code drs_uri} in their {@code meta}, and one warning
+     * is logged for the call, however many batches it took.
+     *
      * @param conceptPaths the concept paths to look up
      * @return the concepts the dictionary returned across all batches
      * @throws DictionaryUnavailableException if the configured dictionary URL is blank or not an absolute http or https URL, the internal
-     *         token is blank, the dictionary rejects the token or the request, a request fails, or a response has no body
+     *         token is blank, the dictionary rejects the token or the request, a request fails, or a response has no body or a body without
+     *         its concepts or its unserved metadata keys
      */
     public List<Concept> getConcepts(List<String> conceptPaths) {
         String exportMetadataUrl = requireAbsoluteHttpUrl() + EXPORT_METADATA_PATH;
@@ -127,8 +135,19 @@ public class DictionaryService {
         headers.set(INTERNAL_TOKEN_HEADER, requireInternalToken());
         headers.set(CLIENT_TYPE_HEADER, CLIENT_TYPE_HPDS);
         List<Concept> concepts = new ArrayList<>();
+        boolean drsUriUnserved = false;
         for (List<String> batch : Lists.partition(conceptPaths, batchSize)) {
-            concepts.addAll(fetchBatch(exportMetadataUrl, new HttpEntity<>(new ConceptExportRequest(batch, EXPORT_META_KEYS), headers)));
+            ConceptExportResponse response =
+                fetchBatch(exportMetadataUrl, new HttpEntity<>(new ConceptExportRequest(batch, EXPORT_META_KEYS), headers));
+            concepts.addAll(response.concepts());
+            drsUriUnserved |= response.unservedMetaKeys().contains(DRS_URI_META_KEY);
+        }
+        if (drsUriUnserved) {
+            log.warn(
+                "The dictionary is not configured to export {}, so this export is written without DRS URIs. "
+                    + "Add {} to the dictionary property {} to export them.",
+                DRS_URI_META_KEY, DRS_URI_META_KEY, DICTIONARY_EXPORT_KEYS_PROPERTY
+            );
         }
         return concepts;
     }
@@ -154,21 +173,14 @@ public class DictionaryService {
         return dictionaryUrl;
     }
 
-    private List<Concept> fetchBatch(String exportMetadataUrl, HttpEntity<ConceptExportRequest> request) {
-        List<Concept> body;
+    private ConceptExportResponse fetchBatch(String exportMetadataUrl, HttpEntity<ConceptExportRequest> request) {
+        ConceptExportResponse body;
         try {
-            body = restTemplate.exchange(exportMetadataUrl, HttpMethod.POST, request, CONCEPT_LIST_TYPE_REFERENCE).getBody();
+            body = restTemplate.exchange(exportMetadataUrl, HttpMethod.POST, request, ConceptExportResponse.class).getBody();
         } catch (HttpClientErrorException.Unauthorized | HttpClientErrorException.Forbidden e) {
             throw new DictionaryUnavailableException(
                 "Dictionary request to " + exportMetadataUrl + " was rejected with " + e.getStatusCode().value() + ", check that "
                     + TOKEN_PROPERTY + " (" + TOKEN_ENVIRONMENT_VARIABLE + ") matches the token the dictionary is configured with",
-                e
-            );
-        } catch (HttpClientErrorException.BadRequest e) {
-            throw new DictionaryUnavailableException(
-                "The dictionary rejected the request to " + exportMetadataUrl + " with status 400. HPDS asked for the meta keys "
-                    + EXPORT_META_KEYS + ", and the likely cause is that the dictionary property " + DICTIONARY_EXPORT_KEYS_PROPERTY
-                    + " does not list all of them",
                 e
             );
         } catch (HttpClientErrorException e) {
@@ -180,6 +192,11 @@ public class DictionaryService {
         }
         if (body == null) {
             throw new DictionaryUnavailableException("Dictionary request to " + exportMetadataUrl + " returned no body");
+        }
+        if (body.concepts() == null || body.unservedMetaKeys() == null) {
+            throw new DictionaryUnavailableException(
+                "Dictionary request to " + exportMetadataUrl + " returned a body without its concepts or its unservedMetaKeys"
+            );
         }
         return body;
     }

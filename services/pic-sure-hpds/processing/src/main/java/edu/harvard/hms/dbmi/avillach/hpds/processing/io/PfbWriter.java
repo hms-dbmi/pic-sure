@@ -224,7 +224,8 @@ public class PfbWriter implements ResultWriter {
     /**
      * Reads a concept's {@code drs_uri} metadata value, a JSON array of strings. Null elements are left out. A concept without the value, a
      * value that is the JSON literal {@code null}, and a value that is not a JSON array all give an empty list, so a malformed value never
-     * fails the export.
+     * fails the export. No concept has the value when the dictionary is not configured to export {@code drs_uri}, so every row of that
+     * export gets an empty list and the {@code drs_uri} field stays in the schema.
      *
      * @param concept the concept the dictionary returned, or null when it returned none for the path
      * @return the DRS URIs of the concept, never null and holding no null element
