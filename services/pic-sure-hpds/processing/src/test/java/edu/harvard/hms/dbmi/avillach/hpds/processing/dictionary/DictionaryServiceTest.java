@@ -115,24 +115,35 @@ class DictionaryServiceTest {
         assertEquals(1, warnings().size(), warnings().toString());
         String warning = warnings().getFirst();
         assertTrue(warning.contains("not configured to export drs_uri"), warning);
-        assertTrue(warning.contains("without DRS URIs"), warning);
-        assertTrue(warning.contains("metadata.internal_export_keys"), warning);
+        assertTrue(warning.contains("without that metadata for some or all concepts"), warning);
+        assertTrue(warning.contains("Add drs_uri to the dictionary property metadata.internal_export_keys"), warning);
         assertFalse(warning.contains(TOKEN), warning);
         assertFalse(warning.contains(BASE_URL), warning);
         assertFalse(warning.contains(conceptPaths.getFirst()), warning);
     }
 
     @Test
-    void getConcepts_onlyOneBatchReportsDrsUriUnserved_stillWarnsOnce() {
+    void getConcepts_onlyOneBatchReportsDrsUriUnserved_keepsTheServedDrsUrisAndStillWarnsOnce() {
         DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1, restTemplate);
+        Concept firstServed = new Concept("\\study\\a\\", "a", "A", "study", "first", Map.of("drs_uri", "[\"drs://a\"]"));
+        Concept unserved = new Concept("\\study\\b\\", "b", "B", "study", "second", Map.of());
+        Concept lastServed = new Concept("\\study\\c\\", "c", "C", "study", "third", Map.of("drs_uri", "[\"drs://c\"]"));
         when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
-            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of())))
-            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of("drs_uri"))))
-            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of())));
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(firstServed), List.of())))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(unserved), List.of("drs_uri"))))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(lastServed), List.of())));
 
-        dictionaryService.getConcepts(paths(3));
+        List<Concept> concepts = dictionaryService.getConcepts(List.of("\\study\\a\\", "\\study\\b\\", "\\study\\c\\"));
 
+        assertEquals(List.of(firstServed, unserved, lastServed), concepts);
+        assertEquals(
+            List.of(Map.of("drs_uri", "[\"drs://a\"]"), Map.of(), Map.of("drs_uri", "[\"drs://c\"]")),
+            concepts.stream().map(Concept::meta).toList()
+        );
         assertEquals(1, warnings().size(), warnings().toString());
+        String warning = warnings().getFirst();
+        assertTrue(warning.contains("not configured to export drs_uri"), warning);
+        assertTrue(warning.contains("for some or all concepts"), warning);
     }
 
     @Test
@@ -155,6 +166,60 @@ class DictionaryServiceTest {
         assertEquals(List.of(concept("a")), dictionaryService.getConcepts(List.of("a")));
 
         assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void getConcepts_dictionaryReportsARequestedKeyAndOneHpdsDidNotAskFor_warnsOnceNamingOnlyTheRequestedKey() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1000, restTemplate);
+        stubDictionaryAnswering(new ConceptExportResponse(List.of(concept("a")), List.of("dcc", "drs_uri")));
+
+        assertEquals(List.of(concept("a")), dictionaryService.getConcepts(List.of("a")));
+
+        assertEquals(1, warnings().size(), warnings().toString());
+        String warning = warnings().getFirst();
+        assertTrue(warning.contains("not configured to export drs_uri,"), warning);
+        assertFalse(warning.contains("dcc"), warning);
+    }
+
+    @Test
+    void getConcepts_anotherRequestedKeyReportedUnserved_warnsOnceNamingThatKeyAndNotTheServedOne() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 2, restTemplate, List.of("drs_uri", "dcc"));
+        List<String> conceptPaths = paths(3);
+        stubEchoingDictionary(EXPORT_URL, List.of("dcc"));
+
+        dictionaryService.getConcepts(conceptPaths);
+
+        verify(restTemplate, times(2))
+            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), requestCaptor.capture(), eq(ConceptExportResponse.class));
+        assertEquals(
+            List.of(List.of("drs_uri", "dcc"), List.of("drs_uri", "dcc")),
+            requestCaptor.getAllValues().stream().map(request -> request.getBody().metaKeys()).toList()
+        );
+        assertEquals(1, warnings().size(), warnings().toString());
+        String warning = warnings().getFirst();
+        assertTrue(warning.contains("not configured to export dcc,"), warning);
+        assertTrue(warning.contains("Add dcc to the dictionary property metadata.internal_export_keys"), warning);
+        assertFalse(warning.contains("drs_uri"), warning);
+        assertFalse(warning.contains(TOKEN), warning);
+        assertFalse(warning.contains(BASE_URL), warning);
+        assertFalse(warning.contains(conceptPaths.getFirst()), warning);
+    }
+
+    @Test
+    void getConcepts_batchesReportDifferentRequestedKeysUnserved_warnsOnceNamingEachInRequestOrder() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, 1, restTemplate, List.of("drs_uri", "dcc"));
+        when(restTemplate.exchange(eq(EXPORT_URL), eq(HttpMethod.POST), any(HttpEntity.class), eq(ConceptExportResponse.class)))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of("dcc"))))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of("values"))))
+            .thenReturn(ResponseEntity.ok(new ConceptExportResponse(List.of(), List.of("drs_uri", "dcc"))));
+
+        dictionaryService.getConcepts(paths(3));
+
+        assertEquals(1, warnings().size(), warnings().toString());
+        String warning = warnings().getFirst();
+        assertTrue(warning.contains("not configured to export drs_uri, dcc,"), warning);
+        assertTrue(warning.contains("Add drs_uri, dcc to the dictionary property metadata.internal_export_keys"), warning);
+        assertFalse(warning.contains("values"), warning);
     }
 
     @Test

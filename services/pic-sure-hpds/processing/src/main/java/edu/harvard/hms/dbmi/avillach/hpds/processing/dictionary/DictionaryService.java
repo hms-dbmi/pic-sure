@@ -17,14 +17,16 @@ import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Fetches concept details from the dictionary service's internal export metadata endpoint for exports that write a data dictionary table.
  * Every call carries the shared internal token and names HPDS as its caller. The bean always exists. A deployment that sets no
  * {@code dictionary.url} or no {@code picsure.internal.token} gets a {@link DictionaryUnavailableException} when an export asks for
- * concepts. A dictionary that is not configured to export {@code drs_uri} is not a failure: it still answers with every other concept
- * detail, and the export is written without DRS URIs.
+ * concepts. A dictionary that is not configured to export a metadata key this service asks for, today only {@code drs_uri}, is not a
+ * failure: it still answers with every other concept detail, and the export is written without that metadata for some or all concepts.
  */
 @Service
 public class DictionaryService {
@@ -65,6 +67,7 @@ public class DictionaryService {
     private final String internalToken;
     private final int batchSize;
     private final RestTemplate restTemplate;
+    private final List<String> exportMetaKeys;
 
     /**
      * Creates the service with an HTTP client that applies the given timeouts.
@@ -86,7 +89,7 @@ public class DictionaryService {
     }
 
     /**
-     * Creates the service around a supplied HTTP client.
+     * Creates the service around a supplied HTTP client, asking the dictionary for the metadata keys an export writes.
      *
      * @param dictionaryUrl base URL of the dictionary service root, blank when the deployment has none
      * @param internalToken shared secret the dictionary requires on its internal endpoints, blank when the deployment has none
@@ -95,6 +98,20 @@ public class DictionaryService {
      * @throws IllegalArgumentException if {@code batchSize} is below one or above {@value #MAX_BATCH_SIZE}
      */
     DictionaryService(String dictionaryUrl, String internalToken, int batchSize, RestTemplate restTemplate) {
+        this(dictionaryUrl, internalToken, batchSize, restTemplate, EXPORT_META_KEYS);
+    }
+
+    /**
+     * Creates the service around a supplied HTTP client and a supplied set of metadata keys.
+     *
+     * @param dictionaryUrl base URL of the dictionary service root, blank when the deployment has none
+     * @param internalToken shared secret the dictionary requires on its internal endpoints, blank when the deployment has none
+     * @param batchSize largest number of concept paths sent in one request
+     * @param restTemplate client used for every dictionary call
+     * @param exportMetaKeys the raw metadata keys requested for every concept
+     * @throws IllegalArgumentException if {@code batchSize} is below one or above {@value #MAX_BATCH_SIZE}
+     */
+    DictionaryService(String dictionaryUrl, String internalToken, int batchSize, RestTemplate restTemplate, List<String> exportMetaKeys) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("dictionary.batch-size must be at least 1 but was " + batchSize);
         }
@@ -105,6 +122,7 @@ public class DictionaryService {
         this.internalToken = internalToken == null ? "" : internalToken.strip();
         this.batchSize = batchSize;
         this.restTemplate = restTemplate;
+        this.exportMetaKeys = List.copyOf(exportMetaKeys);
     }
 
     private static RestTemplate restTemplateWithTimeouts(int connectTimeoutMs, int readTimeoutMs) {
@@ -116,12 +134,14 @@ public class DictionaryService {
 
     /**
      * Fetches the details of the given concept paths, one request per batch, in the order the dictionary returns them. A path the
-     * dictionary does not know is left out of the result. Each concept's {@code meta} holds only {@code drs_uri}, under that raw key, when
-     * the dictionary has one for it.
+     * dictionary does not know is left out of the result. Each concept's {@code meta} holds only the metadata keys this service asks for,
+     * today only {@code drs_uri}, under the raw key, when the dictionary has a value for it.
      *
-     * <p>A dictionary whose {@code metadata.internal_export_keys} does not list {@code drs_uri} answers with every other detail and names
-     * the key as unserved. That is not a failure: the concepts are returned with no {@code drs_uri} in their {@code meta}, and one warning
-     * is logged for the call, however many batches it took.
+     * <p>A dictionary whose {@code metadata.internal_export_keys} does not list a requested key answers with every other detail and names
+     * the key as unserved. That is not a failure: the concepts of that answer are returned without the key in their {@code meta}, and one
+     * warning that names every requested key reported unserved is logged for the call, however many batches it took. Batches are answered
+     * one at a time, so when they disagree the concepts of a batch that served the key keep it. A key the dictionary reports unserved that
+     * this service did not ask for is ignored and never logged.
      *
      * @param conceptPaths the concept paths to look up
      * @return the concepts the dictionary returned across all batches
@@ -135,18 +155,20 @@ public class DictionaryService {
         headers.set(INTERNAL_TOKEN_HEADER, requireInternalToken());
         headers.set(CLIENT_TYPE_HEADER, CLIENT_TYPE_HPDS);
         List<Concept> concepts = new ArrayList<>();
-        boolean drsUriUnserved = false;
+        Set<String> reportedUnservedMetaKeys = new HashSet<>();
         for (List<String> batch : Lists.partition(conceptPaths, batchSize)) {
             ConceptExportResponse response =
-                fetchBatch(exportMetadataUrl, new HttpEntity<>(new ConceptExportRequest(batch, EXPORT_META_KEYS), headers));
+                fetchBatch(exportMetadataUrl, new HttpEntity<>(new ConceptExportRequest(batch, exportMetaKeys), headers));
             concepts.addAll(response.concepts());
-            drsUriUnserved |= response.unservedMetaKeys().contains(DRS_URI_META_KEY);
+            reportedUnservedMetaKeys.addAll(response.unservedMetaKeys());
         }
-        if (drsUriUnserved) {
+        List<String> unservedExportMetaKeys = exportMetaKeys.stream().filter(reportedUnservedMetaKeys::contains).toList();
+        if (!unservedExportMetaKeys.isEmpty()) {
+            String unservedKeyNames = String.join(", ", unservedExportMetaKeys);
             log.warn(
-                "The dictionary is not configured to export {}, so this export is written without DRS URIs. "
-                    + "Add {} to the dictionary property {} to export them.",
-                DRS_URI_META_KEY, DRS_URI_META_KEY, DICTIONARY_EXPORT_KEYS_PROPERTY
+                "The dictionary is not configured to export {}, so this export is written without that metadata for some or all "
+                    + "concepts. Add {} to the dictionary property {} to export it.",
+                unservedKeyNames, unservedKeyNames, DICTIONARY_EXPORT_KEYS_PROPERTY
             );
         }
         return concepts;
