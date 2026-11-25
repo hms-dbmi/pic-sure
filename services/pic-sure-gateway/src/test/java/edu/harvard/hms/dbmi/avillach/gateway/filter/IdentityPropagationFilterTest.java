@@ -8,20 +8,29 @@ import static org.mockito.Mockito.when;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.MDC;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditContext;
+import edu.harvard.hms.dbmi.avillach.commons.audit.ClientTypeAllowlist;
+import edu.harvard.hms.dbmi.avillach.commons.audit.VerifiedCaller;
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.commons.request.RequestIdFilter;
+import edu.harvard.hms.dbmi.avillach.gateway.request.InboundIdentityHeaderSanitizingFilter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 class IdentityPropagationFilterTest {
+
+    private static final String MCP_SECRET = "mcp-secret";
 
     @AfterEach
     void clearMdc() {
@@ -194,7 +203,7 @@ class IdentityPropagationFilterTest {
         assertThat(wrapped.getHeader(GatewayUserResolver.HEADER_ACCESS_TYPE)).isEqualTo("open");
         assertThat(Collections.list(wrapped.getHeaders(GatewayUserResolver.HEADER_ACCESS_TYPE))).containsExactly("open");
         assertThat(Collections.list(wrapped.getHeaderNames()))
-            .containsExactlyInAnyOrder(GatewayUserResolver.HEADER_ACCESS_TYPE, "X-Request-Id");
+            .containsExactlyInAnyOrder(GatewayUserResolver.HEADER_ACCESS_TYPE, "X-Request-Id", "X-Client-Type");
     }
 
     @Test
@@ -234,5 +243,140 @@ class IdentityPropagationFilterTest {
         ArgumentCaptor<ServletRequest> cap = ArgumentCaptor.forClass(ServletRequest.class);
         verify(chain).doFilter(cap.capture(), eq(resp));
         assertThat(((HttpServletRequest) cap.getValue()).getHeader("X-Request-Id")).isEqualTo("rid-1");
+    }
+
+    @Test
+    void verifiedMcpCallerCarriesMcpClientTypeDownstream() throws Exception {
+        HttpServletRequest req = mock(HttpServletRequest.class);
+        when(req.getAttribute(VerifiedCaller.ATTRIBUTE)).thenReturn(McpCallerFilter.CALLER);
+        when(req.getHeader("x-client-type")).thenReturn("PYTHON_ADAPTER");
+        when(req.getHeaders("x-client-type")).thenReturn(Collections.enumeration(List.of("PYTHON_ADAPTER")));
+        when(req.getHeaderNames()).thenReturn(Collections.enumeration(List.of("x-client-type")));
+
+        HttpServletResponse resp = mock(HttpServletResponse.class);
+        FilterChain chain = mock(FilterChain.class);
+        new IdentityPropagationFilter().doFilter(req, resp, chain);
+
+        ArgumentCaptor<ServletRequest> cap = ArgumentCaptor.forClass(ServletRequest.class);
+        verify(chain).doFilter(cap.capture(), eq(resp));
+        HttpServletRequest wrapped = (HttpServletRequest) cap.getValue();
+        assertThat(wrapped.getHeader("X-Client-Type")).isEqualTo("mcp");
+        assertThat(wrapped.getHeader("x-client-type")).isEqualTo("mcp");
+        assertThat(Collections.list(wrapped.getHeaders("x-client-type"))).containsExactly("mcp");
+        assertThat(Collections.list(wrapped.getHeaderNames())).containsExactlyInAnyOrder("X-Client-Type", "X-Request-Id");
+    }
+
+    @Test
+    void clientTypePassesThroughWhenNoCallerIsVerified() throws Exception {
+        HttpServletRequest req = mock(HttpServletRequest.class);
+        when(req.getHeader("X-Client-Type")).thenReturn("PYTHON_ADAPTER");
+        when(req.getHeaderNames()).thenReturn(Collections.enumeration(List.of("X-Client-Type")));
+
+        HttpServletResponse resp = mock(HttpServletResponse.class);
+        FilterChain chain = mock(FilterChain.class);
+        new IdentityPropagationFilter().doFilter(req, resp, chain);
+
+        ArgumentCaptor<ServletRequest> cap = ArgumentCaptor.forClass(ServletRequest.class);
+        verify(chain).doFilter(cap.capture(), eq(resp));
+        HttpServletRequest wrapped = (HttpServletRequest) cap.getValue();
+        assertThat(wrapped.getHeader("X-Client-Type")).isEqualTo("PYTHON_ADAPTER");
+    }
+
+    /** Runs the gateway's MCP caller check, the inbound sanitizer, and this filter in their registered order. */
+    private static HttpServletRequest downstreamOf(MockHttpServletRequest request) throws Exception {
+        McpCallerFilter mcpCaller = new McpCallerFilter(new AuditContext(), MCP_SECRET, null);
+        InboundIdentityHeaderSanitizingFilter sanitizer = new InboundIdentityHeaderSanitizingFilter();
+        IdentityPropagationFilter propagation = new IdentityPropagationFilter();
+        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        mcpCaller.doFilter(
+            request, response,
+            (r1, s1) -> sanitizer
+                .doFilter(r1, s1, (r2, s2) -> propagation.doFilter(r2, s2, (r3, s3) -> captured.set((HttpServletRequest) r3)))
+        );
+        return captured.get();
+    }
+
+    @Test
+    void verifiedLoopBackCallCarriesMcpClientTypeAndNoToken() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        request.addHeader(McpCallerFilter.TOKEN_HEADER, MCP_SECRET);
+        request.addHeader("X-Client-Type", "PYTHON_ADAPTER");
+        request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
+
+        HttpServletRequest downstream = downstreamOf(request);
+
+        assertThat(downstream.getHeader("X-Client-Type")).isEqualTo("mcp");
+        assertThat(Collections.list(downstream.getHeaders("X-Client-Type"))).containsExactly("mcp");
+        assertThat(downstream.getHeader(McpCallerFilter.TOKEN_HEADER)).isNull();
+        assertThat(downstream.getHeader("Authorization")).isNull();
+        assertThat(Collections.list(downstream.getHeaderNames())).doesNotContain(McpCallerFilter.TOKEN_HEADER, "Authorization");
+    }
+
+    @Test
+    void mcpRouteKeepsApiKeyAndCarriesGatewaySetClientType() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", McpCallerFilter.MCP_PATH);
+        request.addHeader("X-Client-Type", "mcp");
+        request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
+
+        HttpServletRequest downstream = downstreamOf(request);
+
+        assertThat(downstream.getHeader("X-Client-Type")).isEqualTo("mcp");
+        assertThat(Collections.list(downstream.getHeaders("X-Client-Type"))).containsExactly("mcp");
+        assertThat(downstream.getHeader("Authorization")).isEqualTo("Bearer picsure_u_site-api-key");
+    }
+
+    @Test
+    void clientSentMcpClientTypeIsRejectedAndIsNeverTheCaller() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        request.addHeader("X-Client-Type", "mcp");
+
+        HttpServletRequest downstream = downstreamOf(request);
+
+        assertThat(VerifiedCaller.get(request)).isEmpty();
+        assertThat(downstream).isNull();
+    }
+
+    @Test
+    void aRequestWithNoClientTypeIsForwardedAsUnknown() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+
+        HttpServletRequest downstream = downstreamOf(request);
+
+        assertThat(downstream.getHeader("X-Client-Type")).isEqualTo("UNKNOWN");
+    }
+
+    @Test
+    void aListedClientTypeIsForwardedUnchanged() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        request.addHeader("X-Client-Type", "FRONTEND");
+
+        HttpServletRequest downstream = downstreamOf(request);
+
+        assertThat(downstream.getHeader("X-Client-Type")).isEqualTo("FRONTEND");
+    }
+
+    @Test
+    void aClientTypeTheAllowlistDoesNotListIsForwardedAsUnknownWhenNothingUpstreamRejectedIt() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        request.addHeader("X-Client-Type", "curl-script");
+        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+
+        new IdentityPropagationFilter()
+            .doFilter(request, new MockHttpServletResponse(), (req, resp) -> captured.set((HttpServletRequest) req));
+
+        assertThat(captured.get().getHeader("X-Client-Type")).isEqualTo("UNKNOWN");
+    }
+
+    @Test
+    void aClientTypeIsForwardedInTheSpellingTheAllowlistLists() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        request.addHeader("X-Client-Type", " partner_portal ");
+        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+
+        new IdentityPropagationFilter(new ClientTypeAllowlist(List.of("Partner_Portal")))
+            .doFilter(request, new MockHttpServletResponse(), (req, resp) -> captured.set((HttpServletRequest) req));
+
+        assertThat(captured.get().getHeader("X-Client-Type")).isEqualTo("Partner_Portal");
     }
 }

@@ -27,7 +27,7 @@ class PhenotypicQueryExecutorTest {
 
     @BeforeEach
     public void setup() {
-        phenotypicQueryExecutor = new PhenotypicQueryExecutor(phenotypicObservationStore, 500);
+        phenotypicQueryExecutor = new PhenotypicQueryExecutor(phenotypicObservationStore, 500, 0);
     }
 
     @Test
@@ -281,4 +281,82 @@ class PhenotypicQueryExecutorTest {
         verify(phenotypicObservationStore, times(1)).getMetaStore();
     }
 
+    private static final String SEX = "\\demographics\\SEX\\";
+    private static final String AGE = "\\demographics\\AGE\\";
+    private static final String DIAGNOSIS = "\\diagnosis\\D\\";
+
+    private PhenotypicQueryExecutor withMinimumClauseSize(int minimum) {
+        return new PhenotypicQueryExecutor(phenotypicObservationStore, 500, minimum);
+    }
+
+    private static PhenotypicFilter valueFilter(String conceptPath, String value) {
+        return new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of(value), null, null, null);
+    }
+
+    private static Query query(Set<UserConsent> userConsents, PhenotypicClause clause) {
+        return new Query(List.of(), List.of(), userConsents, clause, List.of(), ResultType.COUNT, null, null);
+    }
+
+    @Test
+    public void getPatientSet_minimumClauseSize_filterBelowMinimumMatchesNobody() {
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2));
+
+        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(Set.of(), valueFilter(SEX, "female"))));
+    }
+
+    @Test
+    public void getPatientSet_minimumClauseSize_filterAtMinimumIsKept() {
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2, 3));
+
+        assertEquals(Set.of(1, 2, 3), withMinimumClauseSize(3).getPatientSet(query(Set.of(), valueFilter(SEX, "female"))));
+    }
+
+    @Test
+    public void getPatientSet_minimumClauseSize_isolatingSubqueryIsDroppedFromAnOr() {
+        // P OR (target AND X): the AND isolates patient 5, so it matches nobody and the result is P alone
+        PhenotypicClause isolating =
+            new PhenotypicSubquery(null, List.of(valueFilter(AGE, "47"), valueFilter(DIAGNOSIS, "yes")), Operator.AND);
+        PhenotypicClause clause = new PhenotypicSubquery(null, List.of(valueFilter(SEX, "female"), isolating), Operator.OR);
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2, 3, 4));
+        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"), Set.of())).thenReturn(Set.of(5, 6, 7));
+        when(phenotypicObservationStore.getKeysForValues(DIAGNOSIS, Set.of("yes"), Set.of())).thenReturn(Set.of(5, 20, 21));
+
+        assertEquals(Set.of(1, 2, 3, 4), withMinimumClauseSize(3).getPatientSet(query(Set.of(), clause)));
+        assertEquals(Set.of(1, 2, 3, 4, 5), withMinimumClauseSize(0).getPatientSet(query(Set.of(), clause)));
+    }
+
+    @Test
+    public void getPatientSet_minimumClauseSize_smallLeafIsDroppedEvenWhenItsParentIsLarge() {
+        PhenotypicClause clause = new PhenotypicSubquery(null, List.of(valueFilter(SEX, "female"), valueFilter(AGE, "47")), Operator.OR);
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2));
+        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"), Set.of())).thenReturn(Set.of(3, 4, 5));
+
+        assertEquals(Set.of(3, 4, 5), withMinimumClauseSize(3).getPatientSet(query(Set.of(), clause)));
+    }
+
+    @Test
+    public void getPatientSet_minimumClauseSize_wholeQueryBelowMinimumMatchesNobody() {
+        PhenotypicClause clause = new PhenotypicSubquery(null, List.of(valueFilter(SEX, "female"), valueFilter(AGE, "47")), Operator.AND);
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2, 3, 4));
+        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"), Set.of())).thenReturn(Set.of(3, 4, 5));
+
+        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(Set.of(), clause)));
+    }
+
+    @Test
+    public void getPatientSet_minimumClauseSize_clausesAreMeasuredWithinConsentedPatients() {
+        // The store reads only the caller's consent partitions, so the filter matches just the 2 consented patients
+        Set<UserConsent> consents = Set.of(new UserConsent("phs1.c1"));
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of("phs1.c1"))).thenReturn(Set.of(1, 2));
+
+        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(consents, valueFilter(SEX, "female"))));
+        assertEquals(Set.of(1, 2), withMinimumClauseSize(0).getPatientSet(query(consents, valueFilter(SEX, "female"))));
+    }
+
+    @Test
+    public void getPatientSet_minimumClauseSize_noClauseReturnsAllConsentedPatients() {
+        when(phenotypicObservationStore.getPatientIds(Set.of("phs1.c1"))).thenReturn(new TreeSet<>(Set.of(1, 2)));
+
+        assertEquals(Set.of(1, 2), withMinimumClauseSize(3).getPatientSet(query(Set.of(new UserConsent("phs1.c1")), null)));
+    }
 }

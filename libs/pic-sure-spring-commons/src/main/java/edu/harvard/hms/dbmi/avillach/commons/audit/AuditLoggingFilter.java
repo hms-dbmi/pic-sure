@@ -14,6 +14,7 @@ import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
 import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
+import edu.harvard.hms.dbmi.avillach.commons.request.RoutedRequestPath;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,8 +22,10 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Base {@link OncePerRequestFilter} that maps each non-skipped request to an {@link AuditRoute} and emits an audit event through the
- * {@link LoggingClient}. {@code shouldNotFilter} is deliberately {@code protected} and non-final so gateway subclasses can widen the skip
- * set for pass-through paths.
+ * {@link LoggingClient}. Both the skip check and route matching use {@link RoutedRequestPath}, the decoded path a path-pattern router
+ * matches, so an encoded spelling of a path is skipped or gets the same event type and action exactly as its plain spelling does; the
+ * event's {@code url} stays the raw request URI. {@code shouldNotFilter} is deliberately {@code protected} and non-final so gateway
+ * subclasses can widen the skip set for pass-through paths.
  */
 public class AuditLoggingFilter extends OncePerRequestFilter {
 
@@ -32,12 +35,40 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
     private final AuditRouteTable routes;
     private final AuditContext audit;
     private final List<String> skipContains;
+    private final ClientTypeAllowlist clientTypes;
 
+    /**
+     * Creates a filter that records the client-supplied {@code X-Client-Type} header as the audit event's {@code caller}.
+     *
+     * @param client the client audit events are sent through
+     * @param routes the table mapping request paths to event types and actions
+     * @param audit the per-request metadata merged into each event
+     * @param skipContains path fragments whose requests are not audited
+     */
     public AuditLoggingFilter(LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains) {
+        this(client, routes, audit, skipContains, null);
+    }
+
+    /**
+     * Creates a filter that accepts only listed client types from the header. The first four arguments are as for
+     * {@link #AuditLoggingFilter(LoggingClient, AuditRouteTable, AuditContext, List)}.
+     *
+     * @param client see the four-argument constructor
+     * @param routes see the four-argument constructor
+     * @param audit see the four-argument constructor
+     * @param skipContains see the four-argument constructor
+     * @param clientTypes when non-null, {@code caller} is the {@link VerifiedCaller} request attribute when one is set, and otherwise the
+     *        {@code X-Client-Type} header if it is on this list; an absent, unlisted or reserved header value gives {@code UNKNOWN}. The
+     *        raw header is also recorded as metadata {@code client_type_claimed}. When null, the header is the {@code caller}
+     */
+    public AuditLoggingFilter(
+        LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes
+    ) {
         this.client = client;
         this.routes = routes;
         this.audit = audit;
         this.skipContains = skipContains != null ? List.copyOf(skipContains) : List.of();
+        this.clientTypes = clientTypes;
     }
 
     @Override
@@ -49,7 +80,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
             return true;
         }
 
-        String path = request.getRequestURI();
+        String path = RoutedRequestPath.of(request);
         if (path == null) {
             return false;
         }
@@ -83,7 +114,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         String method = request.getMethod();
 
-        AuditRoute route = routes != null ? routes.match(path, method).orElse(null) : null;
+        AuditRoute route = routes != null ? routes.match(RoutedRequestPath.of(request), method).orElse(null) : null;
         String eventType = route != null ? route.getEventType() : "OTHER";
         String action = route != null ? route.getAction() : method;
 
@@ -105,11 +136,23 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
             audit.getMetadata().forEach(metadata::putIfAbsent);
         }
 
+        String claimedClientType = request.getHeader("X-Client-Type");
+        boolean hasClaimedClientType = claimedClientType != null && !claimedClientType.isEmpty();
+        String caller;
+        if (clientTypes != null) {
+            caller =
+                VerifiedCaller.get(request).orElseGet(() -> clientTypes.resolve(claimedClientType).orElse(ClientTypeAllowlist.UNKNOWN));
+            if (hasClaimedClientType) {
+                metadata.put("client_type_claimed", claimedClientType);
+            }
+        } else {
+            caller = hasClaimedClientType ? claimedClientType : null;
+        }
+
         LoggingEvent.Builder eventBuilder = LoggingEvent.builder(eventType).action(action).sessionId(sessionId).request(requestInfo)
             .metadata(metadata.isEmpty() ? null : metadata);
 
-        String caller = request.getHeader("X-Client-Type");
-        if (caller != null && !caller.isEmpty()) {
+        if (caller != null) {
             eventBuilder.caller(caller);
         }
 

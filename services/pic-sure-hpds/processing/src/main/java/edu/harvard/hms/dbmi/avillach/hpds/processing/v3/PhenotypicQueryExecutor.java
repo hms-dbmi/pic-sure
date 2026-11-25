@@ -27,12 +27,22 @@ public class PhenotypicQueryExecutor {
 
     private final LoadingCache<String, Set<String>> childConceptCache;
 
+    private final int minimumClauseSize;
+
+    /**
+     * @param minimumClauseSize when positive, any phenotypic clause, at any level, that matches fewer authorized patients than this matches
+     *        nobody. Blocks queries that isolate one or two patients, e.g. P OR (target AND X). 0 (the default) disables it.
+     */
     @Autowired
     public PhenotypicQueryExecutor(
         PartitionedPhenotypicObservationStore phenotypicObservationStore,
-        @Value("${CHILD_CONCEPT_CACHE_SIZE:500}") int childConceptCacheSize
+        @Value("${CHILD_CONCEPT_CACHE_SIZE:500}") int childConceptCacheSize, @Value("${hpds.minimumClauseSize:0}") int minimumClauseSize
     ) {
         this.phenotypicObservationStore = phenotypicObservationStore;
+        this.minimumClauseSize = minimumClauseSize;
+        if (minimumClauseSize > 0) {
+            log.info("Phenotypic clauses matching fewer than {} patients will match nobody", minimumClauseSize);
+        }
         this.childConceptCache = CacheBuilder.newBuilder().maximumSize(childConceptCacheSize).build(new CacheLoader<>() {
             @Override
             public Set<String> load(String key) {
@@ -44,11 +54,22 @@ public class PhenotypicQueryExecutor {
     public Set<Integer> getPatientSet(Query query) {
         Set<String> consents = query.consentValues();
         if (query.phenotypicClause() != null) {
-            return evaluatePhenotypicClause(query.phenotypicClause(), consents);
+            return minimumClauseSize > 0 ? evaluateWithMinimum(query.phenotypicClause(), consents)
+                : evaluatePhenotypicClause(query.phenotypicClause(), consents);
         } else {
             // if there are no phenotypic queries, return all patients the caller's consents grant
             return phenotypicObservationStore.getPatientIds(consents);
         }
+    }
+
+    /** The store only returns patients in the caller's consent partitions, so every clause is measured within the authorized patients. */
+    private Set<Integer> evaluateWithMinimum(PhenotypicClause clause, Set<String> consents) {
+        Set<Integer> matched = switch (clause) {
+            case PhenotypicSubquery subquery -> subquery.phenotypicClauses().parallelStream()
+                .map(child -> evaluateWithMinimum(child, consents)).reduce(getReducer(subquery.operator())).get();
+            case PhenotypicFilter filter -> evaluatePhenotypicFilter(filter, consents);
+        };
+        return matched.size() < minimumClauseSize ? new HashSet<>() : matched;
     }
 
     private List<PhenotypicClause> authorizationFiltersToPhenotypicClause(List<AuthorizationFilter> authorizationFilters) {
