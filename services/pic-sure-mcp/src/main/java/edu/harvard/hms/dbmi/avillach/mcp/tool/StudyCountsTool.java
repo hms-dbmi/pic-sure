@@ -65,8 +65,8 @@ public class StudyCountsTool implements AuthorizedChannelTool {
             study", before searching the dictionary: studies are not variables. basis says how the studies were found. study_consents means \
             the open channel listed study consent concepts and each study is one of them. dictionary_sample means it does not, so each study is a \
             dataset counted by the most-populated of a few demographic variables from it: that equals the dataset's size when one of them covers \
-            everyone, and is otherwise a lower bound. Read the note, and report matchesTotal when it is there. A study with noData has no participants \
-            the user can see.""";
+            everyone, and is otherwise a lower bound. Read the note, and report matchesTotal when it is there. A study_consents study with noData has no participants \
+            the user can see; a dictionary_sample study with a zero or missing count may still have participants, because the sample is a lower bound.""";
 
     /** The concept path every study consent concept sits under. */
     static final String CONSENTS_ROOT = "\\_studies_consents\\";
@@ -133,7 +133,7 @@ public class StudyCountsTool implements AuthorizedChannelTool {
             List<StudyCountsResult.Study> studies = new ArrayList<>();
             Map<String, AuthorizedCrossCountResult.Cell> cells = crossCount(consents, caller);
             for (String path : consents) {
-                studies.add(study(path, cells.get(path)));
+                studies.add(study(path, cells.get(path), true));
             }
             return new StudyCountsResult(StudyCountsResult.STUDY_CONSENTS, studies, total, null, null);
         }
@@ -147,7 +147,7 @@ public class StudyCountsTool implements AuthorizedChannelTool {
         List<StudyCountsResult.Study> studies = new ArrayList<>();
         int sum = 0;
         for (String dataset : datasets) {
-            StudyCountsResult.Study study = study(dataset, largest(byDataset.getOrDefault(dataset, List.of()), cells));
+            StudyCountsResult.Study study = study(dataset, largest(byDataset.getOrDefault(dataset, List.of()), cells), false);
             sum += study.count() == null ? 0 : study.count();
             studies.add(study);
         }
@@ -166,11 +166,12 @@ public class StudyCountsTool implements AuthorizedChannelTool {
             + " Do not add the counts and call the sum the total: the datasets may overlap or a variable may miss some participants.";
     }
 
-    private static StudyCountsResult.Study study(String name, AuthorizedCrossCountResult.Cell cell) {
+    /** noData is set only for exact counts: a sampled count of zero or none does not show that the user sees no one in the dataset. */
+    private static StudyCountsResult.Study study(String name, AuthorizedCrossCountResult.Cell cell, boolean exact) {
         if (cell == null || cell.count() == null) {
-            return new StudyCountsResult.Study(name, null, cell == null || Boolean.TRUE.equals(cell.noData()) ? true : null);
+            return new StudyCountsResult.Study(name, null, exact && (cell == null || Boolean.TRUE.equals(cell.noData())) ? true : null);
         }
-        return new StudyCountsResult.Study(name, cell.count(), cell.count() == 0 ? true : null);
+        return new StudyCountsResult.Study(name, cell.count(), exact && cell.count() == 0 ? true : null);
     }
 
     /** @return the study consent concept paths the open channel keys its CROSS_COUNT by, or none when the data has no study consents */

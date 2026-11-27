@@ -204,7 +204,7 @@ class StudyCountsToolTest {
     }
 
     @Test
-    void aDatasetWithNothingTheUserCanSeeIsReportedAsNoDataNotAsAGuess() {
+    void aDatasetWithAZeroSampleIsNotReportedAsNoData() {
         server.expect(requestTo(OPEN)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
         authorizedTotal("10");
         facets("A", "B");
@@ -214,7 +214,7 @@ class StudyCountsToolTest {
 
         StudyCountsResult result = tool.handle(CONTEXT, null);
 
-        assertThat(result.studies()).containsExactly(new StudyCountsResult.Study("A", 10, null), new StudyCountsResult.Study("B", 0, true));
+        assertThat(result.studies()).containsExactly(new StudyCountsResult.Study("A", 10, null), new StudyCountsResult.Study("B", 0, null));
     }
 
     @Test

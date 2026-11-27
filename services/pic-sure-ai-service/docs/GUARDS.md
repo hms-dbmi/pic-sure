@@ -73,7 +73,7 @@ and the model tends to loop on searches or invent paths such as `\Nhanes\SUBJECT
   That figure is a lower bound unless one candidate covers everyone, and the tool says so (`basis`, `matchesTotal`, `note`); the
   reply should pass that on and must not add the studies into a total unless `matchesTotal` is true.
 
-Known limit: a dataset whose participants all lack the demographic candidates is undercounted, and only `matchesTotal` shows it.
+Known limit: a dataset whose participants all lack the demographic candidates is undercounted. `matchesTotal` false shows that the sum misses participants; `matchesTotal` true does not rule out an undercount when datasets overlap, because one dataset's shortfall can equal the overlap.
 
 ## Known limits not handled by the service
 
