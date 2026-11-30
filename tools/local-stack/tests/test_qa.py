@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -23,11 +24,17 @@ STIG = "\\phs000000\\pht000001\\phv00000001\\Var 01\\"
 V1, V2 = STIG, "\\phs000000\\pht000001\\phv00000002\\Var 02\\"
 W1 = "\\phs999999\\pht000001\\phv00000001\\Var 01\\"
 
-# partition -> {concept: set of patients}; phs000000.c1 and phs000000.c2 share patient 3, phs999999.c1 shares patient 3 as well
+CONSENTS = "\\_consents\\"
+SOURCE_IDS = "\\_source_subject_id\\"
+EVERYONE = {1, 2, 3, 4, 5, 6, 7}  # patient 7 is in no study partition: only the global partition holds it
+
+# partition -> {concept: set of patients}; phs000000.c1 and phs000000.c2 share patient 3, phs999999.c1 shares patient 3 as well; the one global
+# partition holds the global variables for every patient
 DATA = {
     "phs000000.c1": {V1: {1, 2, 3}, V2: {1, 3}, GLOBAL: {1, 2, 3}},
     "phs000000.c2": {V1: {3, 4}, GLOBAL: {3, 4}},
     "phs999999.c1": {W1: {3, 5, 6}, GLOBAL: {3, 5, 6}},
+    "global": {CONSENTS: EVERYONE, SOURCE_IDS: EVERYONE},
 }
 OBS = 2  # observations per patient and concept
 
@@ -204,13 +211,13 @@ class QaTest(unittest.TestCase):
         setup = [r for r in rep.results if r["check"] == "setup"]
         self.assertEqual({r["case"] for r in setup}, {"open", "api"})
         self.assertTrue(all("lane2" in r["detail"] for r in setup))
-        self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent"})  # neither was compared
+        self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served"})  # neither was compared
 
     def test_missing_targets_are_skipped_unless_required(self):
         with serve(variant(Fake)) as hpds:
             rep = self.run_qa(hpds)
             self.assertEqual(rep.exit_code(), 0)
-            self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent"})
+            self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served"})
             rep = self.run_qa(hpds, extra=["--require", "open,dict"])
         self.assertEqual(rep.exit_code(), 2)
         self.assertEqual(sum(1 for r in rep.results if r["check"] == "setup" and r["status"] == qa.INCONCLUSIVE), 2)
@@ -515,74 +522,173 @@ class QaTest(unittest.TestCase):
             self.assertEqual(list(m), ["P"])
         self.assertEqual(qa.read_manifest(self.manifest)["P"], {"patients": 3})
 
-    CONSENTS = "\\_consents\\"
-    SOURCE_IDS = "\\_source_subject_id\\"
-
-    def global_release(self, mode="global", kind=True, serve_global_to_auth=False):
-        """A release with a global partition holding the global rows; in mode global the study partitions hold data rows only. Returns the fake HPDS classes."""
-        everyone = {1, 2, 3, 4, 5, 6, 7}  # patient 7 is in no study partition: only the global partition holds it (consent and id rows, no data row)
-        data = dict(DATA, **{"global": {self.CONSENTS: everyone, self.SOURCE_IDS: everyone}})
-        if mode != "global":  # split / both: the study partitions hold the consents rows as well
-            for p in DATA:
-                data[p] = dict(DATA[p], **{g: set().union(*DATA[p].values()) for g in (self.CONSENTS, self.SOURCE_IDS)})
-        self.store = os.path.join(self.tmp.name, "store-global")
+    def global_release(self, name="global", kind=True, data=None, extra_parts=(), globals_field="global"):
+        """A release in the global layout whose global partition is called `name`; returns the fake authorized and open HPDS classes."""
+        data = {(name if p == "global" else p): v for p, v in (data or DATA).items()}
+        self.store = os.path.join(tempfile.mkdtemp(dir=self.tmp.name), "store")
         write_store(self.store, data)
         parts = []
         for p, c in data.items():
             e = {"name": p, "patients": len(set().union(*c.values())), "observations": sum(len(s) for s in c.values()) * OBS}
             if kind:
-                e["kind"] = "global" if p == "global" else "study"
+                e["kind"] = "global" if p in ("global", "_global") else "study"
             parts.append(e)
+        source = {} if globals_field is None else {"globals": globals_field}
         with open(self.manifest, "w") as f:
-            json.dump({"schema": 2, "source": {"globals": mode}, "partitions": parts}, f)
-        auth = variant(Fake, data=data, partitions=(lambda self, consents: [c for c in consents if c in self.data] + ["global"] if consents else None) if serve_global_to_auth else Fake.partitions)
-        return auth, variant(Fake, data=data, require_filter=False)
+            json.dump({"schema": 2, "source": source, "partitions": parts + list(extra_parts)}, f)
+        return variant(Fake, data=data), variant(Fake, data=data, require_filter=False)
+
+    def layout(self, rep):
+        return [(r["case"], r["status"], r["detail"]) for r in rep.results if r["check"] == "global.layout"]
 
     def test_manifest_kind_and_globals_are_read(self):
-        self.global_release("global")
+        self.global_release()
         m = qa.read_manifest(self.manifest)
         self.assertEqual(m["global"]["kind"], "global")
         self.assertEqual(m["phs000000.c1"]["kind"], "study")
         self.assertEqual(qa.manifest_globals(self.manifest), "global")
         with open(self.manifest, "w") as f:
-            json.dump({"globals": "both", "partitions": [{"name": "P"}]}, f)
-        self.assertEqual(qa.manifest_globals(self.manifest), "both")
+            json.dump({"globals": "global", "partitions": [{"name": "P"}]}, f)
+        self.assertEqual(qa.manifest_globals(self.manifest), "global")
         self.assertNotIn("kind", qa.read_manifest(self.manifest)["P"])
-        with open(self.manifest, "w") as f:
-            json.dump({"source": {"globals": "other"}, "partitions": []}, f)
-        self.assertIsNone(qa.manifest_globals(self.manifest))
 
-    def test_a_global_partition_is_not_a_study_partition(self):
+    def test_other_globals_values_are_refused_naming_the_rollback_tag(self):
+        for body in ({"source": {"globals": "split"}}, {"source": {"globals": "both"}}, {"source": {"globals": None}}, {"source": {}}, {"globals": "own"},
+                     {"source": {"globals": "Global"}}):
+            with open(self.manifest, "w") as f:
+                json.dump(dict(body, partitions=[]), f)
+            with self.assertRaises(ValueError, msg=body) as cm:
+                qa.manifest_globals(self.manifest)
+            self.assertIn("pre-global-only-", str(cm.exception))
+
+    def test_a_loader_manifest_has_no_globals_to_check(self):
+        for body in ({"partitions": []}, {"source": "s3://x/", "partitions": []}):
+            with open(self.manifest, "w") as f:
+                json.dump(body, f)
+            self.assertIsNone(qa.manifest_globals(self.manifest))
+
+    def test_a_release_manifest_with_another_globals_value_fails_the_layout(self):
+        auth, opn_cls = self.global_release(globals_field="both")
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        self.assertEqual([(c, s) for c, s, _ in self.layout(rep) if s == qa.FAIL], [("layout", qa.FAIL)])
+        self.assertIn("pre-global-only-", self.layout(rep)[0][2])
+        self.assertEqual(rep.exit_code(), 1)
+
+    def test_a_global_partition_is_not_a_study_partition_and_both_serve_it(self):
         auth, opn_cls = self.global_release("global")
         with serve(auth) as hpds, serve(opn_cls) as opn, serve(auth) as api, serve(FakeDict) as dic:
             rep = self.run_qa(hpds, opn, api, dic)
         self.assertEqual(self.failing(rep), set())
-        for check in ("partition.patients", "concept.sample", "dict.consent", "dict.study_paths", "dict.global_paths"):
-            self.assertNotIn("global", {r["case"] for r in rep.results if r["check"] == check}, check)
-        for check in ("union", "open.consents", "open.none", "api.same"):
+        self.assertEqual([(c, s) for c, s, _ in self.layout(rep)], [("layout", qa.PASS)])
+        for check in ("union", "open.consents", "api.same", "dict.consent", "dict.study_paths", "dict.global_paths"):
             cases = [r["case"] for r in rep.results if r["check"] == check]
             self.assertTrue(cases and not any("global" in c for c in cases), (check, cases))
+        # the global partition is in the authorized expected set: its patients, observations and concepts are counted through its own name
+        for check in ("partition.patients", "partition.observations"):
+            self.assertIn(("global", qa.PASS), {(r["case"], r["status"]) for r in rep.results if r["check"] == check})
+        self.assertTrue(any(r["check"] == "concept.sample" and r["case"].startswith("global patients") and r["status"] == qa.PASS for r in rep.results))
         none = [r for r in rep.results if r["check"] == "open.none" and r["case"].startswith("no consents, no clause")]
         self.assertEqual([r["status"] for r in none], [qa.PASS])
-        self.assertIn("counts 1 patients the study partitions do not (study partitions 6, global 7)", none[0]["detail"])
+        self.assertEqual(none[0]["expected"], 7)  # the study partitions' 6 patients and patient 7, who only the global partition holds
         served = [r for r in rep.results if r["check"] == "global.served"]
-        self.assertTrue(served and all(r["status"] == qa.PASS and "globals=global" in r["detail"] for r in served), served)
+        self.assertTrue(served and all(r["status"] == qa.PASS for r in served), served)
         self.assertEqual({"open", "authorized"}, {r["case"].split()[1] for r in served})
-        self.assertTrue(any(r["check"] == "partition.observations" and r["case"] == "global" and r["status"] == qa.PASS for r in rep.results))
-        self.assertTrue(all("globals=global" in r["detail"] for r in rep.results if r["check"] == "partition.patients"))
 
-    def test_a_global_partition_without_a_kind_is_found_by_its_name(self):
-        auth, opn_cls = self.global_release("global", kind=False)
+    def test_the_underscore_global_name_is_accepted_end_to_end(self):
+        auth, opn_cls = self.global_release("_global")
+        with serve(auth) as hpds, serve(opn_cls) as opn, serve(auth) as api, serve(FakeDict) as dic:
+            rep = self.run_qa(hpds, opn, api, dic)
+        self.assertEqual(self.failing(rep), set())
+        self.assertEqual([(c, s) for c, s, _ in self.layout(rep)], [("layout", qa.PASS)])
+        self.assertIn(("_global", qa.PASS), {(r["case"], r["status"]) for r in rep.results if r["check"] == "partition.patients"})
+        served = {r["case"].split()[1] for r in rep.results if r["check"] == "global.served" and r["status"] == qa.PASS}
+        self.assertEqual(served, {"open", "authorized"})
+        self.assertTrue(all(r["case"].startswith("_global ") for r in rep.results if r["check"] == "global.served"))
+
+    def test_an_underscore_global_without_a_kind_is_never_a_study_partition(self):
+        for name in ("global", "_global"):
+            auth, opn_cls = self.global_release(name, kind=False)
+            with serve(auth) as hpds, serve(opn_cls) as opn:
+                rep = self.run_qa(hpds, opn)
+            self.assertEqual(self.failing(rep), set(), name)
+            self.assertFalse([r for r in rep.results if r["check"] in ("union", "open.consents") and name in r["case"]])
+            self.assertIn("global.served", {r["check"] for r in rep.results})
+        self.assertTrue(qa.is_global("_global", []))
+        self.assertTrue(qa.is_global("global", []))
+        self.assertFalse(qa.is_global("Global", []))
+        self.assertFalse(qa.is_global("phs000000.c1", []))
+
+    def test_refused_names_fail_the_layout(self):
+        for bad in ("Global", "_GLOBAL", "__global", "_phs000000.c1"):
+            auth, opn_cls = self.global_release("global", extra_parts=[{"name": bad, "patients": 1, "observations": 2}])
+            with serve(auth) as hpds, serve(opn_cls) as opn:
+                rep = self.run_qa(hpds, opn)
+            fails = [(c, d) for c, s, d in self.layout(rep) if s == qa.FAIL]
+            self.assertEqual([c for c, _ in fails], [bad], bad)
+            self.assertEqual(rep.exit_code(), 1)
+
+    def test_a_kind_and_name_that_disagree_fail_the_layout(self):
+        auth, opn_cls = self.global_release("global")
+        with open(self.manifest) as f:
+            data = json.load(f)
+        for p in data["partitions"]:
+            p["kind"] = "study" if p["name"] == "global" else p["kind"]
+        with open(self.manifest, "w") as f:
+            json.dump(data, f)
+        with serve(auth) as hpds:
+            rep = self.run_qa(hpds)
+        self.assertEqual([c for c, s, _ in self.layout(rep) if s == qa.FAIL], ["global"])
+        auth, opn_cls = self.global_release("global")
+        with open(self.manifest) as f:
+            data = json.load(f)
+        for p in data["partitions"]:
+            if p["name"] == "phs999999.c1":
+                p["kind"] = "global"
+        with open(self.manifest, "w") as f:
+            json.dump(data, f)
+        with serve(auth) as hpds:
+            rep = self.run_qa(hpds)
+        self.assertIn("phs999999.c1", [c for c, s, _ in self.layout(rep) if s == qa.FAIL])
+        self.assertFalse([r for r in rep.results if r["check"] in ("union", "open.consents") and "phs999999.c1" in r["case"]])  # not counted as a study either
+
+    def test_both_global_names_fail_the_layout(self):
+        data = dict(DATA, _global={CONSENTS: EVERYONE})
+        auth, opn_cls = self.global_release("global", data=data)
         with serve(auth) as hpds, serve(opn_cls) as opn:
             rep = self.run_qa(hpds, opn)
-        self.assertNotIn("global", {r["case"] for r in rep.results if r["check"] == "partition.patients"})
-        self.assertIn("global.served", {r["check"] for r in rep.results})
+        fails = [d for c, s, d in self.layout(rep) if s == qa.FAIL]
+        self.assertEqual(len(fails), 1)
+        self.assertIn("two global partitions (_global, global)", fails[0])
+        self.assertEqual(rep.exit_code(), 1)
 
-    def test_an_authorized_hpds_that_serves_the_global_partition_fails(self):
-        auth, opn_cls = self.global_release("global", serve_global_to_auth=True)
+    def test_no_global_partition_fails_the_layout(self):
+        data = {p: v for p, v in DATA.items() if p != "global"}
+        write_store(os.path.join(self.tmp.name, "nostore"), data)
+        self.store = os.path.join(self.tmp.name, "nostore")
+        self.write_manifest({p: {"patients": len(set().union(*c.values())), "observations": sum(len(s) for s in c.values()) * OBS} for p, c in data.items()})
+        with serve(variant(Fake, data=data)) as hpds, serve(variant(Fake, data=data, require_filter=False)) as opn:
+            rep = self.run_qa(hpds, opn)
+        self.assertEqual([(c, s, d) for c, s, d in self.layout(rep)], [("layout", qa.FAIL, "no global partition: the global layout requires one")])
+        self.assertEqual(rep.exit_code(), 1)
+
+    def test_a_global_partition_in_a_manifest_but_not_in_the_store_fails(self):
+        auth, opn_cls = self.global_release("global")
+        shutil.rmtree(os.path.join(self.store, "global"))
         with serve(auth) as hpds, serve(opn_cls) as opn:
             rep = self.run_qa(hpds, opn)
-        self.assertIn("global.served", self.failing(rep))
+        self.assertEqual([(c, s) for c, s, _ in self.layout(rep)], [("layout", qa.FAIL)])
+        self.assertIn("not in the store", self.layout(rep)[0][2])
+
+    def test_a_global_partition_the_authorized_hpds_does_not_serve_fails(self):
+        auth, opn_cls = self.global_release("global")
+        studies = {p: v for p, v in auth.data.items() if p != "global"}
+        with serve(variant(Fake, data=studies)) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        failed = {(r["check"], r["case"].split()[1] if r["check"] == "global.served" else r["case"]) for r in rep.results if r["status"] == qa.FAIL}
+        self.assertIn(("global.served", "authorized"), failed)
+        self.assertIn(("partition.patients", "global"), failed)
+        self.assertNotIn(("global.served", "open"), failed)
 
     def test_a_missing_open_hpds_skips_the_open_side_only(self):
         auth, _ = self.global_release("global")
@@ -591,17 +697,7 @@ class QaTest(unittest.TestCase):
         rows = {r["case"].split()[1] if " " in r["case"] else r["case"]: r["status"] for r in rep.results if r["check"] == "global.served"}
         self.assertEqual(rows, {"open": qa.SKIP, "authorized": qa.PASS})
 
-    def test_in_mode_both_the_authorized_side_is_skipped_and_the_study_counts_still_compare(self):
-        auth, opn_cls = self.global_release("both")
-        with serve(auth) as hpds, serve(opn_cls) as opn:
-            rep = self.run_qa(hpds, opn)
-        served = {r["case"]: r["status"] for r in rep.results if r["check"] == "global.served"}
-        self.assertEqual(served["global authorized"], qa.SKIP)
-        self.assertEqual(self.failing(rep), set())
-        self.assertNotIn(qa.INCONCLUSIVE, {r["status"] for r in rep.results if r["check"] == "global.served"})
-        self.assertTrue(any(r["check"] == "partition.patients" and r["case"] == "phs000000.c1" and r["status"] == qa.PASS and "globals=both" in r["detail"] for r in rep.results))
-
-    def test_a_study_count_that_differs_from_the_manifest_in_mode_global_is_still_a_failure(self):
+    def test_a_study_count_that_differs_from_the_manifest_is_a_failure(self):
         auth, opn_cls = self.global_release("global")
         with open(self.manifest) as f:
             data = json.load(f)
@@ -614,16 +710,15 @@ class QaTest(unittest.TestCase):
             rep = self.run_qa(hpds, opn)
         bad = [r for r in rep.results if r["status"] == qa.FAIL]
         self.assertEqual([(r["check"], r["case"]) for r in bad], [("partition.patients", "phs000000.c1")])
-        self.assertIn("globals=global", bad[0]["detail"])
 
-    def test_an_open_hpds_that_lacks_the_global_partition_fails_the_no_consents_bound(self):
+    def test_an_open_hpds_that_lacks_the_global_partition_fails_the_no_consents_count(self):
         auth, _ = self.global_release("global")
         studies = {p: v for p, v in auth.data.items() if p != "global"}
         with serve(auth) as hpds, serve(variant(Fake, data=studies, require_filter=False)) as opn:
             rep = self.run_qa(hpds, opn)
         self.assertIn(("open.none", "no consents, no clause = all partitions"), {(r["check"], r["case"]) for r in rep.results if r["status"] == qa.FAIL})
 
-    def test_without_study_patients_in_the_manifest_mode_global_is_inconclusive_for_partition_patients(self):
+    def test_without_study_patients_in_the_manifest_partition_patients_is_inconclusive(self):
         auth, opn_cls = self.global_release("global")
         with open(self.manifest) as f:
             data = json.load(f)
@@ -634,8 +729,8 @@ class QaTest(unittest.TestCase):
             json.dump(data, f)
         with serve(auth) as hpds, serve(opn_cls) as opn:
             rep = self.run_qa(hpds, opn)
-        rows = [r for r in rep.results if r["check"] == "partition.patients"]
-        self.assertTrue(rows and all(r["status"] == qa.INCONCLUSIVE and "globals=global" in r["detail"] for r in rows), rows)
+        rows = [r for r in rep.results if r["check"] == "partition.patients" and r["case"] != "global"]
+        self.assertTrue(rows and all(r["status"] == qa.INCONCLUSIVE for r in rows), rows)
         self.assertEqual(self.failing(rep), set())
 
     def test_a_global_partition_without_columnmeta_is_inconclusive(self):
@@ -646,15 +741,13 @@ class QaTest(unittest.TestCase):
         served = [r for r in rep.results if r["check"] == "global.served"]
         self.assertEqual([(r["case"], r["status"]) for r in served], [("global", qa.INCONCLUSIVE)])
 
-    def test_a_study_partition_without_columnmeta_makes_the_authorized_side_inconclusive(self):
-        auth, opn_cls = self.global_release("both")
+    def test_a_study_partition_without_columnmeta_still_checks_the_authorized_global_side(self):
+        auth, opn_cls = self.global_release("global")
         os.remove(os.path.join(self.store, "phs999999.c1", "columnMeta.csv"))
         with serve(auth) as hpds, serve(opn_cls) as opn:
             rep = self.run_qa(hpds, opn)
-        served = {r["case"]: r for r in rep.results if r["check"] == "global.served"}
-        self.assertEqual(served["global authorized"]["status"], qa.INCONCLUSIVE)
-        self.assertIn("no columnMeta.csv for 1 study partitions", served["global authorized"]["detail"])
-        self.assertFalse([c for c in served if c.startswith("global authorized ")])
+        served = {r["case"].split()[1]: r["status"] for r in rep.results if r["check"] == "global.served"}
+        self.assertEqual(served, {"open": qa.PASS, "authorized": qa.PASS})
         self.assertNotIn("global.served", self.failing(rep))
 
     def test_with_no_sample_the_global_check_is_skipped_and_not_unbounded(self):
@@ -663,18 +756,6 @@ class QaTest(unittest.TestCase):
             rep = self.run_qa(hpds, opn, extra=["--sample", "0"])
         served = [(r["case"], r["status"]) for r in rep.results if r["check"] == "global.served"]
         self.assertEqual(served, [("global", qa.SKIP)])
-
-    def test_a_globals_source_that_is_not_an_object_is_ignored(self):
-        with open(self.manifest, "w") as f:
-            json.dump({"source": "s3://x/", "partitions": []}, f)
-        self.assertIsNone(qa.manifest_globals(self.manifest))
-
-    def test_a_manifest_without_kind_or_globals_changes_nothing(self):
-        with serve(variant(Fake)) as hpds, serve(variant(Fake, require_filter=False)) as opn:
-            rep = self.run_qa(hpds, opn)
-        self.assertEqual(self.failing(rep), set())
-        self.assertNotIn("global.served", {r["check"] for r in rep.results})
-        self.assertFalse(any("globals=" in r["detail"] for r in rep.results))
 
     def test_exit_codes(self):
         rep = qa.Report()
