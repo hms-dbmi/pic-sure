@@ -10,7 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import edu.harvard.hms.dbmi.avillach.commons.audit.VerifiedCaller;
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
+import edu.harvard.hms.dbmi.avillach.gateway.filter.McpCallerFilter;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
@@ -90,18 +92,80 @@ class InboundIdentityHeaderSanitizingFilterTest {
     }
 
     @Test
-    void stripsReservedServiceClientTypeFromExternalRequests() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/auth/user/me/consents");
-        request.addHeader("x-client-type", "SERVICE");
+    void rejectsEveryClientTypeThatIsNotOnTheAllowlistWith400() throws Exception {
+        List<String> unexpected = List.of(
+            "curl-script", "SERVICE", "mcp", "MCP", "PYTHON_ADAPTER, curl-script", "PYTHON_ADAPTER,service", " Service ,R_ADAPTER",
+            "PYTHON_ADAPTER, FRONTEND", "PYTHON_ADAPTER,", ",PYTHON_ADAPTER"
+        );
+        for (String value : unexpected) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+            request.addHeader("X-Client-Type", value);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+
+            filter.doFilter(request, response, (req, resp) -> captured.set((HttpServletRequest) req));
+
+            assertThat(response.getStatus()).as(value).isEqualTo(400);
+            assertThat(response.getContentAsString()).as(value).contains("unexpected_caller_type");
+            assertThat(captured.get()).as(value).isNull();
+        }
+    }
+
+    @Test
+    void rejectsARepeatedHeaderEvenWhenEveryLineIsAllowed() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        request.addHeader("X-Client-Type", "PYTHON_ADAPTER");
+        request.addHeader("X-Client-Type", "FRONTEND");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
-        filter.doFilter(request, response, (req, resp) -> captured.set((HttpServletRequest) req));
+        filter.doFilter(request, response, (req, resp) -> {
+        });
 
-        HttpServletRequest wrapped = captured.get();
-        assertThat(wrapped.getHeader("X-Client-Type")).isNull();
-        assertThat(wrapped.getHeaders("x-client-type").hasMoreElements()).isFalse();
-        assertThat(Collections.list(wrapped.getHeaderNames())).doesNotContain("x-client-type");
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getContentAsString()).contains("unexpected_caller_type");
+    }
+
+    @Test
+    void passesARequestWithAnAbsentOrBlankClientType() throws Exception {
+        MockHttpServletRequest absent = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        MockHttpServletRequest blank = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        blank.addHeader("X-Client-Type", "  ");
+
+        assertThat(sanitize(absent)).isNotNull();
+        assertThat(sanitize(blank)).isNotNull();
+    }
+
+    @Test
+    void aVerifiedMcpCallerMayPresentMcpButItIsHiddenFromTheWrappedRequest() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
+        request.addHeader("X-Client-Type", "mcp");
+        VerifiedCaller.set(request, McpCallerFilter.CALLER);
+
+        HttpServletRequest downstream = sanitize(request);
+
+        assertThat(downstream).isNotNull();
+        assertThat(downstream.getHeader("X-Client-Type")).isNull();
+    }
+
+    @Test
+    void keepsEveryClientTypeOnTheAllowlist() throws Exception {
+        for (String value : new String[] {"PYTHON_ADAPTER", "r_adapter", "FRONTEND"}) {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/query/sync");
+            request.addHeader("X-Client-Type", value);
+            AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+
+            filter.doFilter(request, new MockHttpServletResponse(), (req, resp) -> captured.set((HttpServletRequest) req));
+
+            assertThat(captured.get().getHeader("X-Client-Type")).isEqualToIgnoringCase(value);
+        }
+    }
+
+    @Test
+    void rewritesAnAcceptedClientTypeToItsListedSpelling() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/query/sync");
+        request.addHeader("X-Client-Type", "r_adapter");
+
+        assertThat(sanitize(request).getHeader("X-Client-Type")).isEqualTo("R_ADAPTER");
     }
 
     @Test
@@ -139,19 +203,31 @@ class InboundIdentityHeaderSanitizingFilterTest {
     }
 
     @Test
-    void stripsApiKeyHeaderRegardlessOfCaseBeforeDownstream() throws Exception {
+    void stripsAuthorizationCarryingAnApiKeyBeforeDownstream() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
-        request.addHeader("x-PiCsUrE-aPi-kEy", "secret-api-key");
+        request.addHeader("authorization", "bearer picsure_u_secretKey");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
         filter.doFilter(request, response, (req, resp) -> captured.set((HttpServletRequest) req));
 
         HttpServletRequest downstream = captured.get();
-        assertThat(downstream.getHeader("X-PICSURE-API-Key")).isNull();
-        assertThat(downstream.getHeader("x-picsure-api-key")).isNull();
-        assertThat(downstream.getHeaders("X-PICSURE-API-Key").hasMoreElements()).isFalse();
-        assertThat(Collections.list(downstream.getHeaderNames())).doesNotContain("x-PiCsUrE-aPi-kEy", "X-PICSURE-API-Key");
+        assertThat(downstream.getHeader("Authorization")).isNull();
+        assertThat(downstream.getHeaders("Authorization").hasMoreElements()).isFalse();
+        assertThat(Collections.list(downstream.getHeaderNames())).doesNotContain("authorization", "Authorization");
+    }
+
+    @Test
+    void stripsAuthorizationWhenAnyValueCarriesAnApiKey() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("Authorization", "Bearer eyJlogin.token");
+        request.addHeader("Authorization", "Bearer picsure_u_secretKey");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+        filter.doFilter(request, response, (req, resp) -> captured.set((HttpServletRequest) req));
+
+        assertThat(captured.get().getHeaders("Authorization").hasMoreElements()).isFalse();
     }
 
     @Test
@@ -164,5 +240,65 @@ class InboundIdentityHeaderSanitizingFilterTest {
         filter.doFilter(request, response, (req, resp) -> captured.set((HttpServletRequest) req));
 
         assertThat(captured.get().getHeader("Authorization")).isEqualTo("Bearer abc");
+    }
+
+    private HttpServletRequest sanitize(MockHttpServletRequest request) throws Exception {
+        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+        filter.doFilter(request, new MockHttpServletResponse(), (req, resp) -> captured.set((HttpServletRequest) req));
+        return captured.get();
+    }
+
+    @Test
+    void mcpTokenNeverReachesDownstreamOnAnyRoute() throws Exception {
+        for (String path : List.of(McpCallerFilter.MCP_PATH, "/hpds/auth/query/sync", "/auth/user/me")) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+            request.addHeader("x-pic-sure-mcp-token", "mcp-secret");
+
+            HttpServletRequest downstream = sanitize(request);
+
+            assertThat(downstream.getHeader(McpCallerFilter.TOKEN_HEADER)).isNull();
+            assertThat(downstream.getHeaders(McpCallerFilter.TOKEN_HEADER).hasMoreElements()).isFalse();
+            assertThat(Collections.list(downstream.getHeaderNames())).doesNotContain("x-pic-sure-mcp-token", McpCallerFilter.TOKEN_HEADER);
+        }
+    }
+
+    @Test
+    void apiKeyReachesTheMcpRoute() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", McpCallerFilter.MCP_PATH);
+        request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
+
+        HttpServletRequest downstream = sanitize(request);
+
+        assertThat(downstream.getHeader("Authorization")).isEqualTo("Bearer picsure_u_site-api-key");
+        assertThat(Collections.list(downstream.getHeaders("authorization"))).containsExactly("Bearer picsure_u_site-api-key");
+        assertThat(Collections.list(downstream.getHeaderNames())).contains("Authorization");
+    }
+
+    @Test
+    void apiKeyReachesAnEncodedSpellingOfTheMcpRoute() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/%6Dcp");
+        request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
+
+        HttpServletRequest downstream = sanitize(request);
+
+        assertThat(downstream.getHeader("Authorization")).isEqualTo("Bearer picsure_u_site-api-key");
+        assertThat(Collections.list(downstream.getHeaderNames())).contains("Authorization");
+    }
+
+    @Test
+    void apiKeyIsStrippedFromEveryRouteOtherThanExactlyMcp() throws Exception {
+        for (
+            String path : List
+                .of("/mcp/", "/mcp/tools", "/mcpx", "/%6Dcp/x", "/%256Dcp", "/%6Dcpx", "/hpds/auth/query/sync", "/auth/user/me")
+        ) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+            request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
+
+            HttpServletRequest downstream = sanitize(request);
+
+            assertThat(downstream.getHeader("Authorization")).as(path).isNull();
+            assertThat(downstream.getHeaders("Authorization").hasMoreElements()).as(path).isFalse();
+            assertThat(Collections.list(downstream.getHeaderNames())).as(path).doesNotContain("Authorization");
+        }
     }
 }

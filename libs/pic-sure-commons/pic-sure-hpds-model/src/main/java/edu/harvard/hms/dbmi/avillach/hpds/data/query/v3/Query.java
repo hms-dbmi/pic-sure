@@ -1,26 +1,40 @@
 package edu.harvard.hms.dbmi.avillach.hpds.data.query.v3;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.*;
 import java.util.stream.Collectors;
 
+@Schema(description = "A PIC-SURE v3 query: which patients to match and what to return about them.")
 public record Query(
     @Schema(
-        description = "A list of concept paths to select. Ignored for expectedResultType that do not return fields, such as COUNT"
-    ) List<String> select,
-    @Deprecated
+        description = "A list of concept paths to select. Ignored for expectedResultType that do not return fields, such as COUNT.",
+        example = "[\"\\\\demographics\\\\AGE\\\\\", \"\\\\demographics\\\\SEX\\\\\"]"
+    ) List<String> select, @Deprecated @Schema(hidden = true) List<AuthorizationFilter> authorizationFilters,
+    // Omitted when empty so open queries keep the wire shape the open endpoint accepts.
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) @Schema(
+        description = "The caller's consents, which select the data partitions HPDS reads. The query service replaces any client-supplied "
+            + "value with the consents PSAMA grants the caller.",
+        example = "[{\"value\": \"phs000007.c1\"}]"
+    ) Set<UserConsent> userConsents,
+    @Schema(description = "An object specifying phenotypic filters.") PhenotypicClause phenotypicClause,
+    @Schema(description = "A list of genomic filters.") List<GenomicFilter> genomicFilters,
     @Schema(
-        description = "A list of filters specifically applied for authorization purposes", deprecated = true
-    ) List<AuthorizationFilter> authorizationFilters,
-    Set<UserConsent> userConsents,
-    @Schema(description = "An object specifying phenotypic filters") PhenotypicClause phenotypicClause,
-    @Schema(description = "A list of genomic filters") List<GenomicFilter> genomicFilters,
-    @Schema(description = "An object specifying the result type") ResultType expectedResultType,
-    @Schema(description = "An externally passed UUID to assign to this query") UUID picsureId,
-    @Schema(description = "An internally generated UUID identifying this query") UUID id
+        description = "The result to compute. Which result types a path accepts depends on the path and the backend; the Queries "
+            + "section lists them for each.",
+        requiredMode = Schema.RequiredMode.REQUIRED
+    ) ResultType expectedResultType,
+    @Schema(
+        description = "An externally passed UUID to assign to this query.", example = "8694e3d4-5cb4-410f-8431-993445e6d3f6"
+    ) UUID picsureId,
+    @Schema(description = "An internally generated UUID identifying this query.", example = "8694e3d4-5cb4-410f-8431-993445e6d3f6") UUID id
 ) {
+
+    public Query {
+        userConsents = userConsents == null ? Set.of() : userConsents;
+    }
 
     @Override
     public List<String> select() {

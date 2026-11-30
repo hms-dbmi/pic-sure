@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.commons.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -19,6 +20,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
+import jakarta.servlet.FilterChain;
 
 class AuditLoggingFilterTest {
 
@@ -63,6 +65,18 @@ class AuditLoggingFilterTest {
     }
 
     @Test
+    void shouldNotFilterMatchesTheDecodedPathSoEncodedSpellingsOfSkippedPathsAreSkipped() {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of("/logging"));
+
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/system/%73tatus"))).isTrue();
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/x/openapi%2Ejson"))).isTrue();
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("POST", "/%6Cogging/audit"))).isTrue();
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("POST", "/%256Cogging/audit"))).isFalse();
+    }
+
+    @Test
     void shouldNotFilterIsFalseForAnOrdinaryRequest() {
         LoggingClient client = mock(LoggingClient.class);
         when(client.isEnabled()).thenReturn(true);
@@ -71,18 +85,33 @@ class AuditLoggingFilterTest {
         assertThat(filter.shouldNotFilter(new MockHttpServletRequest("POST", "/query/sync"))).isFalse();
     }
 
+    /**
+     * Runs the same request through the unsubclassed filter first and checks it emits, so the later silence can only come from the subclass
+     * override and not from the base skip rules.
+     */
     @Test
-    void shouldNotFilterIsOverridableBySubclasses() {
+    void subclassOverrideOfShouldNotFilterSuppressesTheAuditEvent() throws Exception {
         LoggingClient client = mock(LoggingClient.class);
         when(client.isEnabled()).thenReturn(true);
-        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of()) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        new AuditLoggingFilter(client, routes, new AuditContext(), List.of()).doFilter(request, response, new MockFilterChain());
+        verify(client, times(1)).send(any(LoggingEvent.class));
+        clearInvocations(client);
+
+        AuditLoggingFilter subclass = new AuditLoggingFilter(client, routes, new AuditContext(), List.of()) {
             @Override
             protected boolean shouldNotFilter(jakarta.servlet.http.HttpServletRequest request) {
                 return true;
             }
         };
 
-        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("POST", "/query/sync"))).isTrue();
+        subclass.doFilter(request, response, new MockFilterChain());
+
+        verify(client, never()).send(any(LoggingEvent.class));
+        verify(client, never()).send(any(LoggingEvent.class), any(), any());
     }
 
     @Test
@@ -162,6 +191,140 @@ class AuditLoggingFilterTest {
         assertThat(eventCaptor.getValue().getCaller()).isNull();
     }
 
+    @Test
+    void withNoClientTypeAllowlistTheRawXClientTypeHeaderIsStillTheCaller() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), null);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("X-Client-Type", "mcp");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getCaller()).isEqualTo("mcp");
+        assertThat(eventCaptor.getValue().getMetadata()).isNull();
+    }
+
+    @Test
+    void withClientTypeAllowlistOnAndNoVerifiedCallerAClaimedMcpIsOnlyRecordedAsAClaim() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), ClientTypeAllowlist.DEFAULT);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("X-Client-Type", "mcp");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getCaller()).isEqualTo("UNKNOWN");
+        assertThat(eventCaptor.getValue().getMetadata()).containsEntry("client_type_claimed", "mcp");
+    }
+
+    @Test
+    void withClientTypeAllowlistOnAnUnreservedHeaderIsTheCallerAndTheClaim() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), ClientTypeAllowlist.DEFAULT);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("X-Client-Type", "R_ADAPTER");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getCaller()).isEqualTo("R_ADAPTER");
+        assertThat(eventCaptor.getValue().getMetadata()).containsEntry("client_type_claimed", "R_ADAPTER");
+    }
+
+    @Test
+    void withClientTypeAllowlistOnAnUnlistedHeaderIsOnlyRecordedAsAClaim() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), ClientTypeAllowlist.DEFAULT);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("X-Client-Type", "curl-script");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getCaller()).isEqualTo("UNKNOWN");
+        assertThat(eventCaptor.getValue().getMetadata()).containsEntry("client_type_claimed", "curl-script");
+    }
+
+    @Test
+    void withClientTypeAllowlistOnAnAbsentHeaderTheCallerIsUnknown() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), ClientTypeAllowlist.DEFAULT);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getCaller()).isEqualTo("UNKNOWN");
+        assertThat(eventCaptor.getValue().getMetadata()).isNull();
+    }
+
+    @Test
+    void withClientTypeAllowlistOnAClaimedServiceCallerIsNotRecordedAsTheCaller() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), ClientTypeAllowlist.DEFAULT);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("X-Client-Type", "Service");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getCaller()).isEqualTo("UNKNOWN");
+        assertThat(eventCaptor.getValue().getMetadata()).containsEntry("client_type_claimed", "Service");
+    }
+
+    @Test
+    void withClientTypeAllowlistOnACallerSetByALaterFilterWinsOverTheHeader() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), ClientTypeAllowlist.DEFAULT);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("X-Client-Type", "PYTHON_ADAPTER");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+        FilterChain chainThatVerifiesTheCaller = (req, res) -> VerifiedCaller.set(req, "mcp");
+
+        filter.doFilter(request, response, chainThatVerifiesTheCaller);
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getCaller()).isEqualTo("mcp");
+        assertThat(eventCaptor.getValue().getMetadata()).containsEntry("client_type_claimed", "PYTHON_ADAPTER");
+    }
+
+    @Test
     void srcIpIsTheRightmostXffEntrySoAClientSuppliedLeadingEntryIsNeverUsed() throws Exception {
         LoggingClient client = mock(LoggingClient.class);
         when(client.isEnabled()).thenReturn(true);
@@ -212,5 +375,51 @@ class AuditLoggingFilterTest {
 
         verify(client, never()).send(any(LoggingEvent.class));
         verify(client, never()).send(any(LoggingEvent.class), any(), any());
+    }
+
+    private final AuditRouteTable routedPaths = new AuditRouteTable(
+        List.of(
+            new AuditRoute(Pattern.compile("^(?:/[a-z0-9-]+)+?/query/?$"), "POST", "QUERY", "query.submitted"),
+            new AuditRoute(Pattern.compile("^/mcp$"), "POST", "OTHER", "mcp.request")
+        )
+    );
+
+    private LoggingEvent emittedFor(String rawPath) throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(client, routedPaths, new AuditContext(), List.of(), ClientTypeAllowlist.DEFAULT);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(new MockHttpServletRequest("POST", rawPath), response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(client, times(1)).send(eventCaptor.capture());
+        return eventCaptor.getValue();
+    }
+
+    @Test
+    void anEncodedMcpSpellingMatchesTheRouteItsDecodedPathMatches() throws Exception {
+        LoggingEvent event = emittedFor("/%6Dcp");
+
+        assertThat(event.getAction()).isEqualTo("mcp.request");
+        assertThat(event.getRequest().getUrl()).isEqualTo("/%6Dcp");
+    }
+
+    @Test
+    void anEncodedHpdsSpellingMatchesTheQueryRouteItsDecodedPathMatches() throws Exception {
+        LoggingEvent event = emittedFor("/%68pds/auth/%71uery");
+
+        assertThat(event.getEventType()).isEqualTo("QUERY");
+        assertThat(event.getAction()).isEqualTo("query.submitted");
+        assertThat(event.getRequest().getUrl()).isEqualTo("/%68pds/auth/%71uery");
+    }
+
+    @Test
+    void anEncodedPercentIsDecodedOnceAndNeverAgain() throws Exception {
+        LoggingEvent event = emittedFor("/%256Dcp");
+
+        assertThat(event.getEventType()).isEqualTo("OTHER");
+        assertThat(event.getAction()).isEqualTo("POST");
     }
 }
