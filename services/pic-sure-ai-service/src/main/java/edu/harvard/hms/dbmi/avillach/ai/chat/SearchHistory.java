@@ -25,31 +25,41 @@ final class SearchHistory {
      * @param result its result
      */
     void learn(JsonNode arguments, JsonNode result) {
-        learnTermMatches(arguments, result);
+        learnTermMatches(arguments, result, false);
         learnLastMatchedSearch(arguments, result);
     }
 
-    /** Also how a later turn carries over an earlier turn's per-term hits and misses, without its matched searches. */
-    void learnTermMatches(JsonNode arguments, JsonNode result) {
+    /**
+     * Also how a later turn carries over an earlier turn's per-term hits and misses, without its matched searches.
+     *
+     * @param hitsOnly record only the terms that matched; a miss under a facet says nothing about the search once the facet is cleared
+     */
+    void learnTermMatches(JsonNode arguments, JsonNode result, boolean hitsOnly) {
         JsonNode totals = result.path("termTotals");
         if (totals.isObject()) {
-            totals.properties().forEach(e -> record(e.getKey(), e.getValue().asInt(0) > 0));
+            totals.properties().forEach(e -> record(e.getKey(), e.getValue().asInt(0) > 0, hitsOnly));
             return;
         }
-        List<String> terms = TermBalancedSearch.terms(TermBalancedSearch.searchText(arguments));
+        String text = TermBalancedSearch.searchText(arguments);
+        List<String> terms = TermBalancedSearch.terms(text);
         if (terms.size() == 1 && result.path("total").isInt()) {
-            record(terms.getFirst(), result.path("total").asInt() > 0);
+            record(terms.getFirst(), result.path("total").asInt() > 0, hitsOnly);
+        }
+        JsonNode concepts = result.path("concepts");
+        if (concepts.isArray() && !concepts.isEmpty()) {
+            // A multi-term search whose result has no per-term totals still found its terms together.
+            terms.stream().map(SearchHistory::key).filter(k -> !k.isEmpty() && !unmatchedTerms.contains(k)).forEach(matchedTerms::add);
         }
     }
 
-    private void record(String term, boolean matched) {
+    private void record(String term, boolean matched, boolean hitsOnly) {
         String key = key(term);
         if (matched) {
             unmatchedTerms.remove(key);
             if (!key.isEmpty()) {
                 matchedTerms.add(key);
             }
-        } else if (!key.isEmpty()) {
+        } else if (!hitsOnly && !key.isEmpty()) {
             unmatchedTerms.add(key);
         }
     }
@@ -63,11 +73,6 @@ final class SearchHistory {
         boolean browse = !hasText && !narrowing.isEmpty();
         if ((hasText || browse) && concepts.isArray() && !concepts.isEmpty()) {
             matchedSearches++;
-            if (hasText && !result.path("termTotals").isObject()) {
-                // A multi-term search whose result has no per-term totals still found its terms together.
-                TermBalancedSearch.terms(text).stream().map(SearchHistory::key).filter(k -> !unmatchedTerms.contains(k))
-                    .forEach(matchedTerms::add);
-            }
             lastMatchedSearch = hasText ? text : "";
             lastMatchedFacets = narrowing;
         }
@@ -110,8 +115,9 @@ final class SearchHistory {
         return new TermSplit(byVerified.get(true), byVerified.get(false));
     }
 
+    /** The form the dictionary reports a term in: it turns every character that is not a letter, digit or space into a space. */
     private static String key(String term) {
-        return term.trim().toLowerCase(Locale.ROOT);
+        return term.replaceAll("[^\\p{L}\\p{N}\\s]", " ").replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
     }
 
     /**

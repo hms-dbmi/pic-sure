@@ -119,10 +119,9 @@ final class EarlierTurns {
                 state.learnPathsFrom(output.toolName(), output.content());
                 if (ToolUseLoopService.SEARCH_CONCEPTS.equals(output.toolName())) {
                     JsonNode arguments = ToolUseLoopService.readJson(output.argumentsJson());
-                    // A miss under a facet says nothing about the search once the researcher clears it.
-                    if (FacetSelection.listedIn(arguments).isEmpty()) {
-                        state.searches.learnTermMatches(arguments, ToolUseLoopService.readJson(output.content()));
-                    }
+                    // A miss under a facet says nothing about the search once the researcher clears it, but a hit still does.
+                    boolean narrowed = !FacetSelection.listedIn(arguments).isEmpty();
+                    state.searches.learnTermMatches(arguments, ToolUseLoopService.readJson(output.content()), narrowed);
                 }
                 if (ToolUseLoopService.LIST_FACETS.equals(output.toolName())) {
                     state.knownFacets.learnFromListFacets(output.content());
