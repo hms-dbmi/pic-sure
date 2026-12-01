@@ -152,7 +152,7 @@ class AggregateServiceTest {
     void crossCountUsesSelectField() {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         when(backend.search(any())).thenReturn(consentsSearch());
-        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{}"));
+        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{\"\\\\_studies_consents\\\\\":\"100\"}"));
         AggregateService svc = service(backend, new AggregateProperties());
 
         svc.querySync(sync("CROSS_COUNT"));

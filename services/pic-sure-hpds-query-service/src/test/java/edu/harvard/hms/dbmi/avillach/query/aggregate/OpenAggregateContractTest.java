@@ -37,6 +37,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -48,6 +49,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -61,6 +66,7 @@ import edu.harvard.dbmi.avillach.domain.StoredQuery;
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureExceptionAdvice;
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
+import edu.harvard.hms.dbmi.avillach.query.error.GlobalExceptionHandler;
 import edu.harvard.hms.dbmi.avillach.query.operations.OperationsClient;
 
 /**
@@ -285,6 +291,30 @@ class OpenAggregateContractTest {
 
         assertThat(sent()).hasSize(1);
         assertThat(sent().get(0).getBodyAsString()).isEqualTo(fromVisualization);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"COUNT", "CROSS_COUNT"})
+    void crossCountWithoutTheTotalIs502AndLogsAnError(String resultType) throws Exception {
+        downstream.stubFor(
+            WireMock.post(urlEqualTo(SYNC_URL)).withRequestBody(matchingJsonPath("$.query.expectedResultType", equalTo("CROSS_COUNT")))
+                .willReturn(okJson("{\"\\\\_studies_consents\\\\phs000007\\\\\":900,\"\\\\_studies_consents\\\\phs000179\\\\\":5}"))
+        );
+        Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        handlerLogger.addAppender(logs);
+        try {
+            mockMvc.perform(open("/hpds/open/query/sync").content(frontendSyncBody(resultType))).andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.errorType").value("upstream_unavailable"));
+        } finally {
+            handlerLogger.detachAppender(logs);
+        }
+
+        assertThat(logs.list).anySatisfy(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getThrowableProxy().getMessage()).contains("no \\_studies_consents\\ total (2 other keys)");
+        });
     }
 
     // OBSERVATION_CROSS_COUNT and VARIANT_COUNT_FOR_QUERY return exact counts for the cohort, so they are not served.

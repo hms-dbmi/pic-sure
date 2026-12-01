@@ -2,11 +2,20 @@ package edu.harvard.hms.dbmi.avillach.query.aggregate;
 
 import edu.harvard.dbmi.avillach.domain.ObfuscatedCount;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.harvard.hms.dbmi.avillach.query.config.AggregateProperties;
+import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsCommunicationException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,7 +45,14 @@ class ObfuscationServiceTest {
         for (int i = 0; i < keysAndValues.length; i += 2) {
             counts.put(keysAndValues[i], keysAndValues[i + 1]);
         }
-        return svc.obfuscateCrossCounts(counts);
+        return svc.obfuscateCrossCounts(withTotal(counts));
+    }
+
+    /** Adds the total HPDS always returns, for tests about the other keys. */
+    private static Map<String, String> withTotal(Map<String, String> counts) {
+        Map<String, String> withTotal = new LinkedHashMap<>(counts);
+        withTotal.putIfAbsent(TOTAL, "100");
+        return withTotal;
     }
 
     @Test
@@ -75,7 +91,7 @@ class ObfuscationServiceTest {
         for (int i = 0; i < suppressed; i++) {
             counts.put(STUDY + "c" + i + "\\", "1");
         }
-        assertThat(svc.obfuscateCrossCounts(counts).get(STUDY)).isEqualTo(expected);
+        assertThat(svc.obfuscateCrossCounts(withTotal(counts)).get(STUDY)).isEqualTo(expected);
     }
 
     @Test
@@ -87,7 +103,7 @@ class ObfuscationServiceTest {
         for (int i = 0; i < 8; i++) {
             counts.put(STUDY + "c" + i + "\\", "1");
         }
-        Map<String, String> out = svc.obfuscateCrossCounts(counts);
+        Map<String, String> out = svc.obfuscateCrossCounts(withTotal(counts));
         assertThat(out.get(STUDY)).isEqualTo("85 ±45");
         assertThat(out.get(HMB)).isEqualTo("45 ±5");
     }
@@ -181,10 +197,14 @@ class ObfuscationServiceTest {
     }
 
     @Test
-    void chartSuppressionFailsClosedOnMissingOrUnparseableTotal() {
-        assertThat(svc.shouldSuppressChart(Map.of())).isTrue();
-        assertThat(svc.shouldSuppressChart(null)).isTrue();
+    void chartSuppressionFailsClosedOnUnparseableTotal() {
         assertThat(svc.shouldSuppressChart(Map.of(TOTAL, "not-a-number"))).isTrue();
+    }
+
+    @Test
+    void chartSuppressionFailsOnMissingTotal() {
+        assertThatThrownBy(() -> svc.shouldSuppressChart(Map.of())).isInstanceOf(HpdsCommunicationException.class);
+        assertThatThrownBy(() -> svc.shouldSuppressChart(null)).isInstanceOf(HpdsCommunicationException.class);
     }
 
     @Test
@@ -222,7 +242,6 @@ class ObfuscationServiceTest {
             .isEqualTo("105 ±10");
         assertThat(svc.processCount("{\"\\\\_studies_consents\\\\\":\"4\"}")).isEqualTo("< 10");
         assertThat(svc.processCount("{\"\\\\_studies_consents\\\\\":\"9\"}")).isEqualTo("< 10");
-        assertThat(svc.processCount("{}")).isEqualTo("< 10");
     }
 
     @Test
@@ -238,7 +257,7 @@ class ObfuscationServiceTest {
         assertThat(custom.shouldSuppressChart(Map.of(TOTAL, "49"))).isTrue();
         assertThat(custom.shouldSuppressChart(Map.of(TOTAL, "50"))).isFalse();
         // Consent groups and the total keep the consent threshold
-        assertThat(custom.obfuscateCrossCounts(new LinkedHashMap<>(Map.of(HMB, "12"))).get(HMB)).isEqualTo("15 ±5");
+        assertThat(custom.obfuscateCrossCounts(withTotal(Map.of(HMB, "12"))).get(HMB)).isEqualTo("15 ±5");
         assertThat(custom.obfuscateCrossCounts(new LinkedHashMap<>(Map.of(TOTAL, "101"))).get(TOTAL)).isEqualTo("105 ±10");
     }
 
@@ -260,7 +279,6 @@ class ObfuscationServiceTest {
         assertThat(svc.maxChartBins(Map.of(TOTAL, "56"))).isEqualTo(6);
         assertThat(svc.maxChartBins(Map.of(TOTAL, "200"))).isEqualTo(20);
         assertThat(svc.maxChartBins(Map.of(TOTAL, "100000"))).isEqualTo(50);
-        assertThat(svc.maxChartBins(Map.of())).isEqualTo(1);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -306,15 +324,56 @@ class ObfuscationServiceTest {
         ObfuscationService raised = new ObfuscationService(props, new VisualizationFormatter());
 
         // 20-wide buckets shown at the midpoint ±10; a suppressed group adds 10 ±10; the total rounds up to 10 with ±20
-        assertThat(raised.obfuscateCrossCounts(new LinkedHashMap<>(Map.of(HMB, "19"))).get(HMB)).isEqualTo("< 20");
-        assertThat(raised.obfuscateCrossCounts(new LinkedHashMap<>(Map.of(HMB, "25"))).get(HMB)).isEqualTo("30 ±10");
+        assertThat(raised.obfuscateCrossCounts(withTotal(Map.of(HMB, "19"))).get(HMB)).isEqualTo("< 20");
+        assertThat(raised.obfuscateCrossCounts(withTotal(Map.of(HMB, "25"))).get(HMB)).isEqualTo("30 ±10");
         Map<String, String> study = new LinkedHashMap<>();
         study.put(STUDY, "33");
         study.put(HMB, "30");
         study.put(GRU, "3");
-        assertThat(raised.obfuscateCrossCounts(study).get(STUDY)).isEqualTo("50 ±20");
+        assertThat(raised.obfuscateCrossCounts(withTotal(study)).get(STUDY)).isEqualTo("50 ±20");
         assertThat(raised.obfuscateCrossCounts(new LinkedHashMap<>(Map.of(TOTAL, "101"))).get(TOTAL)).isEqualTo("110 ±20");
         // Charts keep their own threshold
         assertThat(raised.obfuscateChartBucket(10)).isEqualTo(new ObfuscatedCount(10, "10 ±5", 5));
+    }
+
+    private final Logger obfuscationLogger = (Logger) LoggerFactory.getLogger(ObfuscationService.class);
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+
+    @BeforeEach
+    void captureLogs() {
+        logs.start();
+        obfuscationLogger.addAppender(logs);
+    }
+
+    @AfterEach
+    void releaseLogs() {
+        obfuscationLogger.detachAppender(logs);
+    }
+
+    private List<String> warnings() {
+        return logs.list.stream().filter(e -> e.getLevel() == Level.WARN).map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    @Test
+    void crossCountFailsWhenOnlySubPathsAreReturned() {
+        ObfuscationService totalOnly = new ObfuscationService(new AggregateProperties(), new VisualizationFormatter());
+        Map<String, String> subPathsOnly = new LinkedHashMap<>(Map.of(STUDY, "40", HMB, "17", GRU, "23"));
+
+        assertThatThrownBy(() -> totalOnly.obfuscateCrossCounts(subPathsOnly)).isInstanceOf(HpdsCommunicationException.class)
+            .hasMessageContaining("no " + TOTAL + " total (3 other keys)");
+        assertThatThrownBy(() -> svc.obfuscateCrossCounts(subPathsOnly)).isInstanceOf(HpdsCommunicationException.class);
+    }
+
+    @Test
+    void countFailsWhenTheTotalIsMissing() {
+        assertThatThrownBy(() -> svc.processCount("{}")).isInstanceOf(HpdsCommunicationException.class);
+        assertThatThrownBy(() -> svc.processCount(mapper.writeValueAsString(Map.of(HMB, "17"))))
+            .isInstanceOf(HpdsCommunicationException.class);
+    }
+
+    @Test
+    void nonNumericValueIsSuppressedAndWarnsWithTheValue() {
+        assertThat(crossCounts(HMB, "oops").get(HMB)).isEqualTo("< 10");
+        assertThat(warnings()).anyMatch(w -> w.contains("not a number ('oops')"));
     }
 }
