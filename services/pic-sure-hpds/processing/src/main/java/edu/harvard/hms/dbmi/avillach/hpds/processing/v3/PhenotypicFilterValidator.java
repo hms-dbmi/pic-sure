@@ -14,11 +14,18 @@ public class PhenotypicFilterValidator {
 
     private static final Logger log = LoggerFactory.getLogger(PhenotypicFilterValidator.class);
 
+    private final TableStore tableStore;
+
+    public PhenotypicFilterValidator(TableStore tableStore) {
+        this.tableStore = tableStore;
+    }
+
     public void validate(PhenotypicFilter phenotypicFilter, Map<String, SummaryColumnMeta> metaStore) {
         switch (phenotypicFilter.phenotypicFilterType()) {
             case FILTER -> validateFilterFilter(phenotypicFilter, metaStore);
             case REQUIRED -> validateRequiredFilter(phenotypicFilter, metaStore);
             case ANY_RECORD_OF -> validateAnyRecordOfFilter(phenotypicFilter);
+            case TABLE_FILTER -> tableStore.validate(phenotypicFilter);
         }
     }
 

@@ -153,6 +153,8 @@ public class QueryExecutor {
             query.allFilters().stream().flatMap(phenotypicFilter -> (switch (phenotypicFilter.phenotypicFilterType()) {
                 case FILTER, REQUIRED -> List.of(phenotypicFilter.conceptPath());
                 case ANY_RECORD_OF -> phenotypicQueryExecutor.getChildConceptPaths(phenotypicFilter.conceptPath());
+                // Table columns are not selectable, so a table filter adds no output column.
+                case TABLE_FILTER -> Set.<String>of();
             }).stream()).toList();
         allConceptPaths.addAll(allFilterPaths);
         return allConceptPaths;

@@ -133,7 +133,7 @@ class QueryBinderTest {
                 args("{\"query\":{\"phenotypicClause\":{\"phenotypicFilterType\":\"NOPE\",\"conceptPath\":\"\\\\a\\\\\"}}}"),
                 CountTool.Input.class
             )
-        ).hasMessage("Field 'phenotypicFilterType' must be one of REQUIRED, FILTER, ANY_RECORD_OF.");
+        ).hasMessage("Field 'phenotypicFilterType' must be one of REQUIRED, FILTER, ANY_RECORD_OF, TABLE_FILTER.");
         assertThatThrownBy(() -> QueryBinder.bind(args("{\"resultType\":\"COUNT\",\"query\":{}}"), CrossCountTool.Input.class))
             .hasMessage("Field 'resultType' must be one of CROSS_COUNT, CATEGORICAL_CROSS_COUNT, CONTINUOUS_CROSS_COUNT.");
         assertThatThrownBy(() -> QueryBinder.bind(args("{\"resultType\":\"DATAFRAME\",\"query\":{}}"), CrossCountTool.Input.class))
@@ -161,7 +161,7 @@ class QueryBinderTest {
             () -> QueryBinder.bind(
                 args("{\"query\":{\"phenotypicClause\":{\"phenotypicFilterType\":1,\"conceptPath\":\"\\\\a\\\\\"}}}"), CountTool.Input.class
             )
-        ).hasMessage("Field 'phenotypicFilterType' must be one of REQUIRED, FILTER, ANY_RECORD_OF.");
+        ).hasMessage("Field 'phenotypicFilterType' must be one of REQUIRED, FILTER, ANY_RECORD_OF, TABLE_FILTER.");
         assertThatThrownBy(
             () -> QueryBinder
                 .bind(args("{\"query\":{\"phenotypicClause\":{\"operator\":\"1\",\"phenotypicClauses\":[]}}}"), CountTool.Input.class)
