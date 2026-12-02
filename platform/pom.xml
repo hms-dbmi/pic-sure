@@ -43,7 +43,7 @@
              override once the Spring BOM catches up. -->
         <netty.version>4.1.138.Final</netty.version>
         <log4j2.version>2.26.1</log4j2.version>
-        <postgresql.version>42.7.12</postgresql.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <bouncycastle.version>1.84</bouncycastle.version>
         <!-- Not Spring-managed at all; it arrives transitively at 1.24.0 in test scope.
              The advisories name 1.26.0, but that release calls the commons-codec class
