@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.harvard.hms.dbmi.avillach.query.config.AggregateProperties;
+import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsCommunicationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -76,10 +77,11 @@ public class ObfuscationService {
 
     public Map<String, String> processCrossCounts(String entityString) throws JsonProcessingException {
         Map<String, String> crossCounts = objectMapper.readValue(entityString, new TypeReference<LinkedHashMap<String, String>>() {});
-        return crossCounts == null ? null : obfuscateCrossCounts(crossCounts);
+        return obfuscateCrossCounts(crossCounts);
     }
 
     Map<String, String> obfuscateCrossCounts(Map<String, String> crossCounts) {
+        requireTotal(crossCounts);
         // Parse each key's path once and reuse it below; the key set is walked three times otherwise.
         Map<String, List<String>> segmentsByKey = new LinkedHashMap<>();
         crossCounts.keySet().forEach(key -> segmentsByKey.put(key, studyConsentSegments(key)));
@@ -169,10 +171,10 @@ public class ObfuscationService {
         return bucketMidpoint(sum) + " ±" + (consentHalf + suppressed * consentHalf);
     }
 
-    /** COUNT case: takes the study-consents CROSS_COUNT and returns only its obfuscated total. A missing total is suppressed. */
+    /** COUNT case: takes the study-consents CROSS_COUNT and returns only its obfuscated total. A missing total is an error. */
     public String processCount(String crossCountEntityString) throws JsonProcessingException {
         Map<String, String> crossCounts = objectMapper.readValue(crossCountEntityString, new TypeReference<>() {});
-        return obfuscateTotal(crossCounts == null ? null : crossCounts.get(STUDIES_CONSENTS_KEY));
+        return obfuscateTotal(rawTotal(crossCounts));
     }
 
     private String obfuscateTotal(String raw) {
@@ -196,16 +198,19 @@ public class ObfuscationService {
      * displayed (rounded), so the bin count reveals nothing more precise about the cohort size.
      */
     public int maxChartBins(Map<String, String> crossCounts) {
-        Integer total = crossCounts == null ? null : parse(crossCounts.get(STUDIES_CONSENTS_KEY));
+        Integer total = parse(rawTotal(crossCounts));
         if (total == null || chartThreshold <= 0) {
             return 1;
         }
         return Math.max(1, Math.min(roundUp(total, consentHalf) / chartThreshold, MAX_CHART_BINS));
     }
 
-    /** True when the cohort is too small for a chart. Takes the raw backend cross count; a missing or unreadable total suppresses. */
+    /**
+     * True when the cohort is too small for a chart. Takes the raw backend cross count; a missing total is an error and an unreadable one
+     * suppresses.
+     */
     public boolean shouldSuppressChart(Map<String, String> crossCounts) {
-        Integer total = crossCounts == null ? null : parse(crossCounts.get(STUDIES_CONSENTS_KEY));
+        Integer total = parse(rawTotal(crossCounts));
         return total == null || total < chartMinimumCohort;
     }
 
@@ -269,6 +274,22 @@ public class ObfuscationService {
         return ((count + step - 1) / step) * step;
     }
 
+    /** The unparsed {@code \_studies_consents\} total. */
+    private String rawTotal(Map<String, String> crossCounts) {
+        requireTotal(crossCounts);
+        return crossCounts.get(STUDIES_CONSENTS_KEY);
+    }
+
+    /** A missing total is not a zero count, so it fails the request rather than being shown as suppressed. */
+    private static void requireTotal(Map<String, String> crossCounts) {
+        if (crossCounts == null || !crossCounts.containsKey(STUDIES_CONSENTS_KEY)) {
+            throw new HpdsCommunicationException(
+                "Open HPDS cross count has no " + STUDIES_CONSENTS_KEY + " total (" + (crossCounts == null ? 0 : crossCounts.size())
+                    + " other keys); check that the open dataset has this concept"
+            );
+        }
+    }
+
     private Integer parse(String raw) {
         if (raw == null) {
             return null;
@@ -276,7 +297,9 @@ public class ObfuscationService {
         try {
             return Integer.parseInt(raw.trim());
         } catch (NumberFormatException e) {
-            logger.warn("Cross count was not a number; treating it as suppressed");
+            logger.warn(
+                "Cross count was not a number ('{}'); treating it as suppressed", raw.length() > 100 ? raw.substring(0, 100) + "..." : raw
+            );
             return null;
         }
     }

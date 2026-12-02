@@ -1,6 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.query.hpds;
 
-/** Thrown when the HPDS backend is unreachable or returns a non-2xx status. Mapped to 502. */
+/** Thrown when the HPDS backend is unreachable, returns a non-2xx status, or returns a response missing required data. Mapped to 502. */
 public class HpdsCommunicationException extends RuntimeException {
 
     public HpdsCommunicationException(String message) {
