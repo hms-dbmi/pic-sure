@@ -32,6 +32,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * written them, and then runs V10 and V11. V11 holds only the foreign keys to the general query, so one test stops after V10 to prove the
  * schema is usable without them. Statements that stand in for the stack before V10 name only columns that existed in V9. The tests cover
  * which rows can be written and deleted once the scripts have run. They do not restate the columns, indexes and keys the scripts declare.
+ * V12 drops the key that held a user to one named dataset per query, and one test runs on through V12 to show it.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class SampleDatasetMigrationMySqlTest {
@@ -40,6 +41,7 @@ class SampleDatasetMigrationMySqlTest {
     private static final Pattern MIGRATION_FILE = Pattern.compile("V(\\d+)__.+\\.sql");
     private static final int SAMPLE_DATASET_VERSION = 10;
     private static final int FOREIGN_KEY_VERSION = 11;
+    private static final int QUERY_USER_KEY_DROP_VERSION = 12;
     private static final String STARTED_QUERY_START_TIME = "2026-01-02 03:04:05.678";
     private static final String NEW_QUERY_COLUMNS_UNSET = "user_uuid IS NULL AND consents IS NULL AND query_to_variant_uuid IS NULL"
         + " AND sample = 0 AND result_type IS NULL AND created_at IS NULL";
@@ -120,6 +122,20 @@ class SampleDatasetMigrationMySqlTest {
         assertThatThrownBy(() -> insertNamedDatasetAsOldStack(UUID.randomUUID(), query, "third@example.org"))
             .isInstanceOf(DuplicateKeyException.class).hasMessageContaining("unique_queryId_user");
         assertThat(count("SELECT COUNT(*) FROM named_dataset WHERE queryId = ?", bytes(query))).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("DELETE FROM query WHERE uuid = ?", bytes(query)))
+            .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("foreign_queryId");
+    }
+
+    @Test
+    void v12LetsAUserHaveSeveralDatasetsOnOneQueryAndKeepsTheForeignKeyToTheQuery() throws Exception {
+        migrateSeededSchemaThrough(QUERY_USER_KEY_DROP_VERSION);
+        UUID query = UUID.randomUUID();
+        insertQueryAsOldStack(query, STARTED_QUERY_START_TIME);
+
+        insertNamedDatasetAsOldStack(UUID.randomUUID(), query, "third@example.org");
+        insertNamedDatasetAsOldStack(UUID.randomUUID(), query, "third@example.org");
+
+        assertThat(count("SELECT COUNT(*) FROM named_dataset WHERE queryId = ?", bytes(query))).isEqualTo(2);
         assertThatThrownBy(() -> jdbc.update("DELETE FROM query WHERE uuid = ?", bytes(query)))
             .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("foreign_queryId");
     }
