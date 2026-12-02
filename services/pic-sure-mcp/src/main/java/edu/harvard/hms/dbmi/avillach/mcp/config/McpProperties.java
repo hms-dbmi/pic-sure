@@ -17,13 +17,15 @@ import java.util.Set;
  * URL is not a bare origin (see {@link #requireGatewayUrl}), or when the adapter base URL is not a bare site URL (see
  * {@link Adapter#requireSiteUrl}). A rejected URL is named in the startup error with its user info replaced by {@value #REDACTED}.
  *
+ * @param enabled whether {@code /mcp} is served, from {@code MCP_ENABLED}; {@code false} when unset, so an install that never turned it on
+ *        exposes nothing
  * @param gatewayUrl base URL of the PIC-SURE gateway every outbound call goes through, from {@code PICSURE_GATEWAY_URL}
  * @param serviceToken the credential sent as {@code X-PIC-SURE-MCP-TOKEN} on every loop-back call, from {@code MCP_SERVICE_TOKEN}
  * @param adapter settings for the adapter code this service generates
  */
 @Validated
 @ConfigurationProperties("picsure.mcp")
-public record McpProperties(@NotBlank String gatewayUrl, @NotBlank String serviceToken, @Valid @NotNull Adapter adapter) {
+public record McpProperties(boolean enabled, @NotBlank String gatewayUrl, @NotBlank String serviceToken, @Valid @NotNull Adapter adapter) {
 
     /** What a rejected URL's user info is replaced with in a startup error. */
     public static final String REDACTED = "<redacted>";
@@ -143,7 +145,7 @@ public record McpProperties(@NotBlank String gatewayUrl, @NotBlank String servic
      */
     @Override
     public String toString() {
-        return "McpProperties[gatewayUrl=" + gatewayUrl + ", serviceToken=<redacted>, adapter=" + adapter + "]";
+        return "McpProperties[enabled=" + enabled + ", gatewayUrl=" + gatewayUrl + ", serviceToken=<redacted>, adapter=" + adapter + "]";
     }
 
     /**
