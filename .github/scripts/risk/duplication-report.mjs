@@ -1,33 +1,49 @@
-// Renders the new clones in a jscpd JSON report as a job summary plus inline PR annotations.
-// Usage: node duplication-report.mjs <jscpd-report.json> [jscpd-exit-status]
-// Needs a report from a run with --baseline-from-ref, which sets `isNew` on each clone.
-// Always exits 0: the jscpd exit code is the gate, this only reports.
+// Renders the new clones in a jscpd JSON report as a job summary plus inline PR annotations, and sets the step result.
+// Usage: node duplication-report.mjs <jscpd-report.json> <jscpd-exit-status> <pr.diff>
+// Needs a report from a run with --baseline-from-ref, which sets `isNew` on each clone, and the PR's
+// `git diff --unified=0` against the base. A new clone fails only if it includes code the PR added; a clone that is
+// new only because an edit moved the boundaries of existing duplication is listed as a note and does not fail.
+// Exits 1 when a clone fails or jscpd itself exited non-zero (e.g. --fail-on-empty).
 import { readFileSync } from 'node:fs';
 import { summary } from './gh.mjs';
-import { cloneRange, mergeClones, escapeCommandData, escapeCommandProperty } from './lib.mjs';
+import { addedCodeLines, cloneRange, mergeClones, partitionByAddedCode, escapeCommandData, escapeCommandProperty } from './lib.mjs';
 
 // Display caps only; they don't change what fails the gate.
 const MAX_CLONES = 5;
 const MAX_SNIPPET_LINES = 40;
 
-const [file, status = '0'] = process.argv.slice(2);
-if (!file) {
-  console.error('usage: duplication-report.mjs <jscpd-report.json> [jscpd-exit-status]');
+const [file, status, diffFile] = process.argv.slice(2);
+if (!file || !status || !diffFile) {
+  console.error('usage: duplication-report.mjs <jscpd-report.json> <jscpd-exit-status> <pr.diff>');
   process.exit(2);
 }
 const report = JSON.parse(readFileSync(file, 'utf8'));
-const clones = mergeClones((report.duplicates ?? []).filter((d) => d.isNew));
+const added = addedCodeLines(readFileSync(diffFile, 'utf8'));
+const partition = partitionByAddedCode((report.duplicates ?? []).filter((d) => d.isNew), added);
+const clones = mergeClones(partition.failing);
+const skipped = mergeClones(partition.skipped);
 const loc = (f) => {
   const [s, e] = cloneRange(f);
   return `${f.name}:${s}-${e}`;
 };
+const jscpdFailed = status !== '0';
+const jscpdNote = `jscpd exited with status ${status}. See the step log.`;
+
+const skippedNote = [];
+if (skipped.length) {
+  skippedNote.push(
+    `${skipped.length} clone${skipped.length === 1 ? ' is' : 's are'} new only because this PR edited near code that was already duplicated. They include no added code, so they do not fail the check:`,
+    '',
+    ...skipped.map((d) => `- \`${loc(d.firstFile)}\` and \`${loc(d.secondFile)}\``),
+  );
+  console.log(['Not failing:', ...skipped.map((d) => `  ${loc(d.firstFile)} matches ${loc(d.secondFile)}`)].join('\n'));
+}
 
 if (clones.length === 0) {
-  // A non-zero status with no new clones means jscpd failed for another reason (e.g. --fail-on-empty).
-  const text = status === '0' ? 'No new duplicated code.' : `No new clones in the report, but jscpd exited with status ${status}. See the step log.`;
-  summary(`### Duplication delta\n\n${text}`);
+  const text = jscpdFailed ? `No new duplicated code in the report, but ${jscpdNote}` : 'No new duplicated code.';
+  summary([`### Duplication delta`, '', text, ...(skippedNote.length ? ['', ...skippedNote] : [])].join('\n'));
   console.log(text);
-  process.exit(0);
+  process.exit(jscpdFailed ? 1 : 0);
 }
 
 // Annotate every clone, not just the ones listed below. GitHub shows only the first 10 annotations per step,
@@ -42,7 +58,7 @@ for (const d of clones) {
 const out = [
   `### Duplication delta: ${clones.length} new clone${clones.length === 1 ? '' : 's'}`,
   '',
-  'Each block below is new in this PR and matches code elsewhere in the repo. Extract the shared code, or change one copy so they no longer match.',
+  'Each block below includes code this PR adds and matches code elsewhere in the repo. Extract the shared code, or change one copy so they no longer match.',
   '',
 ];
 
@@ -61,4 +77,8 @@ if (clones.length > MAX_CLONES) {
   out.push(`...and ${clones.length - MAX_CLONES} more. The full list is in the \`jscpd-report\` artifact on this run.`);
 }
 
+if (skippedNote.length) out.push('', ...skippedNote);
+if (jscpdFailed) out.push('', jscpdNote);
+
 summary(out.join('\n'));
+process.exit(1);

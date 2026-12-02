@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  mergeClones, escapeCommandProperty, globToRegExp, parsePatch, bumpLevel, extractBumps, evaluate, parseJacoco, jacocoSourceRoot, parseLcov, diffCoverage, renderReport, checkRunPayload, reviewDecision,
+  mergeClones, addedCodeLines, partitionByAddedCode, escapeCommandProperty, globToRegExp, parsePatch, bumpLevel, extractBumps, evaluate, parseJacoco, jacocoSourceRoot, parseLcov, diffCoverage, renderReport, checkRunPayload, reviewDecision,
 } from './lib.mjs';
 
 const policy = JSON.parse(readFileSync(new URL('../../risk/policy.json', import.meta.url), 'utf8'));
@@ -349,4 +349,67 @@ test('mergeClones merges across an interleaved clone for the same file pair', ()
 
 test('annotation properties escape commas and colons', () => {
   assert.equal(escapeCommandProperty('a,b:c\n'), 'a%2Cb%3Ac%0A');
+});
+
+const diffOf = (path, hunks, { from = path, deleted = false } = {}) =>
+  [
+    `diff --git a/${from} b/${path}`,
+    `--- a/${from}`,
+    `+++ ${deleted ? '/dev/null' : `b/${path}`}`,
+    ...hunks.flatMap(({ at, removed = 0, added = [] }) => [
+      `@@ -${at},${removed} +${at},${added.length} @@`,
+      ...Array.from({ length: removed }, () => '-old'),
+      ...added.map((l) => `+${l}`),
+    ]),
+  ].join('\n');
+const code = (n) => Array.from({ length: n }, (_, i) => `    int v${i} = compute(${i});`);
+const failing = (clones, diff) => partitionByAddedCode(clones, addedCodeLines(diff)).failing.length;
+
+test('addedCodeLines keeps only added code on the new side', () => {
+  const diff = diffOf('A.java', [{ at: 3, removed: 1, added: ['import a.B;', '', '// note', ' * doc', 'int x = 1;'] }, { at: 20, removed: 2 }]);
+  assert.deepEqual([...addedCodeLines(diff).get('A.java')], [7]);
+});
+
+test('addedCodeLines ignores deleted files and counts only changed lines of a rename', () => {
+  const diff = [diffOf('Gone.java', [{ at: 1, removed: 3 }], { deleted: true }), diffOf('New.java', [{ at: 4, removed: 1, added: ['int y = 2;'] }], { from: 'Old.java' })].join('\n');
+  const added = addedCodeLines(diff);
+  assert.equal(added.has('Gone.java'), false);
+  assert.equal(added.has('/dev/null'), false);
+  assert.deepEqual([...added.get('New.java')], [4]);
+});
+
+test('an empty diff fails no clone', () => {
+  assert.equal(failing([clone([1, 20], [1, 20])], ''), 0);
+});
+
+test('an edit inside old duplication that only moves the clone edges does not fail', () => {
+  const diff = diffOf('A.java', [{ at: 11, removed: 1, added: ['    int v10 = other();'] }]);
+  const r = partitionByAddedCode([clone([1, 11], [1, 11]), clone([11, 20], [11, 20])], addedCodeLines(diff));
+  assert.equal(r.failing.length, 0);
+  assert.equal(r.skipped.length, 2);
+});
+
+test('imports and comments added inside an old clone do not fail it', () => {
+  const diff = diffOf('A.java', [{ at: 3, added: ['import static a.B.c;', ''] }, { at: 28, removed: 1, added: [' * more doc', ' * {@link B}'] }]);
+  assert.equal(failing([clone([1, 55], [1, 43])], diff), 0);
+});
+
+test('a newly added copy of existing code fails', () => {
+  const diff = diffOf('A.java', [{ at: 40, added: code(15) }]);
+  assert.equal(failing([clone([40, 54], [100, 114])], diff), 1);
+});
+
+test('a clone fails when only its second fragment has added code', () => {
+  const diff = diffOf('B.java', [{ at: 100, added: code(15) }]);
+  assert.equal(failing([clone([40, 54], [100, 114])], diff), 1);
+});
+
+test('two added blocks that copy each other fail', () => {
+  const diff = [diffOf('A.java', [{ at: 1, added: code(10) }]), diffOf('B.java', [{ at: 1, added: code(10) }])].join('\n');
+  assert.equal(failing([clone([1, 10], [1, 10])], diff), 1);
+});
+
+test('added code in another file or outside the clone does not fail it', () => {
+  const diff = [diffOf('C.java', [{ at: 5, added: code(10) }]), diffOf('A.java', [{ at: 30, added: code(3) }])].join('\n');
+  assert.equal(failing([clone([1, 20], [1, 20])], diff), 0);
 });

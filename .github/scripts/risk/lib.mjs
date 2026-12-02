@@ -488,6 +488,88 @@ export function mergeClones(list) {
   }));
 }
 
+/**
+ * Reads `git diff --unified=0` output and returns, per file on the new side, the added lines that carry code.
+ * Blank lines, import statements and comment lines are left out, because the duplication check ignores them too.
+ * A deleted file has no new side and contributes nothing; a renamed file counts only the lines the rename changed.
+ * @param {string} diff unified diff text
+ * @returns {Map<string, Set<number>>} added code line numbers keyed by repository-relative path
+ */
+export function addedCodeLines(diff) {
+  const byFile = new Map();
+  let lines = null;
+  let newLine = 0;
+  for (const raw of (diff || '').split('\n')) {
+    if (raw.startsWith('diff --git ')) {
+      lines = null;
+    } else if (raw.startsWith('+++ ')) {
+      const path = newSidePath(raw.slice(4));
+      lines = path == null ? null : byFile.get(path) ?? byFile.set(path, new Set()).get(path);
+    } else if (raw.startsWith('@@')) {
+      const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+      if (h) newLine = parseInt(h[1], 10);
+    } else if (raw.startsWith('+') && lines) {
+      if (isCodeLine(raw.slice(1))) lines.add(newLine);
+      newLine++;
+    } else if (raw.startsWith(' ')) {
+      newLine++;
+    }
+  }
+  return byFile;
+}
+
+/**
+ * Turns the path on a `+++` diff header into a repository-relative path.
+ * @param {string} header the text after `+++ `
+ * @returns {string|null} the path, or null for a deleted file
+ */
+function newSidePath(header) {
+  const path = header.replace(/^"(.*)"$/, '$1');
+  return path === '/dev/null' ? null : path.replace(/^b\//, '');
+}
+
+/**
+ * Whether a source line takes part in clone detection: not blank, not an import, not a comment line.
+ * @param {string} text the line without its diff marker
+ * @returns {boolean}
+ */
+function isCodeLine(text) {
+  const t = text.trim();
+  return t !== '' && !/^import\s+[^;]+;$/.test(t) && !/^(\/\/|\/\*|\*)/.test(t);
+}
+
+/**
+ * Whether one side of a clone includes code the PR added. jscpd matches tokens, so a clone can start or end partway
+ * through a line, and an edited line next to old duplication is usually where the match stops. Only lines strictly
+ * inside the clone count; a new copy of at least --min-lines lines always has added lines there.
+ * @param {{ name: string, startLoc?: { line: number }, endLoc?: { line: number }, start?: number, end?: number }} side one side of a jscpd clone
+ * @param {Map<string, Set<number>>} added output of addedCodeLines
+ * @returns {boolean}
+ */
+export function sideHasAddedCode(side, added) {
+  const lines = added.get(side.name.replace(/^\.\//, ''));
+  if (!lines) return false;
+  const [s, e] = cloneRange(side);
+  for (let line = s + 1; line < e; line++) if (lines.has(line)) return true;
+  return false;
+}
+
+/**
+ * Splits clones into the ones that include added code on either side, which fail the check, and the rest,
+ * which only moved the boundaries of duplication the base branch already had.
+ * @param {object[]} clones jscpd clones
+ * @param {Map<string, Set<number>>} added output of addedCodeLines
+ * @returns {{ failing: object[], skipped: object[] }}
+ */
+export function partitionByAddedCode(clones, added) {
+  const failing = [];
+  const skipped = [];
+  for (const d of clones) {
+    (sideHasAddedCode(d.firstFile, added) || sideHasAddedCode(d.secondFile, added) ? failing : skipped).push(d);
+  }
+  return { failing, skipped };
+}
+
 // Workflow-command escaping: data for the message, and the stricter set for property values like file=.
 export const escapeCommandData = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 export const escapeCommandProperty = (s) => escapeCommandData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
