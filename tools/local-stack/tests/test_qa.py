@@ -997,7 +997,7 @@ class QaTest(unittest.TestCase):
                 mock.patch.object(qa.random, "choice", side_effect=AssertionError("the module-level generator is not used")):
             rep = qa.Report()
             qa.check_open_route(rep, qa.Client(opn), qa.api_client(api, "u"), sample, 10)
-            qa.check_open_dictionary(rep, dic, 2)
+            qa.check_open_dictionary(rep, dic, {STUDY_A, STUDY_B})
         self.assertEqual(rng.getstate(), state)
         self.assertEqual({r["status"] for r in rep.results}, {qa.PASS})
         self.assertEqual(len(rep.results), 1 + len(qa.explorer_concepts(sample)) + 2)  # the landing case, the concepts of the sample, the two dictionary cases
@@ -1107,8 +1107,10 @@ class QaTest(unittest.TestCase):
             rows = {r["case"]: (r["status"], r["detail"]) for r in self.open_rows(rep)}
             self.assertEqual(rows["landing"], (qa.SKIP, "no query-service (--api)"))
             self.assertEqual(rows["explorer"], (qa.SKIP, "no query-service (--api)"))
-            self.assertEqual(rows["dictionary"][0], qa.SKIP)
+            self.assertNotIn("dictionary", rows)  # the dictionary half belongs to the check that has the API and the open HPDS
             self.assertFalse(self.failing(rep))
+            rep = self.run_qa(hpds, opn, api)
+            self.assertEqual({r["case"]: r["status"] for r in self.open_rows(rep)}["dictionary"], qa.SKIP)  # all there, no --dict
             rep = self.run_qa(hpds, None, api)
             rows = {r["case"]: (r["status"], r["detail"]) for r in self.open_rows(rep)}
             self.assertEqual(rows["landing"][0], qa.SKIP)
@@ -1126,18 +1128,53 @@ class QaTest(unittest.TestCase):
 
     def test_the_dictionary_calls_of_the_landing_page(self):
         rep = self.run_open(dic=FakeDict)
-        rows = {r["case"]: (r["status"], r["expected"], r["got"]) for r in self.open_rows(rep)}
-        self.assertEqual(rows["dictionary concepts"][0], qa.PASS)
-        self.assertEqual(rows["dictionary studies"], (qa.PASS, 2, 2))  # two studies in the partitions and in the dataset_id facet
+        rows = {r["case"]: r for r in self.open_rows(rep)}
+        self.assertEqual(rows["dictionary concepts"]["status"], qa.PASS)
+        self.assertEqual((rows["dictionary studies"]["status"], rows["dictionary studies"]["got"]), (qa.PASS, 2))
+        self.assertEqual(rows["dictionary studies"]["detail"], "2 dataset_id entries, 2 studies in the partitions")
         self.assertEqual(self.failing(rep), set())
-        for cls, case, text in ((variant(FakeDict, studies=(STUDY_A,)), "dictionary studies", "expected 2, got 1"),
-                                (variant(FakeDict, category=""), "dictionary studies", "no dataset_id facet category"),
+        for cls, case, text in ((variant(FakeDict, category=""), "dictionary studies", "no dataset_id facet category"),
                                 (variant(FakeDict, category="other"), "dictionary studies", "the landing page would show 0 studies"),
+                                (variant(FakeDict, studies=()), "dictionary studies", "has no entry: the landing page would show 0 studies"),
                                 (variant(FakeDict, empty=True), "dictionary concepts", "no concept")):
             rep = self.run_open(dic=cls)
             bad = [r for r in self.open_rows(rep) if r["status"] == qa.FAIL]
             self.assertEqual([r["case"] for r in bad], [case], case)
             self.assertIn(text, bad[0]["detail"])
+
+    def test_a_real_dictionary_with_other_studies_than_the_release_is_a_pass_that_names_the_difference(self):
+        # studies the release does not have, harmonized datasets, a study without a partition here: PASS, never INCONCLUSIVE
+        extra = ("phs123456", "phs111111", "phs222222", "phs333333", "DCC Harmonized data set")
+        rep = self.run_open(dic=variant(FakeDict, studies=(STUDY_A,) + extra))
+        row = [r for r in self.open_rows(rep) if r["case"] == "dictionary studies"][0]
+        self.assertEqual(row["status"], qa.PASS)
+        self.assertEqual(row["detail"], "6 dataset_id entries, 2 studies in the partitions; 5 only in the dictionary (DCC Harmonized data set, phs111111, phs123456, ...); "
+                                        "1 only in the partitions (phs999999)")
+        self.assertNotIn(qa.INCONCLUSIVE, {r["status"] for r in self.open_rows(rep)})
+        self.assertEqual(self.failing(rep), set())
+
+    def test_with_a_synthetic_truth_the_number_of_entries_must_equal_the_number_of_studies(self):
+        for studies, status in (((STUDY_A, STUDY_B), qa.PASS), ((STUDY_A, STUDY_B, "phs123456"), qa.FAIL), ((STUDY_A,), qa.FAIL)):
+            with serve(variant(FakeDict, studies=studies)) as dic:
+                rep = qa.Report()
+                qa.check_open_dictionary(rep, dic, {STUDY_A, STUDY_B}, exact=True)
+            row = [r for r in rep.results if r["case"] == "dictionary studies"][0]
+            self.assertEqual((row["status"], row["expected"], row["got"]), (status, 2, len(studies)), studies)
+
+    def test_a_dictionary_only_run_adds_no_dictionary_row_and_no_inconclusive(self):
+        auth, _ = self.global_release("global")
+        with serve(auth) as hpds, serve(FakeDict) as dic:
+            rep = self.run_qa(hpds, None, None, dic)
+        self.assertEqual({r["case"]: r["status"] for r in self.open_rows(rep)}, {"landing": qa.SKIP, "explorer": qa.SKIP})
+        self.assertNotIn(qa.INCONCLUSIVE, {r["status"] for r in rep.results if r["check"] != "stigvar.open"})
+
+    def test_a_band_that_is_not_the_threshold_fails(self):
+        auth, opn_cls = self.global_release("global")
+        with serve(auth) as hpds, serve(opn_cls) as opn, serve(variant(Fake, data=auth.data, threshold=5)) as api:
+            rep = self.run_qa(hpds, opn, api, extra=["--obfuscation-threshold", "10"])  # the service says "±5", the stack is configured for 10
+        landing = [r for r in self.open_rows(rep) if r["case"] == "landing"][0]
+        self.assertEqual(landing["status"], qa.FAIL)
+        self.assertIn("band of ±5, the obfuscation threshold is 10", landing["detail"])
 
     def test_the_route_and_headers_are_the_ones_the_website_and_the_gateway_use(self):
         seen = []
@@ -1195,6 +1232,7 @@ class CountParserTest(unittest.TestCase):
         self.assertTrue(j(("exact", 72), 72, 10)[0])
         self.assertFalse(j(("exact", 73), 72, 10)[0])
         self.assertTrue(j(("band", 75, 10), 72, 10)[0])
+        self.assertFalse(j(("band", 75, 5), 72, 10)[0])  # a band that is not the threshold
         self.assertTrue(j(("band", 82, 10), 72, 10)[0])  # exactly V away
         self.assertFalse(j(("band", 83, 10), 72, 10)[0])
         self.assertTrue(j(("band", 62, 10), 72, 10)[0])

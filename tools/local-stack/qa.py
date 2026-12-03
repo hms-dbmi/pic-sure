@@ -50,9 +50,11 @@ Checks (each one is reported per partition or per case, as PASS, FAIL, INCONCLUS
   api.open                the website's open requests (fixtures/frontend: bodies, routes and headers of the frontend) through the query-service, against the
                           open-mode HPDS's own counts: the landing total (an empty CROSS_COUNT, read as the value under the root \\_studies_consents\\; an answer
                           without the root is a FAIL: the UI would show 0), and the explorer's filtered count for the first sampled concepts. A count is an
-                          integer (= the HPDS's), "N ±V" (within V of it) or "< T" (the HPDS's count is below T, and T is --obfuscation-threshold). With --dict
-                          also the dictionary's concept total (> 0) and the dataset_id facet's entries (= the studies of the partitions). SKIP without --api
-                          and --open (the dictionary rows without --dict)
+                          integer (= the HPDS's), "N ±V" (within V of it) or "< T" (the HPDS's count is below T); V and T are --obfuscation-threshold. With
+                          --api, --open and --dict also the dictionary's concept total (> 0) and the dataset_id facet: a missing or empty category is a
+                          FAIL (the page shows 0 studies); the difference between its entries and the partitions' studies is a PASS row that names the
+                          counts and a few studies on each side, and with --dataset the entry count must equal the number of studies. SKIP without
+                          --api or --open (the dictionary rows are SKIP without --dict, and absent without --api or --open)
   dict.consent            the dictionary's concepts for a consent filter belong to that consent's study (or are global/harmonized)
   dict.study_paths        per-study dictionary concept paths are a subset of the study's partition columnMeta paths
   dict.global_paths       global / harmonized dictionary paths (not under a study), compared separately, against the same partitions
@@ -231,11 +233,14 @@ def shape(value):
 
 def judge_count(parsed, want, threshold):
     """(ok, why) for an open-route count against `want`, the open HPDS's own count of the same query: an integer must equal it, "N ±V" must be
-    within V of it, and "< T" is right only when `want` is below T and T is the configured obfuscation threshold."""
+    within V of it (the service's band for a total is the threshold itself), and "< T" is right only when `want` is below T; both carry the configured
+    obfuscation threshold."""
     kind = parsed[0]
     if kind == "exact":
         return parsed[1] == want, f"the open route answered {parsed[1]}, the open HPDS counts {want}"
     if kind == "band":
+        if parsed[2] != threshold:
+            return False, f"the open route answered a band of ±{parsed[2]}, the obfuscation threshold is {threshold}"
         return abs(parsed[1] - want) <= parsed[2], f"the open route answered {parsed[1]} ±{parsed[2]}, the open HPDS counts {want}"
     t = parsed[1]
     if t != threshold:
@@ -824,9 +829,17 @@ def check_open_route(rep, opn, api, sample, threshold):
         rep.add(check, case, PASS if ok else FAIL, "" if ok else why, want, parsed[1] if parsed[0] != "below" else f"< {parsed[1]}")
 
 
-def check_open_dictionary(rep, base, studies):
-    """The dictionary calls of the open landing page: the concept total (page 1, size 1) is above 0, and the dataset_id facet category has one
-    entry per study. `studies`: how many studies the partitions hold."""
+def names_of(names, limit=MAX_SHOWN):
+    shown = sorted(names)[:limit]
+    return ", ".join(shown) + (", ..." if len(names) > limit else "")
+
+
+def check_open_dictionary(rep, base, studies, exact=False):
+    """The dictionary calls of the open landing page: the concept total (page 1, size 1) is above 0, and the dataset_id facet category has entries.
+    The page shows the number of entries as its number of studies, so a missing category or one without entries is the failure (the page shows 0).
+    `studies`: the study refs of the partitions. A real dictionary also lists studies this release does not have (and harmonized datasets), so the
+    difference is a PASS row that gives the counts and a few names on each side; only with `exact` (a synthetic dictionary built from the same input)
+    must the number of entries equal the number of studies."""
     check = "api.open"
     if not base:
         rep.add(check, "dictionary", SKIP, "no dictionary (--dict)")
@@ -853,12 +866,21 @@ def check_open_dictionary(rep, base, studies):
     if isinstance(facets, list):
         for category in facets:
             if isinstance(category, dict) and category.get("name") == "dataset_id" and isinstance(category.get("facets"), list):
-                entries = len(category["facets"])
+                entries = [f.get("name") for f in category["facets"] if isinstance(f, dict) and isinstance(f.get("name"), str)]
     if entries is None:
-        why = f"no dataset_id facet category (HTTP {fcode}, body {fsize} bytes): the landing page would show 0 studies"
-        rep.add(check, "dictionary studies", FAIL, why, studies, None)
+        rep.add(check, "dictionary studies", FAIL, f"no dataset_id facet category (HTTP {fcode}, body {fsize} bytes): the landing page would show 0 studies", ">= 1", None)
+    elif not entries:
+        rep.add(check, "dictionary studies", FAIL, "the dataset_id facet category has no entry: the landing page would show 0 studies", ">= 1", 0)
+    elif exact:
+        rep.eq(check, "dictionary studies", len(studies), len(entries), None)
     else:
-        rep.eq(check, "dictionary studies", studies, entries, None)
+        extra, absent = set(entries) - set(studies), set(studies) - set(entries)
+        note = f"{len(entries)} dataset_id entries, {len(studies)} studies in the partitions"
+        if extra:
+            note += f"; {len(extra)} only in the dictionary ({names_of(extra)})"
+        if absent:
+            note += f"; {len(absent)} only in the partitions ({names_of(absent)})"
+        rep.add(check, "dictionary studies", PASS, note, ">= 1", len(entries))
 
 
 def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=None):
@@ -1323,7 +1345,8 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
     else:
         rep.add("dict.consent", "dictionary", SKIP, "no dictionary (--dict)")
     check_open_route(rep, opn, api, sample, args.obfuscation_threshold)
-    check_open_dictionary(rep, args.dict, len({pheno.study_of(p) for p in all_parts}))
+    if api and opn:  # the dictionary half belongs to the same check: a run with a dictionary and no API has nothing of it
+        check_open_dictionary(rep, args.dict, {pheno.study_of(p) for p in all_parts}, exact=bool(args.dataset))
     return rep, {"partitions": len(parts), "global_partitions": glob, "sources": [n for n, _ in manifests] + (["truth"] if truth else []), "seconds": round(time.time() - t0, 1)}
 
 

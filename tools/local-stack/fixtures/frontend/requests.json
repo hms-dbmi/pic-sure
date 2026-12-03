@@ -1,6 +1,6 @@
 {
   "open-landing": {
-    "what": "the open landing page's patient total: an empty CROSS_COUNT, read as the value under \\_studies_consents\\",
+    "what": "the open landing page's patient total: an empty CROSS_COUNT, read as the value under \\_studies_consents\\ (always the open route: the landing:patientCount provider in statProviders.ts uses descriptor.isOpenAccess, not useOpenAccess())",
     "body": "open-landing.json",
     "frontend_path": "picsure/hpds/open/query/sync",
     "route": "/hpds/open/query/sync",
@@ -14,6 +14,7 @@
   "open-explorer": {
     "what": "an open explorer count with one concept filter (the filter is a single REQUIRED clause inside the root AND group); {conceptPath} is substituted",
     "body": "open-explorer.json",
+    "condition": "the explorer's counts go to the open route only for an open visitor of a site where explorer-without-login is off; where features.explorer.open and features.login.open are both on, useOpenAccess() (src/lib/explorer/mode.ts) sends them to the authorized route instead. The landing page's total always asks the open route (statProviders.ts)",
     "frontend_path": "picsure/hpds/open/query/sync",
     "route": "/hpds/open/query/sync",
     "headers": {

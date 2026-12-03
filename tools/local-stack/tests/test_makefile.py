@@ -108,6 +108,28 @@ class ServicesRefWiringTest(WiringBase):
             r = self.make("_prepare", "SVC=" + svc)
             self.assertIn("ref '%s' does not resolve" % want, r.stdout + r.stderr, svc)
 
+    def make_env(self, env, *args):
+        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=dict(os.environ, **env))
+
+    def test_a_ref_in_the_environment_beats_the_defaults_and_an_empty_one_follows_services_ref(self):
+        r = self.make_env({"HPDS_REF": "from-env"}, "_prepare", "SVC=hpds")
+        self.assertIn("ref 'from-env' does not resolve", r.stdout + r.stderr)
+        r = self.make_env({"HPDS_REF": "from-env"}, "_prepare", "SVC=hpds", "HPDS_REF=from-command-line")
+        self.assertIn("ref 'from-command-line' does not resolve", r.stdout + r.stderr)
+        r = self.make_env({"HPDS_REF": ""}, "_prepare", "SVC=hpds", "SERVICES_REF=from-services-ref")
+        self.assertIn("ref 'from-services-ref' does not resolve", r.stdout + r.stderr)
+        self.assertIn("ref 'from-env' does not resolve", self.make_env({"QUERY_REF": "from-env"}, "_prepare", "SVC=operations").stdout + self.make_env({"QUERY_REF": "from-env"}, "_prepare", "SVC=operations").stderr)
+
+    def test_services_ref_given_without_the_other_refs_warns_that_it_moves_the_loader_only(self):
+        r = self.make("_prepare", "SVC=loader", "SERVICES_REF=other")
+        self.assertIn("SERVICES_REF=other moves the CSVLoader of lane 2 only; HPDS_REF QUERY_REF DICT_REF stay at their defaults", r.stdout + r.stderr)
+        r = self.make_env({"SERVICES_REF": "other"}, "_prepare", "SVC=loader", "HPDS_REF=a", "QUERY_REF=a")
+        self.assertIn("DICT_REF stay at their defaults", r.stdout + r.stderr)
+        self.assertNotIn("HPDS_REF QUERY_REF", r.stdout + r.stderr)
+        r = self.make("_prepare", "SVC=loader", "SERVICES_REF=other", "HPDS_REF=a", "QUERY_REF=a", "DICT_REF=a")
+        self.assertNotIn("stay at their defaults", r.stdout + r.stderr)
+        self.assertNotIn("stay at their defaults", self.make("_prepare", "SVC=loader").stdout + self.make("_prepare", "SVC=loader").stderr)  # nothing given: no warning
+
     def test_the_obfuscation_threshold_is_set_in_the_api_and_given_to_qa(self):
         self.assertEqual(self.env_defaults()["API_OBFUSCATION_THRESHOLD"], "10")
         with open(os.path.join(os.path.dirname(HERE), "docker-compose.yml")) as f:

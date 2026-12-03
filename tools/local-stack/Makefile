@@ -41,8 +41,20 @@ endif
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
+# the service refs and the obfuscation threshold: a value from the environment (`HPDS_REF=x make ...`, empty = follow SERVICES_REF) beats .env.defaults, which
+# make would otherwise let override it; local.env and the command line still beat the environment
+ENV_BEATS_DEFAULTS := SERVICES_REF HPDS_REF QUERY_REF DICT_REF LOADER_REF API_OBFUSCATION_THRESHOLD
+$(foreach v,$(ENV_BEATS_DEFAULTS),$(if $(filter environment,$(origin $(v))),$(eval _ENV_$(v) := $(value $(v)))))
 -include .env.defaults
+$(foreach v,$(ENV_BEATS_DEFAULTS),$(if $(filter undefined,$(origin _ENV_$(v))),,$(eval $(v) := $(_ENV_$(v)))))
 -include local.env
+# SERVICES_REF given by the user moves the CSVLoader only: say so when a service still runs the default ref
+_DEFAULTED_REFS := $(strip $(foreach v,HPDS_REF QUERY_REF DICT_REF,$(if $(filter file,$(origin $(v))),$(if $(filter undefined,$(origin _ENV_$(v))),$(v)))))
+ifneq ($(filter command line,$(origin SERVICES_REF))$(filter-out undefined,$(origin _ENV_SERVICES_REF)),)
+ifneq ($(_DEFAULTED_REFS),)
+$(warning SERVICES_REF=$(SERVICES_REF) moves the CSVLoader of lane 2 only; $(_DEFAULTED_REFS) stay at their defaults (set them too to run one ref))
+endif
+endif
 
 DATASET ?= combined
 LAYERS ?= hpds

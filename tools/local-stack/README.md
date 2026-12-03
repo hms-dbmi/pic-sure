@@ -82,8 +82,9 @@ make load DATASET=combined LOADER_REF=<sha>            # the loaders from a comm
 `LOADER_REF` is used in two places: `make up` with a synthetic dataset runs its `RemoveConceptFromMetadata` for the open columnMeta, and `make load`,
 `make compare` and `make run` run its CSVLoader for lane 2.
 
-Set them on the command line or in `local.env` (`SERVICES_REF`, `HPDS_REF`, `QUERY_REF` and `DICT_REF` are in `.env.defaults`; `LOADER_REF` is unset
-and follows `SERVICES_REF`). The commit is extracted with `git archive` into `work/src/services-<sha>/` and built there with the same maven flags as before
+Set them on the command line, in `local.env` or in the environment (`HPDS_REF=x make ...`; an empty value follows `SERVICES_REF`). `SERVICES_REF`, `HPDS_REF`,
+`QUERY_REF` and `DICT_REF` are in `.env.defaults`; `LOADER_REF` is unset and follows `SERVICES_REF`. A `SERVICES_REF` given without the others prints a
+warning, since it then moves the CSVLoader only. The commit is extracted with `git archive` into `work/src/services-<sha>/` and built there with the same maven flags as before
 (`mvn -B -ntp -q -pl <modules> -am package -DskipTests`, one call per commit); the checkout is never written to by that step. The cache key
 is the sha: a second run with a ref that resolves to a built commit builds nothing, a commit that moved builds in a new directory, and
 `make jars REBUILD=1` builds again. Each image is labelled `local-stack.services-sha` and is rebuilt when the label is not the sha the jar came from.
@@ -114,15 +115,17 @@ tests: csvloader-partition-names
   part of the `services:` line. A container that serves another store than the one `make qa` compares with (or a query-service whose
   `HPDS_AUTH_URL` points at another HPDS) is a setup problem (`QA INCONCLUSIVE`, exit 2) and is not compared; one without the label makes the
   `tests:` line `unknown`.
-- `tests:` names `csvloader-partition-names` only when every running service and every loader that was used is at that ref's commit. The target is
-  resolved as `upstream/<ref>` first, then `origin/<ref>`, then the local branch, and the build resolves `csvloader-partition-names` the same
-  way (any other ref is tried as given, then `origin/`, then `upstream/`). Otherwise it says
-  `NOT csvloader-partition-names (dict=b05ba6ad2fd5, not cbf78dd1677d)` (a `LOADER_REF` at another commit does the same), and `unknown` when a
+- `tests:` names the expected refs only when every running service and every loader that was used is at the commit of its expected ref (below). A ref is
+  resolved as `upstream/<ref>` first, then `origin/<ref>`, then the local branch for `csvloader-partition-names`, as the build resolves it (any other ref
+  is tried as given, then `origin/`, then `upstream/`). Otherwise it says
+  `NOT csvloader-partition-names (dict=b05ba6ad2fd5, not cbf78dd1677d)` when one ref is expected for everything, and `unknown` when a
   service has no running container or a container without the label (not started through make).
 - A tooling checkout with uncommitted changes in `tools/local-stack` qualifies the label and does not block it:
   `csvloader-partition-names (tooling <sha>-dirty)`.
-- With the default refs the HPDS, the query-service and the dictionary are the dev branch's, so the line reads `NOT csvloader-partition-names (...)` unless
-  `HPDS_REF`, `QUERY_REF` and `DICT_REF` are set to that ref.
+- The target is per service: what `.env.defaults` serves by default (the dev branch for the HPDS, the query-service and the dictionary, `SERVICES_REF` for
+  the CSVLoader of lane 2). The line names the ref when everything is at one, `hpds, query, dict at <ref>; loader at <ref>` when they differ by service
+  and the loader output was used, and `NOT as expected (hpds=<sha> (expected <ref> at <sha>), ...)` for what is off. A default run therefore reads
+  without `NOT`; one with another ref for a service (`HPDS_REF=...`) does.
 
 ### Loader and HPDS compatibility
 
@@ -397,11 +400,20 @@ python3 qa.py --help
 | `open.none` / `open.consents` | open HPDS: no consents = every partition, the global partition included (equal to the authorized HPDS asked for the study partitions and the global partition), with consents = those partitions, unknown consent = 0 |
 | `stigvar.open` / `stigvar.control` | with `--stigvars`: the listed paths are matched exactly (a path below a listed path is not listed). Of the listed paths that are in the partitions' columnMeta, `--stigvar-limit` (default 200, 0 = all) are checked, at least one per study and the rest evenly spaced in the sorted paths, so max(limit, number of studies) in all: none may be in the open HPDS's search, and the open HPDS must count nothing on it. Listed paths in no examined partition are one informational `coverage` row, which also says how many were listed, in the partitions and checked and is printed in the console summary (a sampled PASS says "C checked" of M), so a list of 100k+ entries costs a bounded number of calls. The authorized HPDS is the control: a checked path missing there is INCONCLUSIVE, and so is a list with nothing to check. The global partition is not checked for listed variables. With an open HPDS and no list the check is INCONCLUSIVE too (`QA_REQUIRE=stigvar` also fails a run with no open HPDS) |
 | `api.same` | the query-service answers the HPDS's answer (counts, observation counts, no consents, unknown consent), query by query, on its authorized route `/hpds/auth/query/sync` |
-| `api.open` | the website's open requests, through the query-service, against the open HPDS (see Open route and the frontend fixtures). Cases: `landing` (an empty `CROSS_COUNT`, read as the value under the root `\_studies_consents\`; no root in the answer is a FAIL: `missing root \_studies_consents\: the UI would show 0`), `explorer <concept>` for the first five concepts of the sample the other checks use (no new draw: the check draws no random numbers, so the sampled cases of the other checks are the same with or without it), and with `--dict` `dictionary concepts` (the concept total of page 1, size 1, is above 0) and `dictionary studies` (the `dataset_id` facet has one entry per study of the partitions). A count is an integer (equal to the open HPDS's count), `"N ±V"` (within V of it) or `"< T"` (the open HPDS's count is below T, and T is `--obfuscation-threshold`); anything else FAILs naming its shape. Messages carry concept paths, counts, the HTTP status and the body size, never a body. SKIP without `--api` or without `--open` (and the dictionary cases without `--dict`) |
+| `api.open` | the website's open requests, through the query-service, against the open HPDS (see Open route and the frontend fixtures). Cases: `landing` (an empty `CROSS_COUNT`, read as the value under the root `\_studies_consents\`; no root in the answer is a FAIL: `missing root \_studies_consents\: the UI would show 0`), `explorer <concept>` for the first five concepts of the sample the other checks use (no new draw: the check draws no random numbers, so the sampled cases of the other checks are the same with or without it), and, with `--api`, `--open` and `--dict`, `dictionary concepts` (the concept total of page 1, size 1, is above 0) and `dictionary studies` (the `dataset_id` facet category exists and has entries: a missing or empty one is a FAIL, since the page then shows 0 studies; the difference between its entries and the studies of the partitions, which a real dictionary has because it lists studies this release lacks and harmonized datasets, is a PASS row giving the counts and up to three names on each side; with `--dataset` the entry count must equal the number of studies). A count is an integer (equal to the open HPDS's count), `"N ±V"` (within V of it, V being `--obfuscation-threshold`: the service's band for a total is the threshold itself) or `"< T"` (the open HPDS's count is below T, and T is `--obfuscation-threshold`); anything else FAILs naming its shape. Messages carry concept paths, counts, the HTTP status and the body size, never a body. The landing and explorer cases are SKIP without `--api` or without `--open`; the dictionary cases are SKIP without `--dict` and absent without `--api` or `--open` (a dictionary-only run, as the release gate's, adds none) |
 | `dict.consent` | with a consent filter the dictionary returns concepts of that consent's study (or of a global / harmonized dataset), never of another study |
 | `dict.study_paths` | the study's dictionary concept paths are a subset of the union of its partitions' columnMeta paths. A release's `partitions/` has no `columnMeta.csv`: give `QA_COLUMNMETA_ROOT=<dir>/<partition>/columnMeta.csv` (for example a local copy of the pheno-load flow prefix), else this and `dict.global_paths` are INCONCLUSIVE |
 | `dict.global_paths` | global / harmonized dictionary paths (a dataset that is not a study) against the same partitions, reported on their own |
 | `dict.unknown` | a consent with no partition returns no concepts |
+| `genomic.*` | with `--genomic-dir` (the HPDS runs the BDC genomic settings): `preflight`, `startup`, `config`, `patients`, `variant_spec`, `info`, `combined`, `consent` (see QA scenarios) |
+
+A consent filter in the dictionary works on the study (dataset), not on the consent group: `phs000000.c1` returns every concept of `phs000000`,
+and the harmonized datasets linked to it. Exit status of `qa.py`: 0 = every check PASS (a check with no target is SKIP), 1 = any FAIL, 2 = no FAIL but a
+check INCONCLUSIVE or the setup unusable (HPDS down, no partitions). `make qa` stops with make's own status 2 for any non-zero exit of
+the script: read the last line (`QA PASS|FAIL|INCONCLUSIVE`) or `summary.exit` in `qa.json`, or run `python3 qa.py` directly for the codes. Reports: `work/report/qa/qa.json` and `qa.tsv` (every case: status, expected, got, detail).
+`OBSERVATION_CROSS_COUNT` with several concepts in `select` loses entries under concurrency in HPDS (a `TreeMap` written from a parallel
+stream), which is why the battery asks one concept at a time. The query-service's open path (`/hpds/open/...`) obfuscates small counts and
+is not compared; the battery queries the open HPDS directly.
 
 ### Open route and the frontend fixtures
 
@@ -413,7 +425,7 @@ PIC-SURE-Frontend `main` (`provenance.json`: the commit and the source files):
 | file | what |
 |---|---|
 | `open-landing.json` | the landing page's total: `CROSS_COUNT`, no filter |
-| `open-explorer.json` | an open explorer count: `CROSS_COUNT` with one `REQUIRED` filter in the root `AND` group; the string `{conceptPath}` is replaced by the concept |
+| `open-explorer.json` | an open explorer count: `CROSS_COUNT` with one `REQUIRED` filter in the root `AND` group; the string `{conceptPath}` is replaced by the concept. The website sends it to the open route only where explorer-without-login is off (`features.explorer.open` and `features.login.open` both on sends the explorer's counts to the authorized route instead, `useOpenAccess()` in `src/lib/explorer/mode.ts`); the landing total always uses the open route. `requests.json` records the condition |
 | `authorized-count.json` | the authorized explorer count, a `COUNT` with the same filter (not run by `qa.py`; `api.same` sends its own consent-carrying queries to the same route) |
 | `requests.json` | for each: the path at the site (`picsure/hpds/open/query/sync`), the route of the query-service after the proxy and the gateway (`/hpds/open/query/sync`, `/hpds/auth/query/sync`, dictionary `/concepts?page_number=1&page_size=1` and `/facets`) and the headers the gateway sends (`X-User-Id: OPEN_ACCESS:<host>`, `X-Picsure-Access-Type: open`, `X-Client-Type: FRONTEND`) |
 | `provenance.json` | the frontend commit, the files the bodies come from and the gateway and query-service files that set the routes and headers |
@@ -424,15 +436,6 @@ multiple of half the threshold, with the threshold as the band), or `"< 10"` bel
 (`API_OBFUSCATION_THRESHOLD`, default 10, passed to the service as `AGGREGATE_OBFUSCATION_CONSENT_THRESHOLD`) and gives `qa.py` the same value
 (`--obfuscation-threshold`). The service has no variance or salt setting, so the answer is deterministic and the band is checked, not the number.
 The dictionary of the stack carries a `dataset_id` facet category with one facet per study, as the real one does (the landing page counts its entries).
-| `genomic.*` | with `--genomic-dir` (the HPDS runs the BDC genomic settings): `preflight`, `startup`, `config`, `patients`, `variant_spec`, `info`, `combined`, `consent` (see QA scenarios) |
-
-A consent filter in the dictionary works on the study (dataset), not on the consent group: `phs000000.c1` returns every concept of `phs000000`,
-and the harmonized datasets linked to it. Exit status of `qa.py`: 0 = every check PASS (a check with no target is SKIP), 1 = any FAIL, 2 = no FAIL but a
-check INCONCLUSIVE or the setup unusable (HPDS down, no partitions). `make qa` stops with make's own status 2 for any non-zero exit of
-the script: read the last line (`QA PASS|FAIL|INCONCLUSIVE`) or `summary.exit` in `qa.json`, or run `python3 qa.py` directly for the codes. Reports: `work/report/qa/qa.json` and `qa.tsv` (every case: status, expected, got, detail).
-`OBSERVATION_CROSS_COUNT` with several concepts in `select` loses entries under concurrency in HPDS (a `TreeMap` written from a parallel
-stream), which is why the battery asks one concept at a time. The query-service's open path (`/hpds/open/...`) obfuscates small counts and
-is not compared; the battery queries the open HPDS directly.
 
 ### Real data stays in the boundary
 
@@ -614,17 +617,17 @@ FLOWS=picsureloader-split` is the example of a partial run.
 
 These are written from evidence found by running the stack (the report repeats them with the counts of the run).
 
-- **`hpds-min-above-max`: a range minimum above every value of a numeric concept: `csvloader-partition-names` answers an empty 200, an HPDS
-  built from `feature-harmonization` answers 0.** The HPDS of `csvloader-partition-names` has the old `PhenoCube.seekForMinIndex`: when the minimum
+- **`hpds-min-above-max`: a range minimum above every value of a numeric concept: `csvloader-partition-names` and the dev branch answer an empty 200, an HPDS
+  built from `feature-harmonization` answers 0.** The HPDS of `csvloader-partition-names` and of the dev branch (the default `HPDS_REF`) has the old `PhenoCube.seekForMinIndex`: when the minimum
   is above every value, `Arrays.binarySearch` returns `-(length) - 1`, the index becomes `length + 1` and the read is out of bounds, which the
   service turns into an empty body. It does not matter whether `max` is set (the minimum is looked up first), and an empty cube fails the same way.
   `PhenoCube.java` on `feature-harmonization` clamps the index (`minSearchIndex = Math.min(minSearchIndex, sortedByValue.length - 1)`), so
   `HPDS_REF=feature-harmonization` answers 0 and the rule is not needed there. The service is not patched here: the difference is reported as a
-  finding for the service, and the comparison names it. With `HPDS_REF=csvloader-partition-names` the battery's "above the maximum" queries come back with an
+  finding for the service, and the comparison names it. With either of those the battery's "above the maximum" queries come back with an
   empty body in every lane (48 mismatches on the `combined` dataset). The rule explains a mismatch only when all of this holds: the expected count
   is 0 (from the truth); the query is a numeric range filter (`min` set, with or without `max`); its `min` is above the maximum of the concept in
   every named partition that has values for it (or the concept has no values there), by the truth; the concept is numeric in them; every
-  lane that differs answered an empty 200 body; and every running HPDS is at the commit of the deployed ref (the evidence names it), so an HPDS of
+  lane that differs answered an empty 200 body; and every running HPDS is at a commit known to lack the clamp (the deployed ref and the default `HPDS_REF`, `no_clamp_refs()` in `compare.py`; the evidence names it), so an HPDS of
   another commit that answers an empty body is a finding, not this difference. A wrong count, an error status, a `min` that is not above the maximum (the bounds are inclusive)
   and a concept that is not numeric stay unexplained. An explained empty body counts as answered.
 

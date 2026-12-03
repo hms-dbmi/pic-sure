@@ -148,7 +148,7 @@ KNOWN_DIFFERENCES = [
             "`minSearchIndex = Math.min(minSearchIndex, sortedByValue.length - 1)`). A numeric FILTER whose min is above every value of the "
             "concept in the partition, or a concept with no values there, gets HTTP 200 with an empty body instead of 0, with or without a "
             "max. It is explained only when the expected count is 0, the query is a numeric range filter whose min is above the maximum of "
-            "the concept in every partition it names that has values (the truth says so), the answer is an empty body, and every running HPDS is at the commit of the deployed ref. A wrong count, a "
+            "the concept in every partition it names that has values (the truth says so), the answer is an empty body, and every running HPDS is at a commit that lacks the clamp (the deployed ref and the dev branch). A wrong count, a "
             "min that is not above the maximum and a concept that is not numeric stay unexplained. With HPDS_REF=feature-harmonization the "
             "queries answer 0 and need no rule."
         ),
@@ -483,25 +483,32 @@ def min_filter_evidence(pt):
 
 
 def running_hpds(inspect=services_ref.inspect_container, repo=services_ref.REPO):
-    """The commits of the HPDS containers that are running, and the deployed ref's commit: {"shas": [...], "deployed": sha or None}. A container
-    without the label leaves `shas` empty (what runs is not known)."""
+    """The commits of the HPDS containers that are running, and the commits known to lack the clamp (NO_CLAMP_REFS, those that resolve):
+    {"shas": [...], "no_clamp": [sha, ...]}. A container without the label leaves `shas` empty (what runs is not known)."""
     svc = services_ref.provenance(["hpds"], work=WORK, repo=repo, inspect=inspect)["services"].get("hpds")
     shas = [] if not svc or svc["unlabelled"] else list(svc["shas"])
-    try:
-        deployed = services_ref.resolve_ref(services_ref.DEPLOYED_REF, repo, services_ref.DEPLOYED_PREFIXES)[0]
-    except services_ref.RefError:
-        deployed = None
-    return {"shas": shas, "deployed": deployed}
+    no_clamp = []
+    for ref in no_clamp_refs():
+        try:
+            no_clamp.append(services_ref.resolve_ref(ref, repo, services_ref.prefixes_for(ref))[0])
+        except services_ref.RefError:
+            pass
+    return {"shas": shas, "no_clamp": no_clamp}
+
+
+def no_clamp_refs():
+    """The refs whose HPDS has `PhenoCube.seekForMinIndex` without the clamp: the deployed ref and the HPDS the stack serves by default."""
+    return [services_ref.DEPLOYED_REF, services_ref.expected_refs()["hpds"]]
 
 
 def _min_above_max(mm, evidence):
     """`hpds-min-above-max` when the mismatch is a numeric range filter that the HPDS answered with an empty body although the truth is 0 and
     the filter's min is above the maximum of the concept in every named partition that has values for it, and only when every running HPDS is
-    at the deployed ref's commit (the bug is that ref's code: another commit answering an empty body is a finding of its own).
+    at a commit known to lack the clamp (the bug is that code: another commit answering an empty body is a finding of its own).
     evidence["min-filter"]: partition -> concept -> {"numeric": bool, "max": the highest value or None when the concept has no values there};
     evidence["hpds"]: running_hpds()."""
     hp = evidence.get("hpds") or {}
-    if not hp.get("shas") or set(hp["shas"]) != {hp.get("deployed")}:
+    if not hp.get("shas") or not set(hp["shas"]) <= set(hp.get("no_clamp") or ()):
         return None
     nf = mm.get("numeric_filter")
     lanes = mm.get("lanes") or []

@@ -30,8 +30,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 WORK = os.environ.get("WORK_DIR") or os.path.join(HERE, "work")
 DEFAULT_REF = "csvloader-partition-names"
-# the ref the deployed load and the dev stack use: a run is labelled as testing it only when every served service is at its commit
+# the ref the deployed load uses: the CSVLoader of lane 2 runs from it
 DEPLOYED_REF = "csvloader-partition-names"
+ENV_DEFAULTS = os.path.join(HERE, ".env.defaults")
 MARKER = ".extracted"
 RECORD = "services.json"
 LABEL_SHA = "local-stack.services-sha"
@@ -81,6 +82,23 @@ PREFIXES = ("", "origin/", "upstream/")
 # the deployed ref is looked up on the org remote first, in the build and in the provenance label alike: a stale local branch of that name must
 # neither be served nor make the label name a commit that is not the one served
 DEPLOYED_PREFIXES = ("upstream/", "origin/", "")
+
+
+def expected_refs(env_file=None):
+    """service name -> the ref the stack serves by default (.env.defaults: HPDS_REF, QUERY_REF (also the operations-service) and DICT_REF; the loader
+    follows SERVICES_REF). A run is labelled as testing them only when what it served is at those commits."""
+    env = {}
+    try:
+        with open(env_file or ENV_DEFAULTS, encoding="utf-8") as f:
+            for line in f:
+                if "=" in line and not line.lstrip().startswith("#"):
+                    k, v = line.split("=", 1)
+                    env[k.strip()] = v.strip()
+    except OSError:
+        pass
+    base = env.get("SERVICES_REF") or DEFAULT_REF
+    return {"hpds": env.get("HPDS_REF") or base, "query": env.get("QUERY_REF") or base, "operations": env.get("QUERY_REF") or base,
+            "dict": env.get("DICT_REF") or base, "loader": env.get("LOADER_REF") or base}
 
 
 def prefixes_for(ref):
@@ -257,7 +275,7 @@ def provenance(names=SERVED, work=WORK, repo=REPO, containers=None, inspect=insp
     NAMES are the services that are up; CONTAINERS (or `containers`, name -> candidate container names) says where each one runs, and only the
     candidates that are running count. LOADERS are the jars of loaders whose output the run used (lane-2 stores, a generated open columnMeta);
     `loader=<sha>` is added to the line then. UNKNOWN are further things the caller could not establish (a container without its store label): the
-    `tests` line says `unknown: ...` for them. `tests` names DEPLOYED_REF only when everything the run used is at its commit."""
+    `tests` line says `unknown: ...` for them. `tests` names the expected refs only when everything the run used is at their commits."""
     containers = containers or CONTAINERS
     recorded = read_record(work).get("services") or {}
     services, mismatches = {}, []
@@ -285,9 +303,12 @@ def provenance(names=SERVED, work=WORK, repo=REPO, containers=None, inspect=insp
             "tests": tests_label(services, names, repo, tooling, infos, unknown)}
 
 
-def tests_label(services, names, repo=REPO, tooling=None, loaders=(), extra_unknown=()):
-    """`csvloader-partition-names` when every served service in NAMES runs at that ref's commit and so does every loader whose output was used, else
-    why it is not. The target is resolved as upstream/<ref> first, as the build resolves it. A dirty tooling checkout qualifies the label (it does not block it)."""
+def tests_label(services, names, repo=REPO, tooling=None, loaders=(), extra_unknown=(), expected=None):
+    """What the run tested, as the refs it is at: the ref when every served service in NAMES and every loader whose output was used is at the commit of
+    its expected ref (EXPECTED, default: what .env.defaults serves) and all of them have the same one; `<services> at <ref>; ...` when they differ by
+    service; else `NOT ...` with what is off, or `unknown: ...` for what cannot be told. A ref is resolved as the build resolves it (the deployed ref
+    upstream first). A dirty tooling checkout qualifies the label (it does not block it)."""
+    expected = expected or expected_refs()
     wanted = [n for n in names if n in SERVED]
     unknown = list(extra_unknown)
     for n in wanted:
@@ -297,15 +318,26 @@ def tests_label(services, names, repo=REPO, tooling=None, loaders=(), extra_unkn
             unknown.append("%s (a container without the label)" % n)
     if unknown:
         return "unknown: %s" % ", ".join(unknown)
-    try:
-        target, matched = resolve_ref(DEPLOYED_REF, repo, DEPLOYED_PREFIXES)
-    except RefError as e:
-        return "unknown: %s" % e
-    off = ["%s=%s" % (n, "/".join(short(x) for x in services[n]["shas"])) for n in wanted if services[n]["shas"] != [target]]
-    off += ["loader=%s" % (short(i["sha"]) if i["sha"] != "checkout" else "checkout") for i in loaders if i["sha"] != target]
+    refs = list(dict.fromkeys([expected[n] for n in wanted] + ([expected["loader"]] if loaders else [])))
+    targets = {}
+    for ref in refs:
+        try:
+            targets[ref] = resolve_ref(ref, repo, prefixes_for(ref))[0]
+        except RefError as e:
+            return "unknown: %s" % e
+    off = ["%s=%s (expected %s at %s)" % (n, "/".join(short(x) for x in services[n]["shas"]), expected[n], short(targets[expected[n]]))
+           for n in wanted if services[n]["shas"] != [targets[expected[n]]]]
+    off += ["loader=%s (expected %s at %s)" % (short(i["sha"]) if i["sha"] != "checkout" else "checkout", expected["loader"], short(targets[expected["loader"]]))
+            for i in loaders if i["sha"] != targets[expected["loader"]]]
     if off:
-        return "NOT %s (%s, not %s)" % (DEPLOYED_REF, ", ".join(off), short(target))
-    return DEPLOYED_REF + (" (tooling %s)" % short_tooling(tooling) if tooling and tooling.endswith("-dirty") else "")
+        if len(refs) == 1:  # one ref for everything: name it and the commit
+            return "NOT %s (%s, not %s)" % (refs[0], ", ".join(o.split(" (expected")[0] for o in off), short(targets[refs[0]]))
+        return "NOT as expected (%s)" % ", ".join(off)
+    if len(refs) == 1:
+        label = refs[0]
+    else:
+        label = "; ".join("%s at %s" % (", ".join(n for n in wanted + (["loader"] if loaders else []) if expected[n] == ref), ref) for ref in refs)
+    return label + (" (tooling %s)" % short_tooling(tooling) if tooling and tooling.endswith("-dirty") else "")
 
 
 def short_tooling(tooling):
