@@ -13,6 +13,7 @@ make -C tools/local-stack run LAYERS=hpds,api   # the same, plus the API in fron
 make -C tools/local-stack run LAYERS=hpds,api,dict   # ... and the dictionary (Postgres + service) with a synthetic dictionary
 make -C tools/local-stack qa                    # the headless QA battery against the stack that is up (exit 0 PASS, 1 FAIL, 2 inconclusive)
 make -C tools/local-stack qa-scenarios          # the three QA scenarios (phenotype only; with genomic data; genomic directory empty), see QA scenarios
+make -C tools/local-stack qa-global             # lane 2 with a global partition that has the root `\_studies_consents\` (QA passes) and without it (that check fails), see Global partition
 make -C tools/local-stack down                  # stop and remove the containers
 make -C tools/local-stack test                  # the unit tests of the Python helpers (no Docker)
 ```
@@ -378,6 +379,7 @@ python3 qa.py --help
 | `concept.sample` | for a sample of concepts per partition (`--sample`, seeded): the `REQUIRED` count equals `columnMeta.csv` patientCount and the observation count (`OBSERVATION_CROSS_COUNT`, one concept per query) equals observationCount |
 | `union` | two consents count a patient once: exact against the truth (pairs that share a patient are preferred), else `max <= union <= sum`, order independence, and a consent listed twice counts once; all partitions together |
 | `global.layout` | the release has the global layout: exactly one global partition, named `global` or `_global` (lower case, exact) and of kind `global` in a `--manifest`; every other partition is a study partition named like `phsNNNNNN.cN` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`). FAIL, with the reason, for no global partition, both names, `Global` / `_GLOBAL` / `__global` / `_phs000000.c1`, a kind and a name that disagree, a global partition listed in a manifest but not in the store, and a release manifest whose `source.globals` is not `global` (a loader manifest has none and is not checked) |
+| `global.studies_consents` | the global partition has what the open landing total is built from. The open UI shows the count of the root `\_studies_consents\` (the query-service adds every path under it to the select), so a release whose global partition lacks the root shows 0. Cases: the root, `\_consents\`, `\_source_subject_id\` and `\_source_sample_id\` are in the global partition's columnMeta (FAIL naming the missing concept: `missing root \_studies_consents\: the open UI total would be 0`); the root's patient count is the same on the authorized HPDS asked with every partition (all of them, not the `--max-partitions` cut) and the global partition, on the open HPDS with no consents, and as the open HPDS's total with no consents and no clause, and equals the `patients` the manifests give the global partition; no study-level concept under the root counts more patients than the root (one case, offenders by path, at most 3 shown). With the root missing only the root case FAILs, the count and study-level cases are SKIP. The check is counts only (COUNT, never the search `patientCount`) and draws no random numbers, so the sampled cases of the other checks are the same with or without it. SKIP for the open side without `--open`; INCONCLUSIVE when the global partition has no `columnMeta.csv` |
 | `global.served` | the global partition is not a study partition and is left out of the per-consent and per-study checks; it is counted through its own name like a study partition (`partition.patients`, `partition.observations`, `concept.sample`). Both HPDS serve it: the open HPDS counts more than 0 patients for its sampled concepts with no consents (SKIP without `--open`), and the authorized HPDS counts more than 0 for them when asked with the consents of every study partition and the global partition's name (the concepts only the global partition holds when there are any, else its sampled concepts). SKIP when no concept is sampled with `--sample 0`; INCONCLUSIVE when the global partition has no `columnMeta.csv` |
 | `consent.missing` | a consent with no partition counts 0, alone, with a concept, and next to a real one |
 | `consent.none` | a query without consents is refused: an answer that is not a count (today an empty 200, see Layer api). A connection error, a 5xx and "Resource is locked" are not a refusal and fail |
@@ -435,7 +437,7 @@ directory per partition) that the lane's HPDS mounts read-only at `/opt/local/hp
 | lane | flow | route |
 |---|---|---|
 | 1 | `picsureloader-combined` | PICSURELoader reads the combined file and routes it by consent itself (`-Dpicsure.loader.input=<file> -Dpicsure.loader.partitionBy=consent`); needs a T25b-capable jar, see below |
-| 2 | `csvloader-split` | splitter, then `LC_ALL=C sort -t, -k2` per partition, then one CSVLoader JVM per partition |
+| 2 | `csvloader-split` | splitter, then `LC_ALL=C sort -t, -k2` per partition, then one CSVLoader JVM per partition (a combined dataset's global partition `_global` is loaded here too, see Global partition) |
 | 3 | `picsureloader-split` | splitter, then PICSURELoader on all partitions (unsorted, `failFast=false`) |
 
 The CSVLoader of lane 2 is the one of `LOADER_REF` (default `SERVICES_REF`: the deployed loader); PICSURELoader (lanes 1 and 3) is built from
@@ -467,6 +469,12 @@ partition, not a silent one.
 
 Both loaders write next to their input, so a lane always works on copies or links under `work/`.
 
+### Global partition
+
+The splitter of `SPLITTER_REF` does not write a global partition (it copies global concepts into every partition of a patient), PICSURELoader refuses the name `_global`, and lane 1 routes by consent. So that a local `make qa` can see the layout a release has, `make split` of a combined dataset (`combined`, `synth`) also writes `work/<dataset>/global/_global-allConcepts.csv` (`gen-global.py`, from the `\_consents\` rows of the input) and **lane 2 only** loads it as the partition `_global`. Per patient with a consent it has one `\_consents\` row per consent, the root `\_studies_consents\` (one row per patient), `\_studies_consents\<study>\`, `\_studies_consents\<study>\<group>\` (a bare consent such as `tutorial-biolincc_test` has no group level) and a made-up `\_source_subject_id\` and one or two `\_source_sample_id\`. `GLOBAL=on` (default), `no-root` (the same without the root rows: the release the check `global.studies_consents` must fail) or `off` (no global partition) picks it; `make qa-global` runs the first two.
+
+`pheno.py` keeps the global partition's truth apart from the study partitions' (`truth_global_partition`), and `compare.py` expects the partition in lane 2's store only (its columnMeta is compared with that truth; the query battery does not name it). `make qa` on lanes 1 and 3 of a synthetic dataset has no global partition, so `global.layout` FAILs there ("no global partition"); use `STORE=lane2`. Lanes 1 and 3 are unchanged.
+
 ## Make targets
 
 | target | what |
@@ -479,6 +487,7 @@ Both loaders write next to their input, so a lane always works on copies or link
 | `make run` | `make compare DATASET=combined`, then the URLs and the report path |
 | `make qa` | `qa.py` against the stack that is up (see QA battery): exit 0 PASS, 1 FAIL, 2 inconclusive; reports in `work/report/qa/` |
 | `make qa-scenarios` | the three QA scenarios (`GENOMIC=off`, `fixture`, `empty`) on `SCENARIO_DATASET` (default `combined`, loaded by the CSVLoader of the ref), each started and checked on its own; exit 1 unless off and fixture PASS and empty FAILs with its cause. Reports in `work/report/qa-<scenario>/` |
+| `make qa-global` | the `combined` dataset on lane 2 (the only lane with a global partition) twice, `GLOBAL=on` and `GLOBAL=no-root`, each served with the open-mode HPDS and checked by `qa.py`; `global_expect.py` judges each report: with the root every `global.studies_consents` case PASSes and QA exits 0, without it that check FAILs on the root case only and nothing else FAILs. Exit 1 unless both are as expected. Reports in `work/report/qa-global-<root\|no-root>/` |
 | `make test` | `python3 -m unittest discover -s tests` |
 | `make down` / `restart` | stop and remove the containers of every layer (`restart` = down + up, with the same `LAYERS` and `STORE`) |
 | `make clean` / `clean-data` | remove `work/` / remove the datasets and the report but keep the splitter build and the image. Both check first (before stopping the containers) that the target resolves, symlinks followed, to this checkout's `tools/local-stack/work` and is not itself a symlink; otherwise they say why and delete nothing. The Python helpers check the same before every delete |
@@ -649,6 +658,8 @@ These are written from evidence found by running the stack (the report repeats t
 | `compare.py` | queries (direct, and with `--via=api` through the query-service), columnMeta checks, report |
 | `pheno.py` | the ground truth |
 | `datagen.py`, `gen-combined.py`, `gen-synth.py` | synthetic input |
+| `gen-global.py` | the synthetic global partition (`_global-allConcepts.csv`) from a combined input, `--no-root` for the variant without the root |
+| `global_expect.py` | judges a `make qa-global` report (root / no-root) |
 | `fixtures/mini/` | the mini dataset and its key (test only) |
 | `fixtures/edge/` | the edge dataset: rows the two loaders read differently |
 | `tests/` | unit tests |
