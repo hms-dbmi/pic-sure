@@ -329,18 +329,14 @@ class HpdsQueryControllerTest {
     }
 
     @Test
-    void sampleDisabledBodyCarriesErrorType() throws Exception {
+    void sampleFromACallerWithNoOwnerBodyCarriesErrorType() throws Exception {
         mockMvc
             .perform(
                 post("/hpds/auth/query").header(GatewayUserResolver.HEADER_USER_ID, USER).contentType(MediaType.APPLICATION_JSON)
                     .header("Authorization", "Bearer caller-token")
                     .content("{\"query\":{\"expectedResultType\":\"DATAFRAME\",\"sample\":true}}")
-            ).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorType").value("sample_disabled"))
-            .andExpect(
-                jsonPath("$.message").value(
-                    "Sample datasets are not available in this PIC-SURE environment. Remove the sample option to run the full export."
-                )
-            );
+            ).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorType").value("sample_requires_owner"))
+            .andExpect(jsonPath("$.message").value("Sample datasets are only available to a signed-in user"));
 
         verify(consentAuthorization, never()).scopeQuery(any(), any(), any());
         verify(operationsClient, never()).save(any());
