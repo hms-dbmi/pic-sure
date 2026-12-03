@@ -803,6 +803,14 @@ class QaTest(unittest.TestCase):
         self.assertEqual({r["case"] for r in self.studies_consents(rep) if r["status"] == qa.SKIP}, {"global root count", "global study levels"})
         self.assertEqual(rep.exit_code(), 1)
 
+    def test_a_root_that_counts_no_patient_fails(self):
+        auth, opn_cls = self.global_release("global", data=self.global_data(root=set()))
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        bad = {r["case"]: (r["expected"], r["got"]) for r in self.studies_consents(rep) if r["status"] == qa.FAIL}
+        self.assertEqual(bad.get("global root count, authorized HPDS"), ("> 0", 0), bad)
+        self.assertEqual(rep.exit_code(), 1)
+
     def test_each_of_the_other_concepts_missing_is_a_failure_naming_it(self):
         for key, path in (("consents", CONSENTS), ("subject", SOURCE_IDS), ("sample", SAMPLE_IDS)):
             auth, opn_cls = self.global_release("global", data=self.global_data(**{key: None}))

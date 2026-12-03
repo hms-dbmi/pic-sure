@@ -429,7 +429,10 @@ def check_studies_consents(rep, hpds, opn, glob, all_parts, meta, manifests):
         if want is None:
             rep.add(check, f"{g} root count, authorized HPDS", FAIL, why or "no count", None, None)
         else:
-            rep.add(check, f"{g} root count, authorized HPDS", PASS, "every partition and the global partition", want, want)
+            if want:
+                rep.add(check, f"{g} root count, authorized HPDS", PASS, "every partition and the global partition", want, want)
+            else:
+                rep.add(check, f"{g} root count, authorized HPDS", FAIL, f"0 patients for {STUDIES_CONSENTS}: the open UI total would be 0", "> 0", want)
             if opn:
                 got, why = opn.patients([], clause)
                 rep.eq(check, f"{g} root count, open HPDS no consents", want, got, why)
@@ -453,7 +456,7 @@ def check_studies_consents(rep, hpds, opn, glob, all_parts, meta, manifests):
                     over.append(f"{path} ({why or got})")
             rep.add(check, f"{g} study levels <= root ({len(levels)} concepts)", FAIL if over else PASS,
                     (f"{len(over)} of {len(levels)} count more than the root ({want}) or no count: " + "; ".join(over[:MAX_SHOWN])) if over else "",
-                    f"<= {want}", len(over) if over else None)
+                    f"<= {want}", len(over))
 
 
 def check_global(rep, hpds, opn, glob, parts, meta, sample):
