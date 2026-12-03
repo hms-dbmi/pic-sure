@@ -21,6 +21,7 @@ from collections import OrderedDict, defaultdict
 csv.field_size_limit(sys.maxsize)  # a columnMeta.csv categoryValues field can exceed the 128 KiB default
 
 CONSENTS_PATH = "\\_consents\\"
+GLOBAL_PARTITION = "_global"
 DEPTH = 1
 FFFD = "\ufffd"
 
@@ -357,6 +358,12 @@ def truth_from_split_dir(split_dir, manifest_partitions=None):
 
     names = sorted(f[: -len("-allConcepts.csv")] for f in os.listdir(split_dir) if f.endswith("-allConcepts.csv"))
     return build_truth(OrderedDict((n, read_rows(os.path.join(split_dir, n + "-allConcepts.csv"))) for n in names))
+
+
+def truth_global_partition(path):
+    """Truth of the global partition from its allConcepts file (gen-global.py): not routed by consent and not a study, so it is kept apart from the
+    study partitions' truth. Returns a PartitionTruth named GLOBAL_PARTITION."""
+    return build_partition(GLOBAL_PARTITION, read_rows(path))
 
 
 def truth_from_combined(path):

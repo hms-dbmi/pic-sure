@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STACK = os.path.dirname(HERE)
@@ -26,6 +27,8 @@ W1 = "\\phs999999\\pht000001\\phv00000001\\Var 01\\"
 
 CONSENTS = "\\_consents\\"
 SOURCE_IDS = "\\_source_subject_id\\"
+SAMPLE_IDS = "\\_source_sample_id\\"
+ROOT = "\\_studies_consents\\"
 EVERYONE = {1, 2, 3, 4, 5, 6, 7}  # patient 7 is in no study partition: only the global partition holds it
 
 # partition -> {concept: set of patients}; phs000000.c1 and phs000000.c2 share patient 3, phs999999.c1 shares patient 3 as well; the one global
@@ -34,7 +37,8 @@ DATA = {
     "phs000000.c1": {V1: {1, 2, 3}, V2: {1, 3}, GLOBAL: {1, 2, 3}},
     "phs000000.c2": {V1: {3, 4}, GLOBAL: {3, 4}},
     "phs999999.c1": {W1: {3, 5, 6}, GLOBAL: {3, 5, 6}},
-    "global": {CONSENTS: EVERYONE, SOURCE_IDS: EVERYONE},
+    "global": {CONSENTS: EVERYONE, SOURCE_IDS: EVERYONE, SAMPLE_IDS: EVERYONE, ROOT: EVERYONE, ROOT + STUDY_A + "\\": {1, 2, 3, 4},
+               ROOT + STUDY_A + "\\c1\\": {1, 2, 3}, ROOT + STUDY_B + "\\": {3, 5, 6}},
 }
 OBS = 2  # observations per patient and concept
 
@@ -211,13 +215,13 @@ class QaTest(unittest.TestCase):
         setup = [r for r in rep.results if r["check"] == "setup"]
         self.assertEqual({r["case"] for r in setup}, {"open", "api"})
         self.assertTrue(all("lane2" in r["detail"] for r in setup))
-        self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served"})  # neither was compared
+        self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served", "global.studies_consents"})  # neither was compared
 
     def test_missing_targets_are_skipped_unless_required(self):
         with serve(variant(Fake)) as hpds:
             rep = self.run_qa(hpds)
             self.assertEqual(rep.exit_code(), 0)
-            self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served"})
+            self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served", "global.studies_consents"})
             rep = self.run_qa(hpds, extra=["--require", "open,dict"])
         self.assertEqual(rep.exit_code(), 2)
         self.assertEqual(sum(1 for r in rep.results if r["check"] == "setup" and r["status"] == qa.INCONCLUSIVE), 2)
@@ -756,6 +760,178 @@ class QaTest(unittest.TestCase):
             rep = self.run_qa(hpds, opn, extra=["--sample", "0"])
         served = [(r["case"], r["status"]) for r in rep.results if r["check"] == "global.served"]
         self.assertEqual(served, [("global", qa.SKIP)])
+
+    # global.studies_consents: the root \_studies_consents\ of the global partition is what the open landing total shows
+
+    def studies_consents(self, rep):
+        return [r for r in rep.results if r["check"] == "global.studies_consents"]
+
+    def global_data(self, **changes):
+        """DATA with the global partition's concepts changed: {concept: patients} entries replace, a None value removes the concept."""
+        g = dict(DATA["global"])
+        for path, pats in changes.items():
+            path = {"root": ROOT, "consents": CONSENTS, "subject": SOURCE_IDS, "sample": SAMPLE_IDS}.get(path, path)
+            if pats is None:
+                g.pop(path, None)
+            else:
+                g[path] = pats
+        return dict(DATA, **{"global": g})
+
+    def test_a_release_with_the_root_passes_every_case_of_the_check(self):
+        auth, opn_cls = self.global_release("global")
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        rows = self.studies_consents(rep)
+        self.assertEqual({r["status"] for r in rows}, {qa.PASS}, rows)
+        cases = [r["case"] for r in rows]
+        for concept in (ROOT, CONSENTS, SOURCE_IDS, SAMPLE_IDS):
+            self.assertIn(f"global has {concept}", cases)
+        self.assertTrue(any(c.startswith("global study levels <= root (3 concepts)") for c in cases), cases)
+        counts = [r for r in rows if "count" in r["case"] or "open total" in r["case"]]
+        self.assertEqual(len(counts), 4, [r["case"] for r in counts])  # authorized, open no consents, open total, the manifest's patients
+        self.assertTrue(all(r["expected"] == 7 and r["got"] == 7 for r in counts), counts)
+        self.assertEqual(self.failing(rep), set())
+
+    def test_a_global_partition_without_the_root_fails_naming_it_and_nothing_else_of_the_check(self):
+        auth, opn_cls = self.global_release("global", data=self.global_data(root=None))
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        bad = [r for r in self.studies_consents(rep) if r["status"] == qa.FAIL]
+        self.assertEqual([r["case"] for r in bad], [f"global has {ROOT}"])
+        self.assertEqual(bad[0]["detail"], f"missing root {ROOT}: the open UI total would be 0")
+        self.assertEqual({r["status"] for r in self.studies_consents(rep) if r not in bad}, {qa.PASS, qa.SKIP})
+        self.assertEqual({r["case"] for r in self.studies_consents(rep) if r["status"] == qa.SKIP}, {"global root count", "global study levels"})
+        self.assertEqual(rep.exit_code(), 1)
+
+    def test_a_root_that_counts_no_patient_fails(self):
+        auth, opn_cls = self.global_release("global", data=self.global_data(root=set()))
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        bad = {r["case"]: (r["expected"], r["got"]) for r in self.studies_consents(rep) if r["status"] == qa.FAIL}
+        self.assertEqual(bad.get("global root count, authorized HPDS"), ("> 0", 0), bad)
+        self.assertEqual(rep.exit_code(), 1)
+
+    def test_each_of_the_other_concepts_missing_is_a_failure_naming_it(self):
+        for key, path in (("consents", CONSENTS), ("subject", SOURCE_IDS), ("sample", SAMPLE_IDS)):
+            auth, opn_cls = self.global_release("global", data=self.global_data(**{key: None}))
+            with serve(auth) as hpds, serve(opn_cls) as opn:
+                rep = self.run_qa(hpds, opn)
+            bad = [r for r in self.studies_consents(rep) if r["status"] == qa.FAIL]
+            self.assertEqual([r["case"] for r in bad], [f"global has {path}"], key)
+            self.assertIn(path, bad[0]["detail"])
+
+    def test_root_counts_that_disagree_fail_each_source_on_its_own(self):
+        data = self.global_data(root={1, 2, 3, 4, 5, 6})  # the root lacks patient 7, who every other concept of the global partition has
+        auth, _ = self.global_release("global", data=data)
+        smaller = variant(Fake, data=self.global_data(root={1, 2, 3}), require_filter=False)  # an open HPDS that counts the root for 3 patients
+        with serve(auth) as hpds, serve(smaller) as opn:
+            rep = self.run_qa(hpds, opn)
+        bad = {r["case"]: (r["expected"], r["got"]) for r in self.studies_consents(rep) if r["status"] == qa.FAIL}
+        self.assertEqual(bad, {"global root count, open HPDS no consents": (6, 3), "global open total (no consents, no clause) = root count": (6, 7),
+                               "global root count = manifest.json patients": (7, 6)})
+        self.assertEqual(rep.exit_code(), 1)
+
+    def test_the_open_total_of_a_root_that_lacks_patients_fails(self):
+        data = self.global_data(root={1, 2, 3, 4, 5, 6})
+        auth, opn_cls = self.global_release("global", data=data)
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        bad = [(r["case"], r["expected"], r["got"]) for r in self.studies_consents(rep) if r["status"] == qa.FAIL]
+        self.assertEqual(bad, [("global open total (no consents, no clause) = root count", 6, 7), ("global root count = manifest.json patients", 7, 6)])
+
+    def test_the_manifests_global_patients_must_match_the_root_count(self):
+        auth, opn_cls = self.global_release("global")
+        with open(self.manifest) as f:
+            data = json.load(f)
+        for p in data["partitions"]:
+            if p["name"] == "global":
+                p["patients"] = 8
+        with open(self.manifest, "w") as f:
+            json.dump(data, f)
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        bad = [(r["case"], r["expected"], r["got"]) for r in self.studies_consents(rep) if r["status"] == qa.FAIL]
+        self.assertEqual(bad, [("global root count = manifest.json patients", 8, 7)])
+
+    def test_a_study_level_that_counts_more_than_the_root_fails_with_its_path(self):
+        over = ROOT + STUDY_B + "\\"
+        data = self.global_data(**{over: {1, 2, 3, 4, 5, 6, 7, 8}})  # eight patients under a root of seven
+        auth, opn_cls = self.global_release("global", data=data)
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        bad = [r for r in self.studies_consents(rep) if r["status"] == qa.FAIL and "study levels" in r["case"]]
+        self.assertEqual(len(bad), 1)
+        self.assertIn(over, bad[0]["detail"])
+        self.assertIn("1 of 3", bad[0]["detail"])
+
+    def test_the_root_is_counted_over_every_partition_even_when_max_partitions_cuts_the_others(self):
+        calls = []
+
+        class Spy(Fake):
+            def answer(self, body):
+                q = body.get("query") or {}
+                clause = q.get("phenotypicClause") or {}
+                calls.append((clause.get("conceptPath"), [c["value"] for c in q.get("userConsents") or []]))
+                return super().answer(body)
+
+        auth, opn_cls = self.global_release("global")
+        with serve(variant(Spy, data=auth.data)) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn, extra=["--max-partitions", "1"])
+        roots = [c for path, c in calls if path == ROOT]
+        self.assertIn(["phs000000.c1", "phs000000.c2", "phs999999.c1", "global"], roots)
+        self.assertEqual(self.failing(rep), set())
+
+    def test_without_an_open_hpds_the_open_cases_are_skipped_and_the_authorized_one_counts(self):
+        auth, _ = self.global_release("global")
+        with serve(auth) as hpds:
+            rep = self.run_qa(hpds)
+        rows = {r["case"]: r["status"] for r in self.studies_consents(rep)}
+        self.assertEqual(rows["global root count, authorized HPDS"], qa.PASS)
+        self.assertEqual(rows["global root count, open HPDS"], qa.SKIP)
+        self.assertNotIn(qa.FAIL, rows.values())
+
+    def test_a_global_partition_without_columnmeta_is_inconclusive_for_this_check_too(self):
+        auth, opn_cls = self.global_release("global")
+        os.remove(os.path.join(self.store, "global", "columnMeta.csv"))
+        with serve(auth) as hpds, serve(opn_cls) as opn:
+            rep = self.run_qa(hpds, opn)
+        self.assertEqual([(r["case"], r["status"]) for r in self.studies_consents(rep)], [("global", qa.INCONCLUSIVE)])
+
+    def test_the_check_does_not_move_the_random_sampling_of_the_others(self):
+        draws = []
+
+        class Recording(qa.random.Random):
+            def sample(self, population, k, **kw):
+                out = super().sample(population, k, **kw)
+                draws.append((list(population), k, out))
+                return out
+
+        def run_once(patched):
+            auth, opn_cls = self.global_release("global")
+            del draws[:]
+            with serve(auth) as hpds, serve(opn_cls) as opn, mock.patch.object(qa.random, "Random", Recording):
+                if patched:
+                    with mock.patch.object(qa, "check_studies_consents", lambda *a, **k: None):
+                        rep = self.run_qa(hpds, opn, extra=["--sample", "2", "--union-pairs", "2"])
+                else:
+                    rep = self.run_qa(hpds, opn, extra=["--sample", "2", "--union-pairs", "2"])
+            return list(draws), [(r["check"], r["case"], r["status"]) for r in rep.results if r["check"] != "global.studies_consents"]
+
+        without = run_once(True)
+        with_check = run_once(False)
+        self.assertTrue(without[0])
+        self.assertEqual(with_check[0], without[0])  # the same draws, in the same order, with the same results
+        self.assertEqual(with_check[1], without[1])  # and so the same sampled cases
+        self.assertFalse(any(r[0] == "global.studies_consents" for r in without[1]))
+
+    def test_a_release_without_a_global_partition_has_no_such_check(self):
+        data = {p: v for p, v in DATA.items() if p != "global"}
+        write_store(os.path.join(self.tmp.name, "nostore"), data)
+        self.store = os.path.join(self.tmp.name, "nostore")
+        self.write_manifest({p: {"patients": len(set().union(*c.values())), "observations": sum(len(s) for s in c.values()) * OBS} for p, c in data.items()})
+        with serve(variant(Fake, data=data)) as hpds:
+            rep = self.run_qa(hpds)
+        self.assertEqual(self.studies_consents(rep), [])
 
     def test_exit_codes(self):
         rep = qa.Report()

@@ -10,6 +10,8 @@
 #   make compare DATASET=all              the same for mini, 1000g, combined, synth and edge, then one report
 #   make qa-scenarios                     the three QA scenarios on the combined dataset: phenotype only, phenotype + genomic (BDC genomic settings),
 #                                         and the same with an empty genomic directory (which must FAIL with its cause)
+#   make qa-global                        the combined dataset on lane 2 twice, with a global partition that has the root \_studies_consents\ (QA must
+#                                         pass) and without it (global.studies_consents must FAIL on the root case only)
 #   make jars | split | load | up | down | restart | clean | test
 #
 # Variables: DATASET (mini 1000g combined synth edge all; all is the five), FLOWS (loader flows, default: those that apply; a subset is a debug run and
@@ -85,6 +87,13 @@ GENOMIC ?= fixture
 GENOMIC_SPLIT_DIR ?=
 GENOMIC_PREFLIGHT ?= check
 SCENARIO_DATASET ?= combined
+# the global partition of a combined dataset (written next to the splitter's output, loaded by lane 2 only): on, no-root (without the root
+# \_studies_consents\ concept) or off (none)
+GLOBAL ?= on
+ifeq ($(filter $(GLOBAL),on no-root off),)
+$(error GLOBAL=$(GLOBAL): one of on, no-root, off)
+endif
+export GLOBAL
 ifeq ($(filter $(GENOMIC),fixture empty off),)
 $(error GENOMIC=$(GENOMIC): one of fixture, empty, off)
 endif
@@ -163,7 +172,7 @@ ifeq ($(REBUILD),1)
 .PHONY: $(SPLITTER_JAR)
 endif
 
-.PHONY: help jars _jars _prepare _checkout-loaders split load up down restart clean clean-data run compare urls qa qa-scenarios test _up-hpds _up-api _up-dict _image-hpds _image-api _image-dict _hpds-lanes _hpds-dir _genomic-prepare _hpds-open _hpds-open-start _open-columnmeta
+.PHONY: help jars _jars _prepare _checkout-loaders split load up down restart clean clean-data run compare urls qa qa-scenarios qa-global test _up-hpds _up-api _up-dict _image-hpds _image-api _image-dict _hpds-lanes _hpds-dir _genomic-prepare _hpds-open _hpds-open-start _open-columnmeta
 
 help:
 	@sed -n '1,/^SHELL/p' Makefile | grep '^#' | sed 's/^# \{0,1\}//'
@@ -464,6 +473,27 @@ qa-scenarios:
 	  printf '%s\texit %s\t%s\n' "$$s" "$$rc" "$$line" >> "$(WORK)/report/scenarios.txt"; \
 	done; $(MAKE) --no-print-directory down > /dev/null 2>&1; \
 	if [ $$bad = 0 ]; then echo "scenarios: as expected (off PASS, fixture PASS, empty FAIL with its cause)"; else echo "scenarios: NOT as expected"; fi; exit $$bad
+
+# The combined dataset on lane 2 (the CSVLoader of the ref; the only lane with a global partition), served with the open-mode HPDS and checked by qa, twice:
+#   root     the global partition has the root \_studies_consents\    expected: every global.studies_consents case PASS, QA PASS
+#   no-root  the same without the root concept                    expected: global.studies_consents FAILs on the root case only, nothing else FAILs
+# Exits 1 unless both came out as expected (global_expect.py). Reports: work/report/qa-global-<scenario>/.
+qa-global:
+	@$(GUARD_WORK)
+	@$(MAKE) --no-print-directory $(SPLITTER_JAR)
+	@set -u; mkdir -p "$(WORK)/report"; bad=0; : > "$(WORK)/report/qa-global.txt"; \
+	for pair in root:on no-root:no-root; do \
+	  s=$${pair%%:*}; g=$${pair#*:}; echo "=== global partition: $$s"; \
+	  $(MAKE) --no-print-directory REBUILD= GLOBAL=$$g split DATASET=combined > "$(WORK)/report/qa-global-$$s.log" 2>&1 \
+	    && $(MAKE) --no-print-directory REBUILD= GLOBAL=$$g load DATASET=combined FLOWS=csvloader-split >> "$(WORK)/report/qa-global-$$s.log" 2>&1 \
+	    && $(MAKE) --no-print-directory GLOBAL=$$g up DATASET=combined STORE=lane2 >> "$(WORK)/report/qa-global-$$s.log" 2>&1 \
+	    || { tail -5 "$(WORK)/report/qa-global-$$s.log"; bad=1; continue; }; \
+	  $(MAKE) --no-print-directory GLOBAL=$$g qa DATASET=combined STORE=lane2 QA_REPORT="$(WORK)/report/qa-global-$$s" > "$(WORK)/report/qa-global-$$s.out" 2>&1; rc=$$?; \
+	  line=$$(grep '^QA ' "$(WORK)/report/qa-global-$$s.out" | tail -1); echo "$$line"; \
+	  python3 global_expect.py $$s "$(WORK)/report/qa-global-$$s/qa.json" || { bad=1; echo "  scenario $$s: NOT as expected (qa exit $$rc): $(WORK)/report/qa-global-$$s.out"; }; \
+	  printf '%s\texit %s\t%s\n' "$$s" "$$rc" "$$line" >> "$(WORK)/report/qa-global.txt"; \
+	done; $(MAKE) --no-print-directory down > /dev/null 2>&1; \
+	if [ $$bad = 0 ]; then echo "global partition: as expected (with the root QA PASS, without it global.studies_consents FAILs on the root)"; else echo "global partition: NOT as expected"; fi; exit $$bad
 
 # the unit tests of the helpers (no Docker)
 test:

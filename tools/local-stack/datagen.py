@@ -25,6 +25,9 @@ import io
 import random
 
 CONSENTS_PATH = "\\_consents\\"
+STUDIES_CONSENTS_PATH = "\\_studies_consents\\"
+SOURCE_SUBJECT_PATH = "\\_source_subject_id\\"
+SOURCE_SAMPLE_PATH = "\\_source_sample_id\\"
 
 # (study node, consent strings). The last study is a bare consent, as in the real data (tutorial-biolincc_*).
 STUDIES = [
@@ -177,3 +180,31 @@ def render(rows):
 def write(path, rows):
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(render(rows))
+
+
+def generate_global(consents, root=True):
+    """The rows of the global partition, in the shape of the merged allConcepts file, from {patient: [consent strings]} (the patients that have a
+    consent; pheno.route_combined gives it). Per patient: one `\\_consents\\` row per consent, the root `\\_studies_consents\\` (one row per patient),
+    `\\_studies_consents\\<study>\\` per study, `\\_studies_consents\\<study>\\<consent>\\` per consent that has a group after its dot, and a
+    made-up source subject id and one or two source sample ids. root=False leaves the root out: a global partition as a release that lost it has."""
+    rows = []
+    for pid in sorted(consents):
+        mine = consents[pid]
+
+        def add(path, tval):
+            rows.append([str(pid), path, "", tval, "1700000000000"])
+
+        for c in mine:
+            add(CONSENTS_PATH, c)
+        if root:
+            add(STUDIES_CONSENTS_PATH, "Y")
+        for study in sorted({c.split(".", 1)[0] for c in mine}):
+            add(STUDIES_CONSENTS_PATH + study + "\\", "Y")
+        for c in mine:
+            if "." in c:
+                study, group = c.split(".", 1)
+                add(STUDIES_CONSENTS_PATH + study + "\\" + group + "\\", "Y")
+        add(SOURCE_SUBJECT_PATH, "SRC-SUBJ-%d" % pid)
+        for k in range(1 + pid % 2):
+            add(SOURCE_SAMPLE_PATH, "SRC-SAMP-%d-%d" % (pid, k + 1))
+    return rows

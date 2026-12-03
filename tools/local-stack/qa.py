@@ -33,6 +33,10 @@ Checks (each one is reported per partition or per case, as PASS, FAIL, INCONCLUS
   union                   a patient of two consents is counted once (exact with --dataset, bounds and identities otherwise)
   global.layout           exactly one global partition (`global` or `_global`, of kind global), study partitions named like a study, and a release
                           manifest whose source.globals is `global`; anything else is a FAIL with the reason
+  global.studies_consents the global partition has the concepts the open landing total is built from: the root \\_studies_consents\\, \\_consents\\,
+                          \\_source_subject_id\\ and \\_source_sample_id\\ in its columnMeta; the root's patient count is the same on the authorized HPDS
+                          (every partition), on the open HPDS (no consents) and as the open HPDS's total (and the manifest's global patients); no study-level
+                          \\_studies_consents\\<study>\\ concept counts more than the root. A release without the root shows 0 on the open landing page
   global.served           the open HPDS (no consents) and the authorized HPDS (the consents of every study partition and the global partition's name)
                           both serve the sampled concepts of the global partition (a count above 0; the concepts only the global partition holds
                           when there are any). SKIP when no concept is sampled (--sample 0) and for the open side without --open
@@ -91,6 +95,8 @@ import services_ref
 PASS, FAIL, INCONCLUSIVE, SKIP = "PASS", "FAIL", "INCONCLUSIVE", "SKIP"
 UNKNOWN_CONSENT = "unknown.c9"
 API_QUERY_PATH = "/hpds/auth/v3/query/sync"
+STUDIES_CONSENTS = "\\_studies_consents\\"
+GLOBAL_CONCEPTS = (STUDIES_CONSENTS, pheno.CONSENTS_PATH, "\\_source_subject_id\\", "\\_source_sample_id\\")
 MAX_SHOWN = 3  # failures of one check listed on the console, and paths shown in a detail
 
 
@@ -389,6 +395,68 @@ def check_concepts(rep, hpds, parts, meta, sample):
             rep.eq("concept.sample", f"{p} patients {path}", m["patients"], got, why)
             got, why = hpds.observations([p], path)
             rep.eq("concept.sample", f"{p} observations {path}", m["observations"], got, why)
+
+
+def check_studies_consents(rep, hpds, opn, glob, all_parts, meta, manifests):
+    """The open landing total is the CROSS_COUNT of the root `\\_studies_consents\\` (the query-service adds every path under it to the select, the
+    frontend shows the root's count): a global partition without the root shows 0. Counts only, and no random choice: every concept and every query is
+    fixed by the store, so this check never moves the sampling of the others.
+
+    a. the root and the other concepts the release is read through are in the global partition's columnMeta (one case each);
+    b. with the root there, its patient count is the same on the authorized HPDS (every partition and the global one), on the open HPDS without
+       consents and as the open HPDS's total with no clause, and equals the manifests' patients of the global partition;
+    c. no study-level concept under the root counts more patients than the root (one case: how many were checked, the offenders by path).
+    Without the root b and c are SKIPped: the missing root is the failure."""
+    check = "global.studies_consents"
+    for g in glob:
+        concepts = meta.get(g)
+        if not concepts:
+            rep.add(check, g, INCONCLUSIVE, "no columnMeta.csv to look for the concepts in")
+            continue
+        for path in GLOBAL_CONCEPTS:
+            if path in concepts:
+                rep.add(check, f"{g} has {path}", PASS)
+            elif path == STUDIES_CONSENTS:
+                rep.add(check, f"{g} has {path}", FAIL, f"missing root {path}: the open UI total would be 0", path, None)
+            else:
+                rep.add(check, f"{g} has {path}", FAIL, f"missing {path} in the columnMeta of the global partition", path, None)
+        if STUDIES_CONSENTS not in concepts:
+            rep.add(check, f"{g} root count", SKIP, f"no root {STUDIES_CONSENTS} to count")
+            rep.add(check, f"{g} study levels", SKIP, f"no root {STUDIES_CONSENTS} to compare with")
+            continue
+        clause = compare.required(STUDIES_CONSENTS)
+        want, why = hpds.patients(list(all_parts) + [g], clause)
+        if want is None:
+            rep.add(check, f"{g} root count, authorized HPDS", FAIL, why or "no count", None, None)
+        else:
+            if want:
+                rep.add(check, f"{g} root count, authorized HPDS", PASS, "every partition and the global partition", want, want)
+            else:
+                rep.add(check, f"{g} root count, authorized HPDS", FAIL, f"0 patients for {STUDIES_CONSENTS}: the open UI total would be 0", "> 0", want)
+            if opn:
+                got, why = opn.patients([], clause)
+                rep.eq(check, f"{g} root count, open HPDS no consents", want, got, why)
+                got, why = opn.patients([])
+                rep.eq(check, f"{g} open total (no consents, no clause) = root count", want, got, why)
+            else:
+                rep.add(check, f"{g} root count, open HPDS", SKIP, "no open-mode HPDS (--open): only the authorized side is checked")
+            for name, m in manifests:
+                if "patients" in m.get(g, {}):
+                    rep.eq(check, f"{g} root count = {name} patients", m[g]["patients"], want)
+        levels = sorted(c for c in concepts if c.startswith(STUDIES_CONSENTS) and c != STUDIES_CONSENTS)
+        if not levels:
+            rep.add(check, f"{g} study levels", SKIP, f"no concept below {STUDIES_CONSENTS}")
+        elif want is None:
+            rep.add(check, f"{g} study levels", INCONCLUSIVE, "the root count was not answered")
+        else:
+            over = []
+            for path in levels:
+                got, why = hpds.patients([g], compare.required(path))
+                if got is None or got > want:
+                    over.append(f"{path} ({why or got})")
+            rep.add(check, f"{g} study levels <= root ({len(levels)} concepts)", FAIL if over else PASS,
+                    (f"{len(over)} of {len(levels)} count more than the root ({want}) or no count: " + "; ".join(over[:MAX_SHOWN])) if over else "",
+                    f"<= {want}", len(over))
 
 
 def check_global(rep, hpds, opn, glob, parts, meta, sample):
@@ -998,6 +1066,9 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
             truth = dictgen.load_truth(args.dataset)
         except SystemExit as e:
             rep.add("setup", "truth", INCONCLUSIVE, str(e))
+        gfile = compare.lanemod.global_file(args.dataset)
+        if truth is not None and pheno.GLOBAL_PARTITION in meta and os.path.isfile(gfile):  # the global partition of a lane-2 store
+            truth[pheno.GLOBAL_PARTITION] = pheno.truth_global_partition(gfile)
         split = os.path.join(compare.WORK, args.dataset, "split", "split_manifest.json")
         if os.path.isfile(split):
             manifests.append(("split_manifest.json", read_manifest(split)))
@@ -1050,6 +1121,7 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
     check_missing(rep, hpds, parts, sample)
     if glob:
         check_global(rep, hpds, opn, glob, all_parts, meta, sample)
+        check_studies_consents(rep, hpds, opn, glob, all_parts, meta, manifests)
     if with_genomic and manifest and manifest.get("variants"):
         check_genomic_queries(rep, hpds, parts, manifest, args)
     if opn:

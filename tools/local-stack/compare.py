@@ -692,6 +692,15 @@ def run_api(mm, battery, answers, active, store, api_base, api_user, target_chec
     return sec
 
 
+def expected_partitions(truth, global_truth, flow):
+    """The partitions a flow's store must have, with their truth: the study partitions, and the global partition (when the dataset has one) in the
+    CSVLoader lane only: PICSURELoader refuses its name and lane 1 routes by consent."""
+    out = OrderedDict(truth)
+    if global_truth is not None and flow == CSV:
+        out[pheno.GLOBAL_PARTITION] = global_truth
+    return out
+
+
 def run_dataset(dataset, ports, host, via="hpds", api_store=None, api_base=None, api_user=DEFAULT_API_USER, target_check=None):
     """via="api" also sends the battery through the API at api_base and diffs it against the direct answers of api_store (laneN)."""
     spec = lanemod.DATASETS[dataset]
@@ -703,6 +712,9 @@ def run_dataset(dataset, ports, host, via="hpds", api_store=None, api_base=None,
         truth, routed = pheno.truth_from_combined(os.path.join(WORK, dataset, "input", "allConcepts_data_analyzer.csv"))
     else:
         truth = pheno.truth_from_split_dir(os.path.join(WORK, dataset, "split"))
+    global_truth = None
+    if kind == "combined" and os.path.isfile(lanemod.global_file(dataset)):
+        global_truth = pheno.truth_global_partition(lanemod.global_file(dataset))
     mismatches = []
 
     def mm(**kw):
@@ -754,14 +766,15 @@ def run_dataset(dataset, ports, host, via="hpds", api_store=None, api_base=None,
             p = os.path.join(store, part, "columnMeta.csv")
             lane_meta[flow][part] = pheno.parse_column_meta(p) if os.path.exists(p) else {}
         loaded = set(e["load"]["partitions_loaded"])
-        for part in sorted(set(truth) - loaded - set(e["load"].get("partitions_failed", []))):
+        expected = expected_partitions(truth, global_truth, flow)
+        for part in sorted(set(expected) - loaded - set(e["load"].get("partitions_failed", []))):
             mm(category="partition-missing", kind="partition", partitions=[part], lanes=[flow], concept=None, query="partition %s" % part,
                truth="loaded", answers={flow: "absent"}, detail="the lane has no store for this partition")
-        for part in sorted(loaded - set(truth)):
+        for part in sorted(loaded - set(expected)):
             mm(category="partition-extra", kind="partition", partitions=[part], lanes=[flow], concept=None, query="partition %s" % part,
                truth="not in the input", answers={flow: "present"}, detail="the lane loaded a partition the input does not have")
-        for part in sorted(loaded & set(truth)):
-            for path, what, want, got in meta_vs_truth(flow, part, lane_meta[flow][part], truth[part]):
+        for part in sorted(loaded & set(expected)):
+            for path, what, want, got in meta_vs_truth(flow, part, lane_meta[flow][part], expected[part]):
                 mm(category="columnMeta-vs-truth", kind="meta:" + what, partitions=[part], lanes=[flow], concept=path, query="columnMeta " + what,
                    truth=want, answers={flow: got}, detail="")
     flows = list(lane_meta)
@@ -776,8 +789,8 @@ def run_dataset(dataset, ports, host, via="hpds", api_store=None, api_base=None,
 
     # the queries
     partitions = set(truth)
-    for flow in active:
-        partitions |= set(active[flow]["load"]["partitions_loaded"])
+    for flow in active:  # the global partition is not a consent a query can name in every lane: it is checked by its columnMeta above
+        partitions |= set(active[flow]["load"]["partitions_loaded"]) - {pheno.GLOBAL_PARTITION}
     battery = build_battery(truth, lane_meta, partitions)
     qstats = OrderedDict()
     answers = {}
