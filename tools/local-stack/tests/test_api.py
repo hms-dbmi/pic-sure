@@ -68,7 +68,7 @@ class ApiClientTest(unittest.TestCase):
             self.assertEqual(api.health(), "UP")
             self.assertEqual(api.count(["P1"], compare.required("\\a\\")), (3, None))
             path, headers, body = FakeApi.seen[-1]
-            self.assertEqual(path, "/hpds/auth/v3/query/sync")
+            self.assertEqual(path, "/hpds/auth/query/sync")
             self.assertEqual(headers["X-User-Id"], "someone")
             self.assertEqual(body, {"query": {"userConsents": [{"value": "P1"}], "expectedResultType": "COUNT",
                                               "phenotypicClause": {"phenotypicFilterType": "REQUIRED", "conceptPath": "\\a\\"}}})

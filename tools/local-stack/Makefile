@@ -10,8 +10,9 @@
 #   make compare DATASET=all              the same for mini, 1000g, combined, synth and edge, then one report
 #   make qa-scenarios                     the three QA scenarios on the combined dataset: phenotype only, phenotype + genomic (BDC genomic settings),
 #                                         and the same with an empty genomic directory (which must FAIL with its cause)
-#   make qa-global                        the combined dataset on lane 2 twice, with a global partition that has the root \_studies_consents\ (QA must
-#                                         pass) and without it (global.studies_consents must FAIL on the root case only)
+#   make qa-global                        the combined dataset on lane 2 twice (HPDS, open-mode HPDS and the API), with a global partition that has the root
+#                                         \_studies_consents\ (QA must pass) and without it (global.studies_consents and the api.open cases FAIL on the
+#                                         missing root, nothing else)
 #   make jars | split | load | up | down | restart | clean | test
 #
 # Variables: DATASET (mini 1000g combined synth edge all; all is the five), FLOWS (loader flows, default: those that apply; a subset is a debug run and
@@ -19,8 +20,9 @@
 # a combined file, else it is skipped; require makes a skip a failure), LAYERS (comma or space separated, default hpds; hpds, api, dict), STORE
 # (layer api: the lane whose HPDS the API serves, lane1|lane2|lane3, default lane3), PATIENTS CONCEPTS SEED (dataset synth),
 # REBUILD=1 (rebuild the jars; with make up, the HPDS service jar and the image too). Ports and hosts: .env.defaults, local.env.
-# Service code: SERVICES_REF (default csvloader-partition-names) is the commit whose HPDS, query-service, operations-service and dictionary the
-# stack serves; HPDS_REF, QUERY_REF, DICT_REF override it per service and LOADER_REF the CSVLoader of lane 2. A ref is a local branch,
+# Service code: SERVICES_REF (default csvloader-partition-names) is the commit of the CSVLoader of lane 2 (LOADER_REF) and of whatever has no ref of its
+# own; HPDS_REF, QUERY_REF (query-service and operations-service) and DICT_REF name the commits the stack serves (default: the branch dev serves, see
+# .env.defaults). A ref is a local branch,
 # origin/<ref>, upstream/<ref> or a sha. The commit is extracted with git archive into work/src/services-<sha>/ and built there.
 # Genomic data of the authorized HPDS (DATASET=dir): GENOMIC=fixture (default: a small genomic store built from public VCFs, laid out
 # all/<group>/<chromosome>/), empty (the genomic directory with no dataset folder: HPDS cannot start, QA must FAIL) or off (phenotype only, no genomic
@@ -114,7 +116,8 @@ SPLITTER_REPO ?= $(firstword $(wildcard $(REPO)/../pic-sure-hpds-etl $(REPO)/../
 SPLITTER_JAR := $(WORK)/src/hpds-etl/target/hpds-etl.jar
 HPDS_HOST ?= localhost
 API_HOST ?= $(HPDS_HOST)
-# the service code of the stack: one commit (SERVICES_REF), per service overridable; services_ref.py resolves and builds it, see README
+# the service code of the stack: one commit per service (HPDS_REF, QUERY_REF, DICT_REF, LOADER_REF; SERVICES_REF where one is not set); services_ref.py resolves
+# and builds it, see README
 SERVICES_REF ?= csvloader-partition-names
 SERVICE_NAMES := $(strip hpds $(if $(HAS_API),query operations) $(if $(HAS_DICT),dict) $(if $(filter-out dir,$(DATASET)),loader))
 # label of an image the stack built: the sha of the services it holds
@@ -139,7 +142,7 @@ export STORE_ROOT := $(WORK)
 export PUBLIC_HOST BIND_ADDRESS HPDS_IMAGE HPDS_JAVA_OPTS HPDS_ID_BATCH_SIZE
 export STORE
 export API_QUERY_PORT API_OPERATIONS_PORT API_MYSQL_PORT API_QUERY_IMAGE API_OPERATIONS_IMAGE API_MYSQL_IMAGE API_FLYWAY_IMAGE API_JAVA_OPTS
-export API_DB_ROOT_PASSWORD API_DB_PASSWORD API_INTERNAL_TOKEN
+export API_DB_ROOT_PASSWORD API_DB_PASSWORD API_INTERNAL_TOKEN API_OBFUSCATION_THRESHOLD
 
 # which store the hpds layer serves, as the compose file mounts it: the partition root (SERVE_ROOT), the key file and, for the open-mode
 # HPDS, OPEN_ROOT (the same root, or a copy with the open columnMeta of each partition)
@@ -425,7 +428,7 @@ urls:
 	  echo "dictionary: http://$(PUBLIC_HOST):$(DICT_API_PORT)  POST /concepts  postgres 127.0.0.1:$(DICT_DB_PORT) (db picsure, user picsure, schema dict)"; \
 	fi; \
 	if docker ps --format '{{.Names}}' | grep -qx picsure-local-query; then \
-	  echo "API (store $(STORE)): query-service http://$(PUBLIC_HOST):$(API_QUERY_PORT)  POST /hpds/auth/v3/query/sync  (header X-User-Id)"; \
+	  echo "API (store $(STORE)): query-service http://$(PUBLIC_HOST):$(API_QUERY_PORT)  POST /hpds/auth/query/sync  (header X-User-Id)"; \
 	  echo "     operations-service http://$(PUBLIC_HOST):$(API_OPERATIONS_PORT)/operations  mysql 127.0.0.1:$(API_MYSQL_PORT) (db picsure, user picsure)"; \
 	fi; \
 	echo "Report: $(WORK)/report/compare.md"
@@ -445,6 +448,7 @@ qa:
 	  $(foreach m,$(QA_MANIFEST),--manifest "$(m)") \
 	  $(if $(STIGVARS),--stigvars "$(STIGVARS)") \
 	  $(if $(QA_REQUIRE),--require "$(QA_REQUIRE)") \
+	  --obfuscation-threshold "$(API_OBFUSCATION_THRESHOLD)" \
 	  $(if $(QA_COLUMNMETA_ROOT),--columnmeta-root "$(QA_COLUMNMETA_ROOT)") \
 	  $$(docker ps --format '{{.Names}}' | grep -qx picsure-local-hpds-open && echo --open http://$(HPDS_HOST):$(HPDS_OPEN_PORT)) \
 	  $$(docker ps --format '{{.Names}}' | grep -qx picsure-local-query && echo --api http://$(API_HOST):$(API_QUERY_PORT)) \
@@ -474,9 +478,11 @@ qa-scenarios:
 	done; $(MAKE) --no-print-directory down > /dev/null 2>&1; \
 	if [ $$bad = 0 ]; then echo "scenarios: as expected (off PASS, fixture PASS, empty FAIL with its cause)"; else echo "scenarios: NOT as expected"; fi; exit $$bad
 
-# The combined dataset on lane 2 (the CSVLoader of the ref; the only lane with a global partition), served with the open-mode HPDS and checked by qa, twice:
-#   root     the global partition has the root \_studies_consents\    expected: every global.studies_consents case PASS, QA PASS
-#   no-root  the same without the root concept                    expected: global.studies_consents FAILs on the root case only, nothing else FAILs
+# The combined dataset on lane 2 (the CSVLoader of the ref; the only lane with a global partition), served with the open-mode HPDS and the API (the
+# query-service the website's open landing page asks), and checked by qa, twice:
+#   root     the global partition has the root \_studies_consents\    expected: every global.studies_consents and api.open case PASS, QA PASS
+#   no-root  the same without the root concept                    expected: global.studies_consents FAILs on the root case, the api.open cases FAIL
+#                                                                 naming the missing root, nothing else FAILs
 # Exits 1 unless both came out as expected (global_expect.py). Reports: work/report/qa-global-<scenario>/.
 qa-global:
 	@$(GUARD_WORK)
@@ -486,14 +492,14 @@ qa-global:
 	  s=$${pair%%:*}; g=$${pair#*:}; echo "=== global partition: $$s"; \
 	  $(MAKE) --no-print-directory REBUILD= GLOBAL=$$g split DATASET=combined > "$(WORK)/report/qa-global-$$s.log" 2>&1 \
 	    && $(MAKE) --no-print-directory REBUILD= GLOBAL=$$g load DATASET=combined FLOWS=csvloader-split >> "$(WORK)/report/qa-global-$$s.log" 2>&1 \
-	    && $(MAKE) --no-print-directory GLOBAL=$$g up DATASET=combined STORE=lane2 >> "$(WORK)/report/qa-global-$$s.log" 2>&1 \
+	    && $(MAKE) --no-print-directory GLOBAL=$$g up DATASET=combined STORE=lane2 LAYERS=hpds,api OPEN=1 >> "$(WORK)/report/qa-global-$$s.log" 2>&1 \
 	    || { tail -5 "$(WORK)/report/qa-global-$$s.log"; bad=1; continue; }; \
 	  $(MAKE) --no-print-directory GLOBAL=$$g qa DATASET=combined STORE=lane2 QA_REPORT="$(WORK)/report/qa-global-$$s" > "$(WORK)/report/qa-global-$$s.out" 2>&1; rc=$$?; \
 	  line=$$(grep '^QA ' "$(WORK)/report/qa-global-$$s.out" | tail -1); echo "$$line"; \
 	  python3 global_expect.py $$s "$(WORK)/report/qa-global-$$s/qa.json" || { bad=1; echo "  scenario $$s: NOT as expected (qa exit $$rc): $(WORK)/report/qa-global-$$s.out"; }; \
 	  printf '%s\texit %s\t%s\n' "$$s" "$$rc" "$$line" >> "$(WORK)/report/qa-global.txt"; \
 	done; $(MAKE) --no-print-directory down > /dev/null 2>&1; \
-	if [ $$bad = 0 ]; then echo "global partition: as expected (with the root QA PASS, without it global.studies_consents FAILs on the root)"; else echo "global partition: NOT as expected"; fi; exit $$bad
+	if [ $$bad = 0 ]; then echo "global partition: as expected (with the root QA PASS, without it global.studies_consents and api.open FAIL on the missing root)"; else echo "global partition: NOT as expected"; fi; exit $$bad
 
 # the unit tests of the helpers (no Docker)
 test:

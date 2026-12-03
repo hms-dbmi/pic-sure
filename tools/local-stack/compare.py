@@ -3,7 +3,7 @@
 
   compare.py run    DATASET   query every running lane HPDS, check each lane's columnMeta.csv, write work/report/DATASET.json
   compare.py run    DATASET --via=api [--store laneN]   the same, and then the same queries through the API (query-service,
-                    POST /hpds/auth/v3/query/sync with X-User-Id) in front of that lane's HPDS, diffed against what the HPDS answered
+                    POST /hpds/auth/query/sync with X-User-Id) in front of that lane's HPDS, diffed against what the HPDS answered
                     directly: any difference is an unexplained mismatch (category api-vs-hpds)
   compare.py report [DATASET ...]  merge work/report/*.json into compare.json and compare.md; exit 1 on unexplained mismatches
 
@@ -48,7 +48,7 @@ UNKNOWN_CONSENT = "unknown.c9"
 MAX_VALUES_PER_CONCEPT = 6
 MAX_UNKNOWN_QUERIES = 5
 QUERY_PATH = "/PIC-SURE/v3/query/sync"
-API_QUERY_PATH = "/hpds/auth/v3/query/sync"
+API_QUERY_PATH = "/hpds/auth/query/sync"
 DEFAULT_API_PORT = 8091
 DEFAULT_API_USER = "local-stack"
 # what Hpds.count reports for an HTTP 200 with an empty body

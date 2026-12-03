@@ -90,6 +90,42 @@ class ServicesRefWiringTest(WiringBase):
         with open(os.path.join(self.stack, ".env.defaults")) as f:
             self.assertIn("SERVICES_REF=csvloader-partition-names", f.read().splitlines())
 
+    def env_defaults(self):
+        with open(os.path.join(self.stack, ".env.defaults")) as f:
+            return dict(l.split("=", 1) for l in f.read().splitlines() if "=" in l and not l.startswith("#"))
+
+    def test_the_query_side_the_hpds_and_the_dictionary_default_to_the_branch_dev_serves_and_the_loader_does_not(self):
+        env = self.env_defaults()
+        dev = env["HPDS_REF"]
+        self.assertTrue(dev)
+        self.assertNotEqual(dev, env["SERVICES_REF"])
+        for var in ("HPDS_REF", "QUERY_REF", "DICT_REF"):
+            self.assertEqual(env[var], dev, var)
+        self.assertNotIn("LOADER_REF", env)  # the CSVLoader of lane 2 stays on SERVICES_REF
+        self.assertEqual(env["SERVICES_REF"], "csvloader-partition-names")
+        # what the helper is given for each service
+        for svc, want in (("hpds", dev), ("query", dev), ("operations", dev), ("dict", dev), ("loader", "csvloader-partition-names")):
+            r = self.make("_prepare", "SVC=" + svc)
+            self.assertIn("ref '%s' does not resolve" % want, r.stdout + r.stderr, svc)
+
+    def test_the_obfuscation_threshold_is_set_in_the_api_and_given_to_qa(self):
+        self.assertEqual(self.env_defaults()["API_OBFUSCATION_THRESHOLD"], "10")
+        with open(os.path.join(os.path.dirname(HERE), "docker-compose.yml")) as f:
+            text = f.read()
+        block = text[text.index("\n  api-query:\n"):]
+        self.assertIn('AGGREGATE_OBFUSCATION_CONSENT_THRESHOLD: "${API_OBFUSCATION_THRESHOLD:-10}"', block[:block.index("\n\n  # ---")])
+        self.assertNotIn("VARIANCE", text.upper().replace("INVARIANCE", ""))
+        out = self.dry("qa", "DATASET=combined")
+        self.assertIn('--obfuscation-threshold "10"', out)
+        self.assertIn('--obfuscation-threshold "5"', self.dry("qa", "DATASET=combined", "API_OBFUSCATION_THRESHOLD=5"))
+
+    def test_qa_global_brings_up_the_api_next_to_the_open_hpds(self):
+        with open(os.path.join(os.path.dirname(HERE), "Makefile")) as f:
+            text = f.read()
+        recipe = text[text.index("\nqa-global:\n"):]
+        recipe = recipe[:recipe.index("\n\n")]
+        self.assertIn("up DATASET=combined STORE=lane2 LAYERS=hpds,api OPEN=1", recipe)
+
     def test_jars_builds_the_served_services_from_the_ref_and_the_loaders_from_the_checkout(self):
         out = self.dry("_jars", "LAYERS=hpds,api,dict", "DATASET=combined")
         self.assertIn('_prepare SVC="hpds query operations dict loader"', out)
@@ -112,14 +148,14 @@ class ServicesRefWiringTest(WiringBase):
 
     def test_the_overrides_reach_the_helper(self):
         # the stack copy is not a git repository, so the ref cannot resolve; the message names the ref the helper was given
-        for var, name, svc in (("SERVICES_REF", "base-ref", "hpds"), ("HPDS_REF", "hpds-ref", "hpds"), ("QUERY_REF", "query-ref", "operations"),
+        for var, name, svc in (("SERVICES_REF", "base-ref", "loader"), ("HPDS_REF", "hpds-ref", "hpds"), ("QUERY_REF", "query-ref", "operations"),
                                ("DICT_REF", "upstream/main", "dict"), ("LOADER_REF", "loader-ref", "loader")):
             r = self.make("_prepare", "SVC=" + svc, var + "=" + name)
             self.assertEqual(r.returncode, 2, var)
             self.assertIn("ref '%s' does not resolve" % name, r.stdout + r.stderr, var)
 
     def test_a_bad_ref_stops_the_build_with_the_reason(self):
-        r = self.make("_prepare", "SVC=hpds", "SERVICES_REF=no-such-ref")
+        r = self.make("_prepare", "SVC=loader", "SERVICES_REF=no-such-ref")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("tried no-such-ref, origin/no-such-ref, upstream/no-such-ref", r.stdout + r.stderr)
 
