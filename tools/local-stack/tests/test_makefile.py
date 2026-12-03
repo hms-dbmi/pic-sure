@@ -12,6 +12,13 @@ sys.path.insert(0, HERE)
 
 from test_guard import copy_stack
 
+# what the stack's own Makefile exports into a child process (`make test` runs these tests from it): a test sets what it means to test
+EXPORTED = ("SERVICES_REF", "HPDS_REF", "QUERY_REF", "DICT_REF", "LOADER_REF", "API_OBFUSCATION_THRESHOLD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL")
+
+
+def clean_env(**extra):
+    return dict({k: v for k, v in os.environ.items() if k not in EXPORTED}, **extra)
+
 
 class MakefileRulesTest(unittest.TestCase):
     def setUp(self):
@@ -22,7 +29,7 @@ class MakefileRulesTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def make(self, *args):
-        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True)
+        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=clean_env())
 
     def test_real_data_modes_refuse_a_non_loopback_bind_address(self):
         for extra in (["DATASET=dir"], ["DICT_DUMP=/data/dictionary_db.tar"]):
@@ -75,7 +82,7 @@ class WiringBase(unittest.TestCase):
         shutil.copyfile(os.path.join(os.path.dirname(HERE), "services_ref.py"), os.path.join(self.stack, "services_ref.py"))
 
     def make(self, *args):
-        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True)
+        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=clean_env())
 
 
 class ServicesRefWiringTest(WiringBase):
@@ -89,6 +96,64 @@ class ServicesRefWiringTest(WiringBase):
     def test_the_default_ref_is_the_deployed_one(self):
         with open(os.path.join(self.stack, ".env.defaults")) as f:
             self.assertIn("SERVICES_REF=csvloader-partition-names", f.read().splitlines())
+
+    def env_defaults(self):
+        with open(os.path.join(self.stack, ".env.defaults")) as f:
+            return dict(l.split("=", 1) for l in f.read().splitlines() if "=" in l and not l.startswith("#"))
+
+    def test_the_query_side_the_hpds_and_the_dictionary_default_to_the_branch_dev_serves_and_the_loader_does_not(self):
+        env = self.env_defaults()
+        dev = env["HPDS_REF"]
+        self.assertTrue(dev)
+        self.assertNotEqual(dev, env["SERVICES_REF"])
+        for var in ("HPDS_REF", "QUERY_REF", "DICT_REF"):
+            self.assertEqual(env[var], dev, var)
+        self.assertNotIn("LOADER_REF", env)  # the CSVLoader of lane 2 stays on SERVICES_REF
+        self.assertEqual(env["SERVICES_REF"], "csvloader-partition-names")
+        # what the helper is given for each service
+        for svc, want in (("hpds", dev), ("query", dev), ("operations", dev), ("dict", dev), ("loader", "csvloader-partition-names")):
+            r = self.make("_prepare", "SVC=" + svc)
+            self.assertIn("ref '%s' does not resolve" % want, r.stdout + r.stderr, svc)
+
+    def make_env(self, env, *args):
+        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=clean_env(**env))
+
+    def test_a_ref_in_the_environment_beats_the_defaults_and_an_empty_one_follows_services_ref(self):
+        r = self.make_env({"HPDS_REF": "from-env"}, "_prepare", "SVC=hpds")
+        self.assertIn("ref 'from-env' does not resolve", r.stdout + r.stderr)
+        r = self.make_env({"HPDS_REF": "from-env"}, "_prepare", "SVC=hpds", "HPDS_REF=from-command-line")
+        self.assertIn("ref 'from-command-line' does not resolve", r.stdout + r.stderr)
+        r = self.make_env({"HPDS_REF": ""}, "_prepare", "SVC=hpds", "SERVICES_REF=from-services-ref")
+        self.assertIn("ref 'from-services-ref' does not resolve", r.stdout + r.stderr)
+        self.assertIn("ref 'from-env' does not resolve", self.make_env({"QUERY_REF": "from-env"}, "_prepare", "SVC=operations").stdout + self.make_env({"QUERY_REF": "from-env"}, "_prepare", "SVC=operations").stderr)
+
+    def test_services_ref_given_without_the_other_refs_warns_that_it_moves_the_loader_only(self):
+        r = self.make("_prepare", "SVC=loader", "SERVICES_REF=other")
+        self.assertIn("SERVICES_REF=other moves the CSVLoader of lane 2 only; HPDS_REF QUERY_REF DICT_REF stay at their defaults", r.stdout + r.stderr)
+        r = self.make_env({"SERVICES_REF": "other"}, "_prepare", "SVC=loader", "HPDS_REF=a", "QUERY_REF=a")
+        self.assertIn("DICT_REF stay at their defaults", r.stdout + r.stderr)
+        self.assertNotIn("HPDS_REF QUERY_REF", r.stdout + r.stderr)
+        r = self.make("_prepare", "SVC=loader", "SERVICES_REF=other", "HPDS_REF=a", "QUERY_REF=a", "DICT_REF=a")
+        self.assertNotIn("stay at their defaults", r.stdout + r.stderr)
+        self.assertNotIn("stay at their defaults", self.make("_prepare", "SVC=loader").stdout + self.make("_prepare", "SVC=loader").stderr)  # nothing given: no warning
+
+    def test_the_obfuscation_threshold_is_set_in_the_api_and_given_to_qa(self):
+        self.assertEqual(self.env_defaults()["API_OBFUSCATION_THRESHOLD"], "10")
+        with open(os.path.join(os.path.dirname(HERE), "docker-compose.yml")) as f:
+            text = f.read()
+        block = text[text.index("\n  api-query:\n"):]
+        self.assertIn('AGGREGATE_OBFUSCATION_CONSENT_THRESHOLD: "${API_OBFUSCATION_THRESHOLD:-10}"', block[:block.index("\n\n  # ---")])
+        self.assertNotIn("VARIANCE", text.upper().replace("INVARIANCE", ""))
+        out = self.dry("qa", "DATASET=combined")
+        self.assertIn('--obfuscation-threshold "10"', out)
+        self.assertIn('--obfuscation-threshold "5"', self.dry("qa", "DATASET=combined", "API_OBFUSCATION_THRESHOLD=5"))
+
+    def test_qa_global_brings_up_the_api_next_to_the_open_hpds(self):
+        with open(os.path.join(os.path.dirname(HERE), "Makefile")) as f:
+            text = f.read()
+        recipe = text[text.index("\nqa-global:\n"):]
+        recipe = recipe[:recipe.index("\n\n")]
+        self.assertIn("up DATASET=combined STORE=lane2 LAYERS=hpds,api OPEN=1", recipe)
 
     def test_jars_builds_the_served_services_from_the_ref_and_the_loaders_from_the_checkout(self):
         out = self.dry("_jars", "LAYERS=hpds,api,dict", "DATASET=combined")
@@ -112,14 +177,14 @@ class ServicesRefWiringTest(WiringBase):
 
     def test_the_overrides_reach_the_helper(self):
         # the stack copy is not a git repository, so the ref cannot resolve; the message names the ref the helper was given
-        for var, name, svc in (("SERVICES_REF", "base-ref", "hpds"), ("HPDS_REF", "hpds-ref", "hpds"), ("QUERY_REF", "query-ref", "operations"),
+        for var, name, svc in (("SERVICES_REF", "base-ref", "loader"), ("HPDS_REF", "hpds-ref", "hpds"), ("QUERY_REF", "query-ref", "operations"),
                                ("DICT_REF", "upstream/main", "dict"), ("LOADER_REF", "loader-ref", "loader")):
             r = self.make("_prepare", "SVC=" + svc, var + "=" + name)
             self.assertEqual(r.returncode, 2, var)
             self.assertIn("ref '%s' does not resolve" % name, r.stdout + r.stderr, var)
 
     def test_a_bad_ref_stops_the_build_with_the_reason(self):
-        r = self.make("_prepare", "SVC=hpds", "SERVICES_REF=no-such-ref")
+        r = self.make("_prepare", "SVC=loader", "SERVICES_REF=no-such-ref")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("tried no-such-ref, origin/no-such-ref, upstream/no-such-ref", r.stdout + r.stderr)
 

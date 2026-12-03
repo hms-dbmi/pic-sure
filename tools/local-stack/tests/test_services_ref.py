@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -53,8 +54,15 @@ class FakeMaven:
         return types.SimpleNamespace(returncode=0)
 
 
+REAL_EXPECTED_REFS = sr.expected_refs
+
+
 class Base(unittest.TestCase):
     def setUp(self):
+        # one ref for everything unless a test says otherwise (the temporary repository has the branches these tests make, not the dev branch)
+        expected = mock.patch.object(sr, "expected_refs", lambda env_file=None: {n: sr.DEPLOYED_REF for n in sr.SERVICES})
+        expected.start()
+        self.addCleanup(expected.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         quiet = contextlib.redirect_stdout(io.StringIO())  # the build step announces itself
@@ -614,6 +622,59 @@ class ProvenanceTest(Base):
         md = compare.render_md([], summary, p)
         self.assertIn("Services: `hpds=%s query=- dict=-`" % self.first[:12], md)
         self.assertIn("Tests: " + sr.DEPLOYED_REF, md)
+
+
+
+class ExpectedRefsTest(Base):
+    """The `tests` label compares each service with the ref the stack serves by default for it."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.repo, "branch", "-f", sr.DEPLOYED_REF, self.first)
+        git(self.repo, "branch", "dev", self.second)
+        self.expected = {"hpds": "dev", "query": "dev", "operations": "dev", "dict": "dev", "loader": sr.DEPLOYED_REF}
+
+    def prov(self, inspect, loaders=(), names=("hpds", "query", "dict")):
+        with mock.patch.object(sr, "expected_refs", lambda env_file=None: self.expected):
+            return sr.provenance(list(names), work=self.work, repo=self.repo, inspect=inspect, loaders=loaders)
+
+    def lane2(self, sha):
+        return "/work/src/services-%s/services/pic-sure-hpds/docker/pic-sure-hpds-etl/CSVLoader-jar-with-dependencies.jar" % sha
+
+    def test_the_defaults_are_the_dev_branch_for_the_served_services_and_the_deployed_ref_for_the_loader(self):
+        got = REAL_EXPECTED_REFS()
+        self.assertEqual(got["loader"], sr.DEPLOYED_REF)
+        self.assertEqual({got["hpds"], got["query"], got["operations"], got["dict"]}, {got["hpds"]})
+        self.assertNotEqual(got["hpds"], sr.DEPLOYED_REF)
+        self.assertEqual(REAL_EXPECTED_REFS(os.path.join(self.tmp.name, "none"))["hpds"], sr.DEFAULT_REF)  # no file: SERVICES_REF's default
+        path = os.path.join(self.tmp.name, "env")
+        with open(path, "w") as f:
+            f.write("# c\nSERVICES_REF=base\nHPDS_REF=h\nDICT_REF=d\n")
+        self.assertEqual(REAL_EXPECTED_REFS(path), {"hpds": "h", "query": "base", "operations": "base", "dict": "d", "loader": "base"})
+
+    def test_each_service_at_its_own_expected_commit_is_not_off(self):
+        up = running(picsure_local_hpds_lane3=self.second, picsure_local_query=self.second, picsure_local_operations=self.second, picsure_local_dict_api=self.second)
+        self.assertEqual(self.prov(up)["tests"], "dev")  # no loader output was used: one ref
+        self.assertEqual(self.prov(up, loaders=[self.lane2(self.first)])["tests"], "hpds, query, dict at dev; loader at " + sr.DEPLOYED_REF)
+
+    def test_a_service_at_the_wrong_commit_is_named_with_the_commit_it_should_be_at(self):
+        up = running(picsure_local_hpds_lane3=self.first, picsure_local_query=self.second, picsure_local_operations=self.second, picsure_local_dict_api=self.second)
+        self.assertEqual(self.prov(up)["tests"], "NOT dev (hpds=%s, not %s)" % (self.first[:12], self.second[:12]))
+        up = running(picsure_local_hpds_lane3=self.second, picsure_local_query=self.second, picsure_local_operations=self.second, picsure_local_dict_api=self.second)
+        label = self.prov(up, loaders=[self.lane2(self.second)])["tests"]  # the loader is at the dev branch, it should be at the deployed ref
+        self.assertTrue(label.startswith("NOT as expected (loader=%s" % self.second[:12]), label)
+
+    def test_the_old_label_comes_back_when_every_service_expects_the_same_ref(self):
+        self.expected = {n: sr.DEPLOYED_REF for n in self.expected}
+        up = running(picsure_local_hpds_lane3=self.first, picsure_local_query=self.first, picsure_local_operations=self.first, picsure_local_dict_api=self.first)
+        self.assertEqual(self.prov(up)["tests"], sr.DEPLOYED_REF)
+        self.assertEqual(self.prov(running(picsure_local_hpds_lane3=self.second, picsure_local_query=self.first, picsure_local_operations=self.first,
+                                           picsure_local_dict_api=self.first))["tests"], "NOT %s (hpds=%s, not %s)" % (sr.DEPLOYED_REF, self.second[:12], self.first[:12]))
+
+    def test_an_expected_ref_that_does_not_resolve_is_unknown(self):
+        self.expected["dict"] = "no-such-ref"
+        up = running(picsure_local_hpds_lane3=self.second, picsure_local_query=self.second, picsure_local_operations=self.second, picsure_local_dict_api=self.second)
+        self.assertTrue(self.prov(up)["tests"].startswith("unknown: ref 'no-such-ref' does not resolve"))
 
 
 if __name__ == "__main__":

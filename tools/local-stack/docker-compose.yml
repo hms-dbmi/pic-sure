@@ -165,7 +165,7 @@ services:
       retries: 30
       start_period: 10s
 
-  # The HPDS query ingress: /hpds/auth/v3/query/sync. It trusts X-User-Id (no token check) and, with consent-based authorization
+  # The HPDS query ingress: /hpds/auth/query/sync. It trusts X-User-Id (no token check) and, with consent-based authorization
   # off, sends the query's own userConsents on to HPDS. Every query it answers is also saved through the operations-service.
   api-query:
     image: ${API_QUERY_IMAGE:-picsure-local-query-service:local}
@@ -182,6 +182,8 @@ services:
       # the open backend is the open-mode HPDS when the stack runs one (API_OPEN_HOST), else the same HPDS
       HPDS_OPEN_URL: http://${API_OPEN_HOST:-hpds-lane3}:8080/PIC-SURE
       CONSENT_BASED_AUTHORIZATION_ENABLED: "false"
+      # the open route hides counts below this and rounds the rest ("< 10", "75 ±10"); qa is given the same value
+      AGGREGATE_OBFUSCATION_CONSENT_THRESHOLD: "${API_OBFUSCATION_THRESHOLD:-10}"
       OPERATIONS_SERVICE_URL: http://api-operations:8080
       QUERY_SERVICE_INTERNAL_TOKEN: ${API_INTERNAL_TOKEN:-local-internal-token}
       PICSURE_ACTUATOR_EXPOSURE: health

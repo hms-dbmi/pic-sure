@@ -37,6 +37,15 @@ class DictgenTest(unittest.TestCase):
         self.assertEqual(self.summary["datasets"], ["phs000000", "phs999999", "tutorial-biolincc_test", "DCC Harmonized data set"])
         self.assertEqual(self.summary["studies"]["phs000000"], ["phs000000.c1", "phs000000.c2"])
 
+    def test_the_dataset_id_facet_has_one_entry_per_study_and_none_for_the_harmonized_dataset(self):
+        self.assertIn("INSERT INTO dict.facet_category (name, display, description) VALUES ('dataset_id'", self.sql)
+        facet = [l for l in self.sql.splitlines() if l.startswith("INSERT INTO dict.facet (")]
+        self.assertEqual(len(facet), 1)
+        for study in ("phs000000", "phs999999", "tutorial-biolincc_test"):
+            self.assertIn("'%s'" % study, facet[0])
+        self.assertNotIn("DCC Harmonized", facet[0])
+        self.assertTrue([l for l in self.sql.splitlines() if l.startswith("INSERT INTO dict.facet__concept_node")])
+
     def test_one_consent_row_per_partition_and_the_bare_consent_has_an_empty_code(self):
         consents = re.findall(r"INSERT INTO dict.consent .*? SELECT dataset_id, '([^']*)', .*? WHERE ref = '([^']*)';", self.sql)
         self.assertEqual(consents, [("c1", "phs000000"), ("c2", "phs000000"), ("c1", "phs999999"), ("", "tutorial-biolincc_test")])

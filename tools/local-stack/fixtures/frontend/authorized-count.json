@@ -1,0 +1,21 @@
+{
+  "query": {
+    "select": [],
+    "authorizationFilters": [],
+    "phenotypicClause": {
+      "operator": "AND",
+      "phenotypicClauses": [
+        {
+          "phenotypicFilterType": "REQUIRED",
+          "conceptPath": "{conceptPath}",
+          "not": false
+        }
+      ],
+      "not": false
+    },
+    "genomicFilters": [],
+    "expectedResultType": "COUNT",
+    "picsureId": null,
+    "id": null
+  }
+}

@@ -144,17 +144,22 @@ class ExplainMinAboveMaxTest(unittest.TestCase):
             "P": [row(1, "\\n\\", "1"), row(2, "\\n\\", "9"), row(1, "\\c\\", "", "a"), row(2, "\\e\\")],
             "Q": [row(3, "\\n\\", "4")],
         })
-        self.hpds = {"shas": ["a" * 40], "deployed": "a" * 40}
+        self.hpds = {"shas": ["a" * 40], "no_clamp": ["a" * 40, "c" * 40]}
         self.evidence = {"min-filter": {p: compare.min_filter_evidence(pt) for p, pt in self.truth.items()}, "hpds": self.hpds}
 
-    def test_only_an_hpds_at_the_deployed_commit_has_this_bug(self):
+    def test_only_an_hpds_at_a_commit_without_the_clamp_has_this_bug(self):
         mm = self.mismatch(10.0)
         self.assertEqual(compare.explain(mm, self.evidence), self.RULE)
-        for hpds in ({"shas": ["b" * 40], "deployed": "a" * 40},  # another commit answering empty bodies
-                     {"shas": ["a" * 40, "b" * 40], "deployed": "a" * 40},  # one of the running HPDS is another commit
-                     {"shas": [], "deployed": "a" * 40},  # not known (a container without the label, none running)
-                     {"shas": ["a" * 40], "deployed": None}):  # the deployed ref does not resolve
+        # the deployed ref and the dev branch both lack the clamp: either, or both at once, is explained
+        for shas in (["c" * 40], ["a" * 40, "c" * 40]):
+            self.assertEqual(compare.explain(mm, dict(self.evidence, hpds=dict(self.hpds, shas=shas))), self.RULE, shas)
+        for hpds in ({"shas": ["b" * 40], "no_clamp": ["a" * 40, "c" * 40]},  # another commit answering empty bodies
+                     {"shas": ["a" * 40, "b" * 40], "no_clamp": ["a" * 40, "c" * 40]},  # one of the running HPDS is another commit
+                     {"shas": [], "no_clamp": ["a" * 40]},  # not known (a container without the label, none running)
+                     {"shas": ["a" * 40], "no_clamp": []}):  # none of the refs resolves
             self.assertIsNone(compare.explain(mm, dict(self.evidence, hpds=hpds)), hpds)
+        self.assertEqual(compare.no_clamp_refs(), [compare.services_ref.DEPLOYED_REF, compare.services_ref.expected_refs()["hpds"]])
+        self.assertNotEqual(compare.no_clamp_refs()[0], compare.no_clamp_refs()[1])
         self.assertIsNone(compare.explain(mm, {"min-filter": self.evidence["min-filter"]}))
         # the sha is read from the running containers
         up = {"sha": "a" * 40, "ref": "r", "via": "v", "store": ""}
