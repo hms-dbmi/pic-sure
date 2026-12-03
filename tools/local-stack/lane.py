@@ -8,7 +8,10 @@
   lane.py guard-work PATH          exit 1 (and say why) unless PATH is this stack's work directory (.../tools/local-stack/work, not a symlink)
   lane.py request DATASET FLOW...  record which flows this run asked for (work/DATASET/requested-flows.json), for the report
 
-Environment: LANE1=auto|require|off  lane 1 (needs a PICSURELoader that reads the combined file): auto runs it when the jar can and
+Environment: GLOBAL=on|no-root|off  whether a combined dataset gets a global partition, `_global`, written by gen-global.py next to the splitter's
+output (work/DATASET/global/_global-allConcepts.csv) and loaded by lane 2 only (PICSURELoader refuses the name, and lane 1 routes by consent):
+on has the root `\\_studies_consents\\`, no-root leaves it out (what the QA check global.studies_consents must fail), off writes no global partition.
+LANE1=auto|require|off  lane 1 (needs a PICSURELoader that reads the combined file): auto runs it when the jar can and
 skips it when the jar has no `partitionBy` option, require turns that skip into a failure, off never runs it. A jar that has the option
 but fails the probe run on a tiny combined file is a failure (lane1 FAILED, with the probe's exit code and log tail), in every mode but off.
 
@@ -65,6 +68,22 @@ DATASETS = {
     "combined": {"kind": "combined", "key": os.path.join(HERE, "fixtures", "mini", "test-only-encryption_key")},
     "synth": {"kind": "combined", "key": os.path.join(HERE, "fixtures", "mini", "test-only-encryption_key")},
 }
+
+
+GLOBAL_MODES = ("on", "no-root", "off")
+GLOBAL_PARTITION = "_global"
+
+
+def global_mode():
+    mode = (os.environ.get("GLOBAL") or "on").strip().lower()
+    if mode not in GLOBAL_MODES:
+        raise SystemExit("GLOBAL=%s: one of %s" % (mode, ", ".join(GLOBAL_MODES)))
+    return mode
+
+
+def global_file(dataset):
+    """The allConcepts file of the global partition of a combined dataset (it exists when GLOBAL is not off)."""
+    return dpath(dataset, "global", GLOBAL_PARTITION + "-allConcepts.csv")
 
 
 LANE1_MODES = ("auto", "require", "off")
@@ -162,6 +181,7 @@ def prepare(dataset):
     os.makedirs(base, exist_ok=True)
     for flow in FLOW_NAMES:  # stores of an earlier input must not be served or compared against the new one
         rmtree(dpath(dataset, flow))
+    rmtree(dpath(dataset, "global"))
     if os.path.exists(dpath(dataset, "requested-flows.json")):
         os.remove(dpath(dataset, "requested-flows.json"))
     shutil.copyfile(spec["key"], dpath(dataset, "encryption_key"))
@@ -187,7 +207,12 @@ def prepare(dataset):
         cmd = [sys.executable, os.path.join(HERE, "gen-synth.py"),
                "--patients", os.environ.get("PATIENTS", "200"), "--concepts", os.environ.get("CONCEPTS", "12"),
                "--seed", os.environ.get("SEED", "7"), out]
-    return subprocess.call(cmd)
+    rc = subprocess.call(cmd)
+    if rc or global_mode() == "off":
+        return rc
+    os.makedirs(dpath(dataset, "global"))
+    return subprocess.call([sys.executable, os.path.join(HERE, "gen-global.py")] + (["--no-root"] if global_mode() == "no-root" else [])
+                           + [out, global_file(dataset)])
 
 
 def split(dataset):
@@ -441,7 +466,10 @@ def load_csvloader(dataset, lane, result, finish):
     log = os.path.join(lane, "load.log")
     t0 = time.time()
     loaded, failed, rcs = [], [], {}
-    for part, path in partition_files(dpath(dataset, "split")):
+    parts = partition_files(dpath(dataset, "split"))
+    if os.path.isfile(global_file(dataset)):  # the global partition is loaded here only: PICSURELoader refuses its name
+        parts.append((GLOBAL_PARTITION, global_file(dataset)))
+    for part, path in parts:
         base = os.path.join(lane, "base", part)
         os.makedirs(base)
         shutil.copyfile(dpath(dataset, "encryption_key"), os.path.join(base, "encryption_key"))
