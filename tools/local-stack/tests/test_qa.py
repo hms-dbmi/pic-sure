@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -51,6 +52,14 @@ class Fake(http.server.BaseHTTPRequestHandler):
     hidden = ()  # concept paths the search does not list but queries still count
     none_reply = (200, "")  # what a query without consents gets when the filter is on
     data = DATA
+    # the open route of the query-service (POST /hpds/open/query/sync): a CROSS_COUNT is answered with the root's count of the matching patients only
+    threshold = 10  # counts below it are "< T", the others are rounded up to a multiple of half of it ("N ±T")
+    open_style = "obfuscated"  # "exact": an integer; "below": always "< T"; "junk": a string that is no count; "list": a JSON list
+    open_shift = 0  # added to the count before it is obfuscated
+    open_shift_for = {}  # concept -> shift for the explorer request on that concept only
+    open_status = 200
+    open_secret = "SECRET-PATIENT-9"  # what a "junk" answer says: it must never be shown
+    seen = None  # a list that gets (path, headers, body) of every request when set
 
     def reply(self, status, text, ctype="application/json"):
         self.send_response(status)
@@ -67,7 +76,43 @@ class Fake(http.server.BaseHTTPRequestHandler):
         return [c for c in consents if c in self.data]
 
     def do_POST(self):
-        self.answer(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.seen is not None:
+            self.seen.append((self.path, dict(self.headers), body))
+        if self.path == "/hpds/open/query/sync":
+            return self.open_answer(body)
+        self.answer(body)
+
+    def leaves(self, clause):
+        if clause is None:
+            return []
+        if "phenotypicClauses" in clause:
+            return [c for sub in clause["phenotypicClauses"] for c in self.leaves(sub)]
+        return [clause["conceptPath"]]
+
+    def open_answer(self, body):
+        if self.open_status != 200:
+            return self.reply(self.open_status, "no such route")
+        q = body["query"]
+        assert q["expectedResultType"] == "CROSS_COUNT" and "userConsents" not in q
+        root = set().union(*[p.get(ROOT, set()) for p in self.data.values()])
+        if not root:
+            return self.reply(200, "{}")
+        concepts = self.leaves(q.get("phenotypicClause"))
+        members = set().union(*[p.get(concepts[0], set()) for p in self.data.values()]) if concepts else root
+        n = len(members & root) + self.open_shift + sum(self.open_shift_for.get(c, 0) for c in concepts)
+        half = max(self.threshold // 2, 1)
+        if self.open_style == "exact":
+            value = n
+        elif self.open_style == "below" or n < self.threshold:
+            value = f"< {self.threshold}"
+        elif self.open_style == "junk":
+            value = self.open_secret
+        else:
+            value = f"{-(-n // half) * half} \u00b1{self.threshold}"
+        if self.open_style == "list":
+            return self.reply(200, json.dumps([self.open_secret]))
+        return self.reply(200, json.dumps({ROOT: value}))
 
     def answer(self, body):
         if self.path.endswith("/search"):
@@ -103,6 +148,9 @@ class FakeDict(http.server.BaseHTTPRequestHandler):
     """POST /concepts: the concepts of the datasets of the consents' studies, plus the global dataset. extra: (dataset, path) pairs added."""
     extra = ()  # (dataset, path) rows added for a request whose consents include that dataset's study (a global dataset: always)
     leaks = ()  # (dataset, path) rows added to every answer
+    category = "dataset_id"  # the facet category that lists the studies ("" = no facets at all)
+    studies = (STUDY_A, STUDY_B)  # the entries of that category
+    empty = False  # no concept at all
 
     def do_GET(self):
         self.send_response(200)
@@ -111,7 +159,12 @@ class FakeDict(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        studies = {c.split(".")[0] for c in body["consents"] if c in DATA}
+        if self.path.startswith("/facets"):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps([{"name": self.category, "facets": [{"name": s} for s in self.studies]}] if self.category else []).encode())
+            return
+        studies = {c.split(".")[0] for c in body["consents"] if c in DATA} if body["consents"] else {STUDY_A, STUDY_B}  # no consents: the open request
         out = []
         for study in sorted(studies):
             seen = {c for p, cs in DATA.items() if p.split(".")[0] == study for c in cs if not c.startswith("\\DCC")}
@@ -121,6 +174,8 @@ class FakeDict(http.server.BaseHTTPRequestHandler):
         if studies:
             out += [{"dataset": d, "conceptPath": c} for d, c in self.extra if d in studies or d not in (STUDY_A, STUDY_B)]
             out += [{"dataset": d, "conceptPath": c} for d, c in self.leaks]
+        if self.empty:
+            out = []
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps({"content": out, "totalElements": len(out)}).encode())
@@ -215,13 +270,13 @@ class QaTest(unittest.TestCase):
         setup = [r for r in rep.results if r["check"] == "setup"]
         self.assertEqual({r["case"] for r in setup}, {"open", "api"})
         self.assertTrue(all("lane2" in r["detail"] for r in setup))
-        self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served", "global.studies_consents"})  # neither was compared
+        self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "api.open", "dict.consent", "global.served", "global.studies_consents"})  # neither was compared
 
     def test_missing_targets_are_skipped_unless_required(self):
         with serve(variant(Fake)) as hpds:
             rep = self.run_qa(hpds)
             self.assertEqual(rep.exit_code(), 0)
-            self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "dict.consent", "global.served", "global.studies_consents"})
+            self.assertEqual({r["check"] for r in rep.results if r["status"] == qa.SKIP}, {"open.none", "api.same", "api.open", "dict.consent", "global.served", "global.studies_consents"})
             rep = self.run_qa(hpds, extra=["--require", "open,dict"])
         self.assertEqual(rep.exit_code(), 2)
         self.assertEqual(sum(1 for r in rep.results if r["check"] == "setup" and r["status"] == qa.INCONCLUSIVE), 2)
@@ -897,7 +952,7 @@ class QaTest(unittest.TestCase):
             rep = self.run_qa(hpds, opn)
         self.assertEqual([(r["case"], r["status"]) for r in self.studies_consents(rep)], [("global", qa.INCONCLUSIVE)])
 
-    def test_the_check_does_not_move_the_random_sampling_of_the_others(self):
+    def test_the_checks_do_not_move_the_random_sampling_of_the_others(self):
         draws = []
 
         class Recording(qa.random.Random):
@@ -906,23 +961,46 @@ class QaTest(unittest.TestCase):
                 draws.append((list(population), k, out))
                 return out
 
+        mine = ("global.studies_consents", "api.open")
+
         def run_once(patched):
             auth, opn_cls = self.global_release("global")
             del draws[:]
-            with serve(auth) as hpds, serve(opn_cls) as opn, mock.patch.object(qa.random, "Random", Recording):
+            with serve(auth) as hpds, serve(opn_cls) as opn, serve(variant(Fake, data=auth.data)) as api, serve(FakeDict) as dic, \
+                    mock.patch.object(qa.random, "Random", Recording):
                 if patched:
-                    with mock.patch.object(qa, "check_studies_consents", lambda *a, **k: None):
-                        rep = self.run_qa(hpds, opn, extra=["--sample", "2", "--union-pairs", "2"])
+                    with mock.patch.object(qa, "check_studies_consents", lambda *a, **k: None), mock.patch.object(qa, "check_open_route", lambda *a, **k: None), \
+                            mock.patch.object(qa, "check_open_dictionary", lambda *a, **k: None):
+                        rep = self.run_qa(hpds, opn, api, dic, extra=["--sample", "2", "--union-pairs", "2"])
                 else:
-                    rep = self.run_qa(hpds, opn, extra=["--sample", "2", "--union-pairs", "2"])
-            return list(draws), [(r["check"], r["case"], r["status"]) for r in rep.results if r["check"] != "global.studies_consents"]
+                    rep = self.run_qa(hpds, opn, api, dic, extra=["--sample", "2", "--union-pairs", "2"])
+            return list(draws), [(r["check"], r["case"], r["status"]) for r in rep.results if r["check"] not in mine], rep
 
         without = run_once(True)
         with_check = run_once(False)
         self.assertTrue(without[0])
         self.assertEqual(with_check[0], without[0])  # the same draws, in the same order, with the same results
         self.assertEqual(with_check[1], without[1])  # and so the same sampled cases
-        self.assertFalse(any(r[0] == "global.studies_consents" for r in without[1]))
+        self.assertFalse(any(r[0] in mine for r in without[1]))
+        self.assertTrue([r for r in with_check[2].results if r["check"] == "api.open"])  # and the unpatched run did run it
+        self.assertFalse([r for r in without[2].results if r["check"] == "api.open"])
+
+    def test_the_open_route_check_does_not_touch_the_generator_it_is_given_a_sample_from(self):
+        auth, opn_cls = self.global_release("global")
+        rng = qa.random.Random(1)
+        sample = qa.sample_concepts(["phs000000.c1", "phs999999.c1"], qa.read_store(self.store), 2, rng)
+        state = rng.getstate()
+        with serve(auth) as hpds, serve(opn_cls) as opn, serve(variant(Fake, data=auth.data)) as api, serve(FakeDict) as dic, \
+                mock.patch.object(qa.random, "Random", side_effect=AssertionError("no generator is made")), \
+                mock.patch.object(qa.random, "sample", side_effect=AssertionError("the module-level generator is not used")), \
+                mock.patch.object(qa.random, "shuffle", side_effect=AssertionError("the module-level generator is not used")), \
+                mock.patch.object(qa.random, "choice", side_effect=AssertionError("the module-level generator is not used")):
+            rep = qa.Report()
+            qa.check_open_route(rep, qa.Client(opn), qa.api_client(api, "u"), sample, 10)
+            qa.check_open_dictionary(rep, dic, 2)
+        self.assertEqual(rng.getstate(), state)
+        self.assertEqual({r["status"] for r in rep.results}, {qa.PASS})
+        self.assertEqual(len(rep.results), 1 + len(qa.explorer_concepts(sample)) + 2)  # the landing case, the concepts of the sample, the two dictionary cases
 
     def test_a_release_without_a_global_partition_has_no_such_check(self):
         data = {p: v for p, v in DATA.items() if p != "global"}
@@ -933,6 +1011,164 @@ class QaTest(unittest.TestCase):
             rep = self.run_qa(hpds)
         self.assertEqual(self.studies_consents(rep), [])
 
+    # api.open: the website's open requests through the query-service, against the open HPDS
+
+    def open_rows(self, rep, check="api.open"):
+        return [r for r in rep.results if r["check"] == check]
+
+    def run_open(self, api_cls=None, opn_cls=None, dic=False, extra=(), data=None):
+        """qa with the authorized and open HPDS and an API of the given class (default: an API that agrees); the report."""
+        auth, opn_default = self.global_release("global", data=data)
+        api_cls = api_cls or variant(Fake, data=auth.data)
+        with serve(auth) as hpds, serve(opn_cls or opn_default) as opn, serve(api_cls) as api, serve(dic or FakeDict) as dic_url:
+            return self.run_qa(hpds, opn, api, dic_url if dic is not False else None, extra=list(extra))
+
+    def sampled(self, rep):
+        """The concepts of the sample, in the order the other checks used them (first five, each once)."""
+        seen = []
+        for r in rep.results:
+            if r["check"] == "concept.sample" and " patients " in r["case"]:
+                path = r["case"].split(" patients ", 1)[1]
+                if path not in seen:
+                    seen.append(path)
+        return seen[:5]
+
+    def test_the_open_route_passes_with_the_obfuscated_counts_of_the_service(self):
+        for style, kw in (("<", {}), ("N +-V", {"threshold": 5}), ("integer", {"open_style": "exact"})):
+            auth, opn_cls = self.global_release("global")
+            with serve(auth) as hpds, serve(opn_cls) as opn, serve(variant(Fake, data=auth.data, **kw)) as api:
+                rep = self.run_qa(hpds, opn, api, extra=["--obfuscation-threshold", str(kw.get("threshold", 10))])
+            rows = self.open_rows(rep)
+            self.assertEqual({r["status"] for r in rows if r["case"] != "dictionary"}, {qa.PASS}, (style, rows))
+            self.assertEqual([r["case"] for r in rows if r["case"] != "dictionary"],
+                             ["landing"] + ["explorer " + c for c in self.sampled(rep)], style)  # the first five of the sample, in its order
+            self.assertEqual(len(rows) - 1, 6, style)
+            self.assertEqual(self.failing(rep), set(), style)
+
+    def test_the_obfuscated_landing_total_is_the_open_hpdss_count_within_its_band(self):
+        rep = self.run_open(variant(Fake, threshold=5), extra=["--obfuscation-threshold", "5"])
+        landing = [r for r in self.open_rows(rep) if r["case"] == "landing"][0]
+        self.assertEqual((landing["status"], landing["expected"], landing["got"]), (qa.PASS, 7, 8))  # 7 patients, answered "8 ±5"
+
+    def test_a_missing_root_fails_every_case_with_the_reason_the_ui_would_show_zero(self):
+        rep = self.run_open(data=self.global_data(root=None))
+        rows = self.open_rows(rep)
+        self.assertEqual({r["status"] for r in rows if r["case"] != "dictionary"}, {qa.FAIL})
+        for r in rows:
+            if r["case"] != "dictionary":
+                self.assertTrue(r["detail"].startswith(f"missing root {ROOT}: the UI would show 0"), r["detail"])
+        self.assertEqual([r["case"] for r in rows if r["case"] != "dictionary"][0], "landing")
+        self.assertEqual(self.failing(rep) - {"api.open"}, {"global.studies_consents"})
+
+    def test_an_answer_out_of_its_band_fails_and_names_the_counts(self):
+        rep = self.run_open(variant(Fake, threshold=5, open_shift=20), extra=["--obfuscation-threshold", "5"])  # 27 for 7 patients
+        landing = [r for r in self.open_rows(rep) if r["case"] == "landing"][0]
+        self.assertEqual(landing["status"], qa.FAIL)
+        self.assertIn("answered 28 ±5, the open HPDS counts 7", landing["detail"])
+        rep = self.run_open(variant(Fake, open_style="exact", open_shift=1))
+        self.assertEqual([r["status"] for r in self.open_rows(rep) if r["case"] == "landing"], [qa.FAIL])
+
+    def test_a_below_threshold_answer_is_right_only_when_the_count_is_below_it(self):
+        rep = self.run_open(variant(Fake, open_style="below", threshold=5), extra=["--obfuscation-threshold", "5"])  # 7 patients are not below 5
+        landing = [r for r in self.open_rows(rep) if r["case"] == "landing"][0]
+        self.assertEqual(landing["status"], qa.FAIL)
+        self.assertIn("answered < 5, the open HPDS counts 7", landing["detail"])
+        rep = self.run_open(variant(Fake, open_style="below", threshold=20), extra=["--obfuscation-threshold", "5"])  # < 20 where 5 is configured
+        landing = [r for r in self.open_rows(rep) if r["case"] == "landing"][0]
+        self.assertEqual(landing["status"], qa.FAIL)
+        self.assertIn("threshold is 5", landing["detail"])
+
+    def test_one_explorer_concept_out_of_its_band_fails_alone(self):
+        rep = self.run_open(variant(Fake, open_style="exact", open_shift_for={V1: 3}))
+        bad = [r["case"] for r in self.open_rows(rep) if r["status"] == qa.FAIL]
+        self.assertEqual(bad, ["explorer " + V1])
+        self.assertIn(V1, bad[0])
+
+    def test_a_value_that_is_no_count_fails_naming_its_shape_and_never_showing_it(self):
+        auth, opn_cls = self.global_release("global")
+        for style, shape in (("junk", "a string of 16 characters"), ("list", "a list")):
+            with serve(auth) as hpds, serve(opn_cls) as opn, serve(variant(Fake, data=auth.data, open_style=style, threshold=5)) as api:
+                rep = self.run_qa(hpds, opn, api, extra=["--obfuscation-threshold", "5"])
+            landing = [r for r in self.open_rows(rep) if r["case"] == "landing"][0]
+            self.assertEqual(landing["status"], qa.FAIL, style)
+            self.assertIn("a string of 16 characters" if style == "junk" else "a list", landing["detail"])
+            self.assertFalse(any("SECRET" in str(v) for r in rep.results for v in r.values()), style)
+
+    def test_an_unknown_route_fails_with_its_status_and_the_body_size_only(self):
+        rep = self.run_open(variant(Fake, open_status=404))
+        landing = [r for r in self.open_rows(rep) if r["case"] == "landing"][0]
+        self.assertEqual(landing["status"], qa.FAIL)
+        self.assertEqual(landing["detail"], "HTTP 404, no count (body 13 bytes)")
+
+    def test_without_the_api_or_the_open_hpds_the_open_route_is_skipped_with_the_reason(self):
+        auth, opn_cls = self.global_release("global")
+        with serve(auth) as hpds, serve(opn_cls) as opn, serve(variant(Fake, data=auth.data)) as api:
+            rep = self.run_qa(hpds, opn)
+            rows = {r["case"]: (r["status"], r["detail"]) for r in self.open_rows(rep)}
+            self.assertEqual(rows["landing"], (qa.SKIP, "no query-service (--api)"))
+            self.assertEqual(rows["explorer"], (qa.SKIP, "no query-service (--api)"))
+            self.assertEqual(rows["dictionary"][0], qa.SKIP)
+            self.assertFalse(self.failing(rep))
+            rep = self.run_qa(hpds, None, api)
+            rows = {r["case"]: (r["status"], r["detail"]) for r in self.open_rows(rep)}
+            self.assertEqual(rows["landing"][0], qa.SKIP)
+            self.assertIn("--open", rows["landing"][1])
+            self.assertFalse(self.failing(rep))
+            rep = self.run_qa(hpds, None, None, extra=["--require", "api"])  # the existing rule: a required target that is not there
+        self.assertEqual(rep.exit_code(), 2)
+        self.assertTrue([r for r in rep.results if r["check"] == "setup" and r["case"] == "api"])
+
+    def test_no_sampled_concept_skips_the_explorer_only(self):
+        rep = self.run_open(extra=["--sample", "0"])
+        rows = {r["case"]: r["status"] for r in self.open_rows(rep)}
+        self.assertEqual(rows["landing"], qa.PASS)
+        self.assertEqual(rows["explorer"], qa.SKIP)
+
+    def test_the_dictionary_calls_of_the_landing_page(self):
+        rep = self.run_open(dic=FakeDict)
+        rows = {r["case"]: (r["status"], r["expected"], r["got"]) for r in self.open_rows(rep)}
+        self.assertEqual(rows["dictionary concepts"][0], qa.PASS)
+        self.assertEqual(rows["dictionary studies"], (qa.PASS, 2, 2))  # two studies in the partitions and in the dataset_id facet
+        self.assertEqual(self.failing(rep), set())
+        for cls, case, text in ((variant(FakeDict, studies=(STUDY_A,)), "dictionary studies", "expected 2, got 1"),
+                                (variant(FakeDict, category=""), "dictionary studies", "no dataset_id facet category"),
+                                (variant(FakeDict, category="other"), "dictionary studies", "the landing page would show 0 studies"),
+                                (variant(FakeDict, empty=True), "dictionary concepts", "no concept")):
+            rep = self.run_open(dic=cls)
+            bad = [r for r in self.open_rows(rep) if r["status"] == qa.FAIL]
+            self.assertEqual([r["case"] for r in bad], [case], case)
+            self.assertIn(text, bad[0]["detail"])
+
+    def test_the_route_and_headers_are_the_ones_the_website_and_the_gateway_use(self):
+        seen = []
+        auth, opn_cls = self.global_release("global")
+        with serve(auth) as hpds, serve(opn_cls) as opn, serve(variant(Fake, data=auth.data, seen=seen)) as api:
+            self.run_qa(hpds, opn, api)
+        paths = [p for p, _, _ in seen]
+        self.assertIn("/hpds/auth/query/sync", paths)  # api.same: the unversioned route of the query-service
+        self.assertFalse([p for p in paths if "/v3/" in p])
+        self.assertEqual(paths.count("/hpds/open/query/sync"), 6)
+        path, headers, body = [x for x in seen if x[0] == "/hpds/open/query/sync"][0]
+        self.assertEqual(headers["X-User-Id"], "OPEN_ACCESS:127.0.0.1")
+        self.assertEqual(headers["X-Picsure-Access-Type"], "open")
+        self.assertEqual(headers["X-Client-Type"], "FRONTEND")
+        self.assertEqual(body, {"query": {"select": [], "authorizationFilters": [], "phenotypicClause": None, "genomicFilters": [], "expectedResultType": "CROSS_COUNT",
+                                          "picsureId": None, "id": None}})
+        explorer = [b for p, _, b in seen if p == "/hpds/open/query/sync"][1]["query"]["phenotypicClause"]
+        self.assertEqual(explorer["operator"], "AND")
+        self.assertEqual(explorer["phenotypicClauses"][0]["phenotypicFilterType"], "REQUIRED")
+        self.assertIn(explorer["phenotypicClauses"][0]["conceptPath"], self.sampled_all())
+
+    def sampled_all(self):
+        return {c for p in DATA.values() for c in p}
+
+    def test_the_query_service_path_is_the_unversioned_authorized_route_everywhere(self):
+        import compare
+        spec, _ = qa.frontend_request("authorized-count")
+        self.assertEqual((qa.API_QUERY_PATH, compare.API_QUERY_PATH, spec["route"]), ("/hpds/auth/query/sync",) * 3)
+        self.assertEqual(qa.api_client("http://x", "u").path, "/hpds/auth/query/sync")
+        self.assertEqual(compare.Api("http://x").path, "/hpds/auth/query/sync")
+
     def test_exit_codes(self):
         rep = qa.Report()
         self.assertEqual(rep.exit_code(), 0)
@@ -942,6 +1178,106 @@ class QaTest(unittest.TestCase):
         self.assertEqual(rep.exit_code(), 2)
         rep.add("x", "y", qa.FAIL)
         self.assertEqual(rep.exit_code(), 1)
+
+
+class CountParserTest(unittest.TestCase):
+    def test_the_three_shapes_of_a_count(self):
+        for value, want in ((7, ("exact", 7)), (0, ("exact", 0)), ("42", ("exact", 42)), ("75 ±10", ("band", 75, 10)), ("75±10", ("band", 75, 10)),
+                            ("1,234 ±10", ("band", 1234, 10)), ("< 10", ("below", 10)), ("<10", ("below", 10)), (" < 20 ", ("below", 20))):
+            self.assertEqual(qa.parse_count(value), want, value)
+
+    def test_anything_else_is_not_a_count(self):
+        for value in (None, True, False, -1, 1.5, "", "many", "75 ±", "± 10", "75 +- 10", "< ten", "<= 10", "1,23 ±10", [], {}, ["7"], {"a": 1}, "7 patients"):
+            self.assertIsNone(qa.parse_count(value), repr(value))
+
+    def test_judging_a_count_against_the_open_hpds(self):
+        j = qa.judge_count
+        self.assertTrue(j(("exact", 72), 72, 10)[0])
+        self.assertFalse(j(("exact", 73), 72, 10)[0])
+        self.assertTrue(j(("band", 75, 10), 72, 10)[0])
+        self.assertTrue(j(("band", 82, 10), 72, 10)[0])  # exactly V away
+        self.assertFalse(j(("band", 83, 10), 72, 10)[0])
+        self.assertTrue(j(("band", 62, 10), 72, 10)[0])
+        self.assertFalse(j(("band", 61, 10), 72, 10)[0])
+        self.assertTrue(j(("below", 10), 9, 10)[0])
+        self.assertTrue(j(("below", 10), 0, 10)[0])
+        self.assertFalse(j(("below", 10), 10, 10)[0])  # a count at the threshold is not below it
+        self.assertFalse(j(("below", 10), 72, 10)[0])
+        self.assertFalse(j(("below", 20), 9, 10)[0])  # the threshold is not the configured one
+
+    def test_the_shape_of_a_value_is_named_without_showing_it(self):
+        self.assertEqual(qa.shape("secret"), "a string of 6 characters")
+        self.assertEqual(qa.shape([1]), "a list")
+        self.assertEqual(qa.shape({"a": 1}), "a dict")
+
+    def test_reading_the_root_from_an_answer(self):
+        root = "\\_studies_consents\\"
+        self.assertEqual(qa.root_count(200, json.dumps({root: "75 ±10"})), (("band", 75, 10), None))
+        self.assertEqual(qa.root_count(200, json.dumps({root: 7})), (("exact", 7), None))
+        parsed, why = qa.root_count(200, "{}")
+        self.assertIsNone(parsed)
+        self.assertEqual(why, "missing root %s: the UI would show 0 (HTTP 200, body 2 bytes, 0 entries)" % root)
+        self.assertIn("HTTP 502", qa.root_count(502, "bad gateway body")[1])
+        self.assertNotIn("bad gateway", qa.root_count(502, "bad gateway body")[1])
+        self.assertIn("not JSON", qa.root_count(200, "oops")[1])
+        self.assertIn("a list where a map", qa.root_count(200, "[1]")[1])
+        self.assertIn("no answer", qa.root_count(None, "connection refused")[1])
+
+    def test_a_template_is_filled_with_the_value_as_it_is(self):
+        template = {"a": ["{conceptPath}", {"b": "{conceptPath}"}], "c": "{other}", "d": "x{conceptPath}"}
+        path = '\\a "quoted"\\b\\'
+        self.assertEqual(qa.fill(template, conceptPath=path), {"a": [path, {"b": path}], "c": "{other}", "d": "x{conceptPath}"})
+        self.assertEqual(template["a"][0], "{conceptPath}")  # the template is not changed
+
+
+class FrontendFixturesTest(unittest.TestCase):
+    """fixtures/frontend: what the website sends, with the commit it was read at."""
+
+    def load(self, name):
+        with open(os.path.join(qa.FRONTEND_FIXTURES, name), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_the_bodies_are_what_buildrequest_serialises(self):
+        landing = self.load("open-landing.json")
+        self.assertEqual(list(landing["query"]), ["select", "authorizationFilters", "phenotypicClause", "genomicFilters", "expectedResultType", "picsureId", "id"])
+        self.assertEqual((landing["query"]["expectedResultType"], landing["query"]["phenotypicClause"], landing["query"]["select"]), ("CROSS_COUNT", None, []))
+        explorer, authorized = self.load("open-explorer.json"), self.load("authorized-count.json")
+        clause = explorer["query"]["phenotypicClause"]
+        self.assertEqual(list(clause), ["operator", "phenotypicClauses", "not"])  # a single filter is wrapped in the root AND group
+        self.assertEqual(clause["phenotypicClauses"], [{"phenotypicFilterType": "REQUIRED", "conceptPath": "{conceptPath}", "not": False}])
+        self.assertEqual(explorer["query"]["expectedResultType"], "CROSS_COUNT")
+        self.assertEqual(authorized["query"]["expectedResultType"], "COUNT")
+        self.assertEqual(dict(authorized["query"], expectedResultType="CROSS_COUNT"), explorer["query"])
+        for body in (landing, explorer, authorized):
+            self.assertNotIn("type", json.dumps(body).replace("phenotypicFilterType", "").replace("expectedResultType", ""))  # the wire form has no type tags
+
+    def test_the_routes_and_headers_are_those_after_the_gateway(self):
+        for name, route, access in (("open-landing", "/hpds/open/query/sync", "open"), ("open-explorer", "/hpds/open/query/sync", "open"),
+                                    ("authorized-count", "/hpds/auth/query/sync", "authorized")):
+            spec, body = qa.frontend_request(name)
+            self.assertEqual(spec["route"], route, name)
+            self.assertEqual(spec["frontend_path"], "picsure" + route, name)
+            self.assertEqual(spec["headers"]["X-Picsure-Access-Type"], access, name)
+            self.assertEqual(spec["headers"]["X-Client-Type"], "FRONTEND", name)
+            self.assertIn("query", body)
+        self.assertEqual(qa.frontend_request("open-landing")[0]["headers"]["X-User-Id"], "OPEN_ACCESS:{host}")
+        spec, body = qa.frontend_request("dictionary")
+        self.assertEqual(spec["route"], ["/concepts?page_number=1&page_size=1", "/facets"])
+        self.assertEqual(body, {"facets": [], "search": "", "consents": []})
+
+    def test_the_provenance_names_the_commit_and_the_sources(self):
+        prov = self.load("provenance.json")
+        self.assertRegex(prov["commit"], r"^[0-9a-f]{40}$")
+        self.assertEqual(prov["branch"], "main")
+        self.assertTrue(prov["sources"])
+        self.assertTrue(all(p.startswith("src/") and p.endswith(".ts") for p in prov["sources"]))
+        for must in ("src/lib/query/build.ts", "src/lib/query/counts/providers.ts", "src/lib/api/client.ts"):
+            self.assertIn(must, prov["sources"])
+
+    def test_the_fixtures_hold_no_study_accession_but_the_placeholders(self):
+        for name in os.listdir(qa.FRONTEND_FIXTURES):
+            with open(os.path.join(qa.FRONTEND_FIXTURES, name), encoding="utf-8") as f:
+                self.assertEqual(set(re.findall(r"phs\d{6}", f.read())) - {"phs000000", "phs999999", "phs123456"}, set(), name)
 
 
 if __name__ == "__main__":

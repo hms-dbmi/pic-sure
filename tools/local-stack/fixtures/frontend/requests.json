@@ -1,0 +1,45 @@
+{
+  "open-landing": {
+    "what": "the open landing page's patient total: an empty CROSS_COUNT, read as the value under \\_studies_consents\\",
+    "body": "open-landing.json",
+    "frontend_path": "picsure/hpds/open/query/sync",
+    "route": "/hpds/open/query/sync",
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Client-Type": "FRONTEND",
+      "X-User-Id": "OPEN_ACCESS:{host}",
+      "X-Picsure-Access-Type": "open"
+    }
+  },
+  "open-explorer": {
+    "what": "an open explorer count with one concept filter (the filter is a single REQUIRED clause inside the root AND group); {conceptPath} is substituted",
+    "body": "open-explorer.json",
+    "frontend_path": "picsure/hpds/open/query/sync",
+    "route": "/hpds/open/query/sync",
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Client-Type": "FRONTEND",
+      "X-User-Id": "OPEN_ACCESS:{host}",
+      "X-Picsure-Access-Type": "open"
+    }
+  },
+  "authorized-count": {
+    "what": "an authorized explorer count with the same filter: a COUNT through the authorized route (not run by qa.py, which sends its own consent-carrying queries through the same route)",
+    "body": "authorized-count.json",
+    "frontend_path": "picsure/hpds/auth/query/sync",
+    "route": "/hpds/auth/query/sync",
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Client-Type": "FRONTEND",
+      "X-User-Id": "{user}",
+      "X-Picsure-Access-Type": "authorized"
+    }
+  },
+  "dictionary": {
+    "what": "the dictionary calls of the open landing page: the concept total (page 1, size 1) and the dataset_id facet category, whose entry count is the number of studies",
+    "body": {"facets": [], "search": "", "consents": []},
+    "frontend_path": ["picsure/dictionary/concepts?page_number=1&page_size=1", "picsure/dictionary/facets"],
+    "route": ["/concepts?page_number=1&page_size=1", "/facets"],
+    "headers": {"Content-Type": "application/json"}
+  }
+}

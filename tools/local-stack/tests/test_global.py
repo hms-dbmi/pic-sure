@@ -212,11 +212,15 @@ def report(rows, exit_code):
     return {"summary": {"exit": exit_code}, "results": [dict(check=c, case=k, status=s, detail=d) for c, k, s, d in rows]}
 
 
+API_GOOD = [("api.open", "landing", "PASS", ""), ("api.open", "explorer \\a\\", "PASS", ""), ("api.open", "explorer \\b\\", "PASS", ""),
+            ("api.open", "dictionary", "SKIP", "no dictionary (--dict)")]
+MISSING = "missing root " + ROOT + ": the UI would show 0 (HTTP 200, body 2 bytes, 0 entries)"
+API_NO_ROOT = [("api.open", "landing", "FAIL", MISSING), ("api.open", "explorer \\a\\", "FAIL", MISSING), ("api.open", "dictionary", "SKIP", "no dictionary (--dict)")]
 GOOD = [("global.layout", "layout", "PASS", ""), ("global.studies_consents", "global has " + ROOT, "PASS", ""),
-        ("global.studies_consents", "global root count, authorized HPDS", "PASS", "")]
+        ("global.studies_consents", "global root count, authorized HPDS", "PASS", "")] + API_GOOD
 NO_ROOT = [("global.layout", "layout", "PASS", ""),
            ("global.studies_consents", "_global has " + ROOT, "FAIL", "missing root " + ROOT + ": the open UI total would be 0"),
-           ("global.studies_consents", "_global root count", "SKIP", "no root")]
+           ("global.studies_consents", "_global root count", "SKIP", "no root")] + API_NO_ROOT
 
 
 class ExpectTest(unittest.TestCase):
@@ -251,6 +255,49 @@ class ExpectTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("no global partition", why)
         self.assertFalse(global_expect.expect("both", report(GOOD, 0))[0])
+
+    def test_the_open_route_must_have_run_in_both_scenarios(self):
+        # no api.open row at all (the API layer was not up), or only skipped ones, is not as expected
+        for scenario, rows, code in (("root", GOOD, 0), ("no-root", NO_ROOT, 1)):
+            without = [r for r in rows if r[0] != "api.open"]
+            ok, why = global_expect.expect(scenario, report(without, code))
+            self.assertFalse(ok, scenario)
+            self.assertIn("landing", why)
+            skipped = without + [("api.open", "landing", "SKIP", "no query-service (--api)"), ("api.open", "explorer", "SKIP", "no query-service (--api)")]
+            self.assertFalse(global_expect.expect(scenario, report(skipped, code))[0], scenario)
+
+    def test_with_the_root_every_open_route_case_passes_and_there_is_an_explorer_case(self):
+        landing_only = [r for r in GOOD if not r[1].startswith("explorer")]
+        ok, why = global_expect.expect("root", report(landing_only, 0))
+        self.assertFalse(ok)
+        self.assertIn("explorer", why)
+        for status in ("FAIL", "INCONCLUSIVE", "SKIP"):
+            rows = [(c, k, status if k == "explorer \\b\\" else st, d) for c, k, st, d in GOOD]
+            self.assertFalse(global_expect.expect("root", report(rows, 1 if status == "FAIL" else 0))[0], status)
+        extra = GOOD + [("api.open", "something else", "PASS", "")]
+        self.assertFalse(global_expect.expect("root", report(extra, 0))[0])
+        with_dictionary = [r for r in GOOD if r[1] != "dictionary"] + [("api.open", "dictionary concepts", "PASS", ""), ("api.open", "dictionary studies", "PASS", "")]
+        self.assertEqual(global_expect.expect("root", report(with_dictionary, 0)), (True, ""))
+        self.assertFalse(global_expect.expect("root", report([r for r in with_dictionary if r[1] != "dictionary studies"] + [("api.open", "dictionary studies", "FAIL", "")], 1))[0])
+
+    def test_without_the_root_every_open_route_case_fails_and_names_the_missing_root(self):
+        passing = [(c, k, "PASS" if k == "landing" else st, "" if k == "landing" else d) for c, k, st, d in NO_ROOT]
+        ok, why = global_expect.expect("no-root", report(passing, 1))
+        self.assertFalse(ok)
+        self.assertIn("landing", why)
+        other_reason = [(c, k, st, "HTTP 404, no count (body 13 bytes)" if c == "api.open" and st == "FAIL" else d) for c, k, st, d in NO_ROOT]
+        ok, why = global_expect.expect("no-root", report(other_reason, 1))
+        self.assertFalse(ok)  # a failure that does not name the missing root is not the one this scenario expects
+        self.assertIn("naming the missing root", why)
+        landing_only = [r for r in NO_ROOT if not r[1].startswith("explorer")]
+        self.assertFalse(global_expect.expect("no-root", report(landing_only, 1))[0])
+
+    def test_without_the_root_the_open_route_failures_are_not_a_pass_for_another_check(self):
+        rows = NO_ROOT + [("partition.patients", "phs000000.c1", "FAIL", "")]
+        ok, why = global_expect.expect("no-root", report(rows, 1))
+        self.assertFalse(ok)
+        self.assertIn("partition.patients", why)
+        self.assertEqual(global_expect.expect("no-root", report(NO_ROOT, 1)), (True, ""))
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as d:

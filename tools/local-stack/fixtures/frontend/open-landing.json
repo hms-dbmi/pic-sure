@@ -1,0 +1,11 @@
+{
+  "query": {
+    "select": [],
+    "authorizationFilters": [],
+    "phenotypicClause": null,
+    "genomicFilters": [],
+    "expectedResultType": "CROSS_COUNT",
+    "picsureId": null,
+    "id": null
+  }
+}

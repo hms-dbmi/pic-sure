@@ -1,0 +1,23 @@
+{
+  "repository": "PIC-SURE-Frontend",
+  "branch": "main",
+  "commit": "94d5ee53697bf9b6c56a1b8cf2362631fa9cb3c6",
+  "note": "request bodies are what the website sends: buildRequest() serialised by toQueryJson(), so no `type` keys and every field of the query present; the gateway forwards the body unchanged. The site's own path starts with picsure/, which the proxy in front of the gateway removes (the gateway documents /picsure as its public base). The gateway adds X-User-Id (OPEN_ACCESS:<host> for an open grant) and X-Picsure-Access-Type to what the browser sends (Authorization, request-source, X-Session-Id, X-Client-Type), and replaces X-Client-Type by its own allow-listed value.",
+  "sources": [
+    "src/lib/api/client.ts",
+    "src/lib/api/clientType.ts",
+    "src/lib/api/paths.ts",
+    "src/lib/api/picsure/query.ts",
+    "src/lib/api/picsure/dictionary.ts",
+    "src/lib/query/build.ts",
+    "src/lib/query/query.ts",
+    "src/lib/query/counts/providers.ts",
+    "src/lib/query/counts/statProviders.ts",
+    "src/lib/explorer/mode.ts"
+  ],
+  "backend": {
+    "repository": "pic-sure",
+    "gateway": "services/pic-sure-gateway (application.yml routes /hpds/** to the query-service; filter/IdentityPropagationFilter.java and filter/OpenAccessFilter.java set the headers)",
+    "query-service": "services/pic-sure-hpds-query-service (aggregate/AggregateController.java serves /hpds/open/query/sync, query/HpdsQueryController.java serves /hpds/{backend}/query/sync)"
+  }
+}

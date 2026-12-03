@@ -1,12 +1,12 @@
 """Headless QA battery for the partitioned PIC-SURE stack. Standard library only; it prints and writes counts, never patient-level data.
 
   qa.py --hpds URL --store DIR [--open URL] [--api URL] [--dict URL] [--dataset NAME] [--manifest FILE ...] [--stigvars FILE] [--stigvar-limit N]
-        [--require open,api,dict] [--sample N] [--seed N] [--report-dir DIR]
+        [--require open,api,dict] [--obfuscation-threshold N] [--sample N] [--seed N] [--report-dir DIR]
 
   --hpds      the HPDS that serves the partitions with the authorization filter on (queries must carry userConsents)
   --store     the partition root on this machine: one directory per partition with columnMeta.csv (the source of truth for concept counts)
   --open      the open-mode HPDS (filter off) over the same partitions, with or without per-partition open columnMeta files
-  --api       the query-service in front of --hpds (POST /hpds/auth/v3/query/sync, X-User-Id)
+  --api       the query-service in front of --hpds (POST /hpds/auth/query/sync, X-User-Id; the open route /hpds/open/query/sync as the website calls it)
   --dict      the dictionary service (POST /concepts with a consent filter)
   --dataset   a synthetic dataset of the local stack: its ground truth (pheno.py, as compare.py computes it) is a further source of truth
   --manifest  a loader manifest (split_manifest.json, a flow manifest.json, ingest-summary.json): partitions[] with name and patients
@@ -47,6 +47,12 @@ Checks (each one is reported per partition or per case, as PASS, FAIL, INCONCLUS
   stigvar.open            no listed path (exact match) in the open HPDS's search, no listed concept answers there; one coverage row
   stigvar.control         the authorized HPDS does have the checked listed paths (INCONCLUSIVE when none can be checked, or one is missing)
   api.same                the query-service answers what the HPDS answers, query by query
+  api.open                the website's open requests (fixtures/frontend: bodies, routes and headers of the frontend) through the query-service, against the
+                          open-mode HPDS's own counts: the landing total (an empty CROSS_COUNT, read as the value under the root \\_studies_consents\\; an answer
+                          without the root is a FAIL: the UI would show 0), and the explorer's filtered count for the first sampled concepts. A count is an
+                          integer (= the HPDS's), "N ±V" (within V of it) or "< T" (the HPDS's count is below T, and T is --obfuscation-threshold). With --dict
+                          also the dictionary's concept total (> 0) and the dataset_id facet's entries (= the studies of the partitions). SKIP without --api
+                          and --open (the dictionary rows without --dict)
   dict.consent            the dictionary's concepts for a consent filter belong to that consent's study (or are global/harmonized)
   dict.study_paths        per-study dictionary concept paths are a subset of the study's partition columnMeta paths
   dict.global_paths       global / harmonized dictionary paths (not under a study), compared separately, against the same partitions
@@ -83,6 +89,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -94,8 +101,11 @@ import services_ref
 
 PASS, FAIL, INCONCLUSIVE, SKIP = "PASS", "FAIL", "INCONCLUSIVE", "SKIP"
 UNKNOWN_CONSENT = "unknown.c9"
-API_QUERY_PATH = "/hpds/auth/v3/query/sync"
+API_QUERY_PATH = "/hpds/auth/query/sync"
 STUDIES_CONSENTS = "\\_studies_consents\\"
+# what the website sends (the request bodies, routes and headers of the frontend, recorded with the commit they come from)
+FRONTEND_FIXTURES = os.path.join(HERE, "fixtures", "frontend")
+EXPLORER_CONCEPTS = 5  # concepts of the sample that api.open sends through the explorer request
 GLOBAL_CONCEPTS = (STUDIES_CONSENTS, pheno.CONSENTS_PATH, "\\_source_subject_id\\", "\\_source_sample_id\\")
 MAX_SHOWN = 3  # failures of one check listed on the console, and paths shown in a detail
 
@@ -157,6 +167,102 @@ class Client(compare.Hpds):
 def api_client(base, user_id):
     c = Client(base, path=API_QUERY_PATH, headers={"X-User-Id": user_id})
     return c
+
+
+def frontend_request(name, fixtures=FRONTEND_FIXTURES):
+    """(spec, body) of one request of fixtures/frontend/requests.json: the route and headers after the gateway, and the body template."""
+    with open(os.path.join(fixtures, "requests.json"), encoding="utf-8") as f:
+        spec = json.load(f)[name]
+    body = spec["body"]
+    if isinstance(body, str):
+        with open(os.path.join(fixtures, body), encoding="utf-8") as f:
+            body = json.load(f)
+    return spec, body
+
+
+def fill(template, **values):
+    """A copy of a JSON template in which every string that is exactly `{name}` is replaced by values[name] (as it is: never parsed or escaped)."""
+    if isinstance(template, dict):
+        return {k: fill(v, **values) for k, v in template.items()}
+    if isinstance(template, list):
+        return [fill(v, **values) for v in template]
+    if isinstance(template, str) and template.startswith("{") and template.endswith("}") and template[1:-1] in values:
+        return values[template[1:-1]]
+    return template
+
+
+def open_request(base, name, concept=None):
+    """POST the website's request `name` to the query-service at `base`, with the headers the gateway sends for it; (HTTP status, text)."""
+    spec, body = frontend_request(name)
+    host = urllib.parse.urlsplit(base).hostname or "localhost"
+    headers = {k: v.replace("{host}", host) for k, v in spec["headers"].items() if k != "Content-Type"}
+    if concept is not None:
+        body = fill(body, conceptPath=concept)
+    return Client(base, path=spec["route"], headers=headers).post(spec["route"], body)
+
+
+BAND = re.compile(r"(\d+(?:,\d{3})*)\s*±\s*(\d+)")
+BELOW = re.compile(r"<\s*(\d+)")
+
+
+def parse_count(value):
+    """The three shapes a count has on the open route: ("exact", n) for an integer (or digits as text), ("band", n, v) for the obfuscated
+    "N ±V" and ("below", t) for "< T" (the threshold); None for anything else."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return ("exact", value) if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.isdigit():
+        return ("exact", int(text))
+    m = BAND.fullmatch(text)
+    if m:
+        return ("band", int(m.group(1).replace(",", "")), int(m.group(2)))
+    m = BELOW.fullmatch(text)
+    return ("below", int(m.group(1))) if m else None
+
+
+def shape(value):
+    """What a value is, without showing it: its JSON type and, for a string, its length."""
+    return f"a string of {len(value)} characters" if isinstance(value, str) else f"a {type(value).__name__}"
+
+
+def judge_count(parsed, want, threshold):
+    """(ok, why) for an open-route count against `want`, the open HPDS's own count of the same query: an integer must equal it, "N ±V" must be
+    within V of it, and "< T" is right only when `want` is below T and T is the configured obfuscation threshold."""
+    kind = parsed[0]
+    if kind == "exact":
+        return parsed[1] == want, f"the open route answered {parsed[1]}, the open HPDS counts {want}"
+    if kind == "band":
+        return abs(parsed[1] - want) <= parsed[2], f"the open route answered {parsed[1]} ±{parsed[2]}, the open HPDS counts {want}"
+    t = parsed[1]
+    if t != threshold:
+        return False, f"the open route hides counts below {t}, the obfuscation threshold is {threshold}"
+    return want < t, f"the open route answered < {t}, the open HPDS counts {want}"
+
+
+def root_count(code, text):
+    """(parsed count, None) of the root `\\_studies_consents\\` in the answer to a CROSS_COUNT, or (None, why) naming what is wrong: no answer,
+    not a map, no root (the website reads 0 then), or a value that is not a count. Nothing of the body is shown but its size."""
+    size = len((text or "").strip())
+    if code is None:
+        return None, f"no answer: {(text or '')[:80]}"
+    if code != 200:
+        return None, f"HTTP {code}, no count (body {size} bytes)"
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None, f"HTTP {code}, not JSON (body {size} bytes)"
+    if not isinstance(data, dict):
+        return None, f"HTTP {code}, {shape(data)} where a map of counts was expected (body {size} bytes)"
+    if STUDIES_CONSENTS not in data:
+        return None, f"missing root {STUDIES_CONSENTS}: the UI would show 0 (HTTP {code}, body {size} bytes, {len(data)} entries)"
+    parsed = parse_count(data[STUDIES_CONSENTS])
+    if parsed is None:
+        return None, f"unparseable count under the root {STUDIES_CONSENTS}: {shape(data[STUDIES_CONSENTS])} (HTTP {code}, body {size} bytes)"
+    return parsed, None
 
 
 def dict_concepts(base, consents, page_size, max_pages):
@@ -681,6 +787,80 @@ def check_api(rep, hpds, api, parts, meta, sample):
             rep.eq("api.same", name, want, got, why)
 
 
+def explorer_concepts(sample, limit=EXPLORER_CONCEPTS):
+    """The first `limit` concepts of the sample already drawn, in its order (partition by partition), each once. No new draw."""
+    seen = []
+    for concepts in sample.values():
+        for c in concepts:
+            if c not in seen:
+                seen.append(c)
+    return seen[:limit]
+
+
+def check_open_route(rep, opn, api, sample, threshold):
+    """The website's open requests through the query-service (the way the landing page and the explorer ask), against the open HPDS's own counts.
+    The landing page sends an empty CROSS_COUNT and reads the value under the root `\\_studies_consents\\`: an answer without the root shows 0 and no
+    error. A count is the integer, "N ±V" (within V of the HPDS's count) or "< T" (the HPDS's count is below T). Counts and HTTP status only."""
+    check = "api.open"
+    if not api or not opn:
+        why = "no query-service (--api)" if not api else "no open-mode HPDS (--open) to compare with"
+        rep.add(check, "landing", SKIP, why)
+        rep.add(check, "explorer", SKIP, why)
+        return
+    asks = [("landing", "open-landing", None)] + [(f"explorer {c}", "open-explorer", c) for c in explorer_concepts(sample)]
+    if len(asks) == 1:
+        rep.add(check, "explorer", SKIP, "no concept is sampled (--sample 0)")
+    for case, name, concept in asks:
+        code, text = open_request(api.base_url, name, concept)
+        parsed, why = root_count(code, text)
+        if parsed is None:
+            rep.add(check, case, FAIL, why)
+            continue
+        want, why = opn.patients([], compare.required(concept if concept else STUDIES_CONSENTS))
+        if want is None:
+            rep.add(check, case, INCONCLUSIVE, f"the open HPDS did not answer a count: {why}")
+            continue
+        ok, why = judge_count(parsed, want, threshold)
+        rep.add(check, case, PASS if ok else FAIL, "" if ok else why, want, parsed[1] if parsed[0] != "below" else f"< {parsed[1]}")
+
+
+def check_open_dictionary(rep, base, studies):
+    """The dictionary calls of the open landing page: the concept total (page 1, size 1) is above 0, and the dataset_id facet category has one
+    entry per study. `studies`: how many studies the partitions hold."""
+    check = "api.open"
+    if not base:
+        rep.add(check, "dictionary", SKIP, "no dictionary (--dict)")
+        return
+    spec, body = frontend_request("dictionary")
+    client = Client(base, path="", headers={k: v for k, v in spec["headers"].items() if k != "Content-Type"})
+    answers = []
+    for route in spec["route"]:
+        code, text = client.post(route, body)
+        try:
+            answers.append((code, len(text.strip()), json.loads(text) if code == 200 else None))
+        except ValueError:
+            answers.append((code, len(text.strip()), None))
+    (code, size, concepts), (fcode, fsize, facets) = answers
+    if code is None or fcode is None:
+        rep.add(check, "dictionary", INCONCLUSIVE, "the dictionary did not answer")
+        return
+    total = concepts.get("totalElements") if isinstance(concepts, dict) else None
+    if not isinstance(total, int) or isinstance(total, bool):
+        rep.add(check, "dictionary concepts", FAIL, f"no concept total (HTTP {code}, body {size} bytes)")
+    else:
+        rep.add(check, "dictionary concepts", PASS if total > 0 else FAIL, "" if total > 0 else "the dictionary has no concept: the landing page would show 0", "> 0", total)
+    entries = None
+    if isinstance(facets, list):
+        for category in facets:
+            if isinstance(category, dict) and category.get("name") == "dataset_id" and isinstance(category.get("facets"), list):
+                entries = len(category["facets"])
+    if entries is None:
+        why = f"no dataset_id facet category (HTTP {fcode}, body {fsize} bytes): the landing page would show 0 studies"
+        rep.add(check, "dictionary studies", FAIL, why, studies, None)
+    else:
+        rep.eq(check, "dictionary studies", studies, entries, None)
+
+
 def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=None):
     """parts: the partitions under test; all_parts: every partition (default: parts): studies, and so what counts as another study's
     concept, are classified against all of them, so a sampled run does not take a study it did not sample for a global dataset."""
@@ -1142,6 +1322,8 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
         check_dictionary(rep, args.dict, parts, meta, args.dict_page_size, args.dict_max_pages, all_parts)
     else:
         rep.add("dict.consent", "dictionary", SKIP, "no dictionary (--dict)")
+    check_open_route(rep, opn, api, sample, args.obfuscation_threshold)
+    check_open_dictionary(rep, args.dict, len({pheno.study_of(p) for p in all_parts}))
     return rep, {"partitions": len(parts), "global_partitions": glob, "sources": [n for n, _ in manifests] + (["truth"] if truth else []), "seconds": round(time.time() - t0, 1)}
 
 
@@ -1178,6 +1360,8 @@ def parse(argv):
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--max-partitions", type=int, default=0, help="0 = every partition")
     ap.add_argument("--union-pairs", type=int, default=6)
+    ap.add_argument("--obfuscation-threshold", type=int, default=10,
+                    help="the threshold the query-service hides counts below (AGGREGATE_OBFUSCATION_CONSENT_THRESHOLD): the `< T` it answers must name it")
     ap.add_argument("--dict-page-size", type=int, default=500)
     ap.add_argument("--dict-max-pages", type=int, default=200)
     ap.add_argument("--report-dir", default=os.path.join(compare.WORK, "report", "qa"))
