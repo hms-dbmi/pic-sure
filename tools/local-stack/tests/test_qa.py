@@ -1144,11 +1144,11 @@ class QaTest(unittest.TestCase):
 
     def test_a_real_dictionary_with_other_studies_than_the_release_is_a_pass_that_names_the_difference(self):
         # studies the release does not have, harmonized datasets, a study without a partition here: PASS, never INCONCLUSIVE
-        extra = ("phs123456", "phs111111", "phs222222", "phs333333", "DCC Harmonized data set")
+        extra = ("phs123456", "study-x", "study-y", "study-z", "DCC Harmonized data set")
         rep = self.run_open(dic=variant(FakeDict, studies=(STUDY_A,) + extra))
         row = [r for r in self.open_rows(rep) if r["case"] == "dictionary studies"][0]
         self.assertEqual(row["status"], qa.PASS)
-        self.assertEqual(row["detail"], "6 dataset_id entries, 2 studies in the partitions; 5 only in the dictionary (DCC Harmonized data set, phs111111, phs123456, ...); "
+        self.assertEqual(row["detail"], "6 dataset_id entries, 2 studies in the partitions; 5 only in the dictionary (DCC Harmonized data set, phs123456, study-x, ...); "
                                         "1 only in the partitions (phs999999)")
         self.assertNotIn(qa.INCONCLUSIVE, {r["status"] for r in self.open_rows(rep)})
         self.assertEqual(self.failing(rep), set())

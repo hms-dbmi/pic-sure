@@ -483,7 +483,7 @@ def min_filter_evidence(pt):
 
 
 def running_hpds(inspect=services_ref.inspect_container, repo=services_ref.REPO):
-    """The commits of the HPDS containers that are running, and the commits known to lack the clamp (NO_CLAMP_REFS, those that resolve):
+    """The commits of the HPDS containers that are running, and the commits known to lack the clamp (no_clamp_refs(), those that resolve):
     {"shas": [...], "no_clamp": [sha, ...]}. A container without the label leaves `shas` empty (what runs is not known)."""
     svc = services_ref.provenance(["hpds"], work=WORK, repo=repo, inspect=inspect)["services"].get("hpds")
     shas = [] if not svc or svc["unlabelled"] else list(svc["shas"])
