@@ -1415,6 +1415,23 @@ class QueryServiceTest {
     }
 
     @Test
+    void statusOfAV3RowWhoseJobHpdsNoLongerHoldsAsksForTheQueryAgainAndWritesNothing() {
+        UUID id = UUID.randomUUID();
+        StoredQuery stored = new StoredQuery(id, "{\"resourceUUID\":\"" + UUID.randomUUID() + "\"}", "rr-7", "AVAILABLE", "3", null);
+        when(operationsClient.get(id)).thenReturn(stored);
+        when(hpds.queryStatus(any(HpdsTarget.class), eq("rr-7")))
+            .thenThrow(new PicsureException(HttpStatus.NOT_FOUND, "not_found", "Not Found"));
+
+        assertThatThrownBy(() -> service.queryStatus("auth", id)).isInstanceOfSatisfying(PicsureException.class, refused -> {
+            assertThat(refused.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
+            assertThat(refused.getErrorType()).isEqualTo("not_found");
+            assertThat(refused.getMessage()).isEqualTo("The result of this query is no longer available. Submit the query again.");
+        });
+
+        verifyNothingWasRunOrWritten();
+    }
+
+    @Test
     void statusEchoesResourceUuidParsedFromStoredQueryJson() {
         UUID id = UUID.randomUUID();
         UUID resourceUuid = UUID.randomUUID();
@@ -2618,12 +2635,11 @@ class QueryServiceTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Read.class)
+    @EnumSource(value = Read.class, names = {"RESULT", "SIGNED_URL"})
     void ownerlessRowWhoseResultHpdsLostKeepsThe404AndIsNotRerun(Read read) {
         UUID id = UUID.randomUUID();
         when(operationsClient.get(id)).thenReturn(new StoredQuery(id, "{}", "rr-2", "AVAILABLE", "3", null));
         PicsureException lost = new PicsureException(HttpStatus.NOT_FOUND, "not_found", "Not Found");
-        when(hpds.queryStatus(any(HpdsTarget.class), eq("rr-2"))).thenThrow(lost);
         when(hpds.queryResult(any(HpdsTarget.class), eq("rr-2"))).thenThrow(lost);
         when(hpds.queryResultSignedUrl(any(HpdsTarget.class), eq("rr-2"))).thenThrow(lost);
 
