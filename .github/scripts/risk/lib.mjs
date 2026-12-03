@@ -495,27 +495,38 @@ export function mergeClones(list) {
  * The diff has no context lines, so whether an added line sits inside a block comment comes from the file itself:
  * a line starting with `*` is a comment only when it starts inside a block comment, and otherwise is code, such as
  * a wrapped multiplication. When a file cannot be read, its `*` lines count as code.
+ * Lines from a hunk that removes nothing are also kept with their text in `pureAdd`, so a caller can tell a wholly
+ * new line from an edited one.
  * @param {string} diff unified diff text
  * @param {(path: string) => (string|null)} [readSource] returns a file's content on the new side, or null when unavailable
- * @returns {Map<string, Set<number>>} added code line numbers keyed by repository-relative path
+ * @returns {Map<string, { code: Set<number>, pureAdd: Map<number, string> }>} per repository-relative path, the added
+ *   code line numbers, and the subset from hunks that remove no lines mapped to the line's text
  */
 export function addedCodeLines(diff, readSource = () => null) {
   const byFile = new Map();
   let lines = null;
   let inBlock = new Set();
   let newLine = 0;
+  let hunkRemovesNothing = false;
   for (const raw of (diff || '').split('\n')) {
     if (raw.startsWith('diff --git ')) {
       lines = null;
     } else if (raw.startsWith('+++ ')) {
       const path = newSidePath(raw.slice(4));
-      lines = path == null ? null : byFile.get(path) ?? byFile.set(path, new Set()).get(path);
+      lines = path == null ? null : byFile.get(path) ?? byFile.set(path, { code: new Set(), pureAdd: new Map() }).get(path);
       inBlock = path == null ? new Set() : linesStartingInBlockComment(readSource(path) ?? '');
     } else if (raw.startsWith('@@')) {
-      const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-      if (h) newLine = parseInt(h[1], 10);
+      const h = /^@@ -\d+(,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+      if (h) {
+        newLine = parseInt(h[2], 10);
+        hunkRemovesNothing = h[1] === ',0';
+      }
     } else if (raw.startsWith('+') && lines) {
-      if (isCodeLine(raw.slice(1), inBlock.has(newLine))) lines.add(newLine);
+      const text = raw.slice(1);
+      if (isCodeLine(text, inBlock.has(newLine))) {
+        lines.code.add(newLine);
+        if (hunkRemovesNothing) lines.pureAdd.set(newLine, text);
+      }
       newLine++;
     } else if (raw.startsWith(' ')) {
       newLine++;
@@ -596,25 +607,46 @@ export function linesStartingInBlockComment(text) {
 
 /**
  * Whether one side of a clone includes code the PR added. jscpd matches tokens, so a clone can start or end partway
- * through a line, and an edited line next to old duplication is usually where the match stops. Only lines strictly
- * inside the clone count; a new copy of at least --min-lines lines always has added lines there.
- * @param {{ name: string, startLoc?: { line: number }, endLoc?: { line: number }, start?: number, end?: number }} side one side of a jscpd clone
- * @param {Map<string, Set<number>>} added output of addedCodeLines
+ * through a line, and an edited line next to old duplication is usually where the match stops. Every added code line
+ * strictly inside the clone counts. The clone's first or last line counts only when it is a wholly new line (its hunk
+ * removes nothing), the clone covers all of it, and it holds more than punctuation such as `}` or `);`. So appending
+ * the same line to both copies of old duplication counts, while an edited edge line, a closing brace, or a line the
+ * clone reaches only partway into does not. A new copy of at least --min-lines lines always has added lines inside.
+ * @param {{ name: string, startLoc?: { line: number, column?: number }, endLoc?: { line: number, column?: number }, start?: number, end?: number }} side
+ *   one side of a jscpd clone; startLoc.column is the 0-based offset of the first matched character and endLoc.column
+ *   the offset just past the last one
+ * @param {Map<string, { code: Set<number>, pureAdd: Map<number, string> }>} added output of addedCodeLines
  * @returns {boolean}
  */
 export function sideHasAddedCode(side, added) {
   const lines = added.get(side.name.replace(/^\.\//, ''));
   if (!lines) return false;
   const [s, e] = cloneRange(side);
-  for (let line = s + 1; line < e; line++) if (lines.has(line)) return true;
-  return false;
+  for (let line = s + 1; line < e; line++) if (lines.code.has(line)) return true;
+  const startCovers = (text) => side.startLoc?.column != null && side.startLoc.column <= text.search(/\S/);
+  const endCovers = (text) => side.endLoc?.column != null && side.endLoc.column >= text.trimEnd().length;
+  const edgeCounts = (line, covers) => {
+    const text = lines.pureAdd.get(line);
+    return text != null && !isPunctuationOnly(text) && covers(text);
+  };
+  if (s === e) return edgeCounts(s, (text) => startCovers(text) && endCovers(text));
+  return edgeCounts(s, startCovers) || edgeCounts(e, endCovers);
+}
+
+/**
+ * Whether a line holds only brackets, parentheses, semicolons and commas, such as `}`, `);` or `),`.
+ * @param {string} text the line
+ * @returns {boolean}
+ */
+function isPunctuationOnly(text) {
+  return /^[{}()[\];,]+$/.test(text.trim());
 }
 
 /**
  * Splits clones into the ones that include added code on either side, which fail the check, and the rest,
  * which only moved the boundaries of duplication the base branch already had.
  * @param {object[]} clones jscpd clones
- * @param {Map<string, Set<number>>} added output of addedCodeLines
+ * @param {Map<string, { code: Set<number>, pureAdd: Map<number, string> }>} added output of addedCodeLines
  * @returns {{ failing: object[], skipped: object[] }}
  */
 export function partitionByAddedCode(clones, added) {

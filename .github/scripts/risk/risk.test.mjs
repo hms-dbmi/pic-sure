@@ -369,7 +369,7 @@ const sourceWith = (length, lines) => Array.from({ length }, (_, i) => lines[i +
 test('addedCodeLines keeps only added code on the new side', () => {
   const diff = diffOf('A.java', [{ at: 3, removed: 1, added: ['import a.B;', '', '// note', '/**', ' * doc', ' */', 'int x = 1;'] }, { at: 20, removed: 2 }]);
   const source = sourceWith(20, { 3: 'import a.B;', 4: '', 5: '// note', 6: '/**', 7: ' * doc', 8: ' */', 9: 'int x = 1;' });
-  assert.deepEqual([...addedCodeLines(diff, () => source).get('A.java')], [9]);
+  assert.deepEqual([...addedCodeLines(diff, () => source).get('A.java').code], [9]);
 });
 
 test('linesStartingInBlockComment ignores comment markers in literals and line comments', () => {
@@ -380,7 +380,7 @@ test('linesStartingInBlockComment ignores comment markers in literals and line c
 test('code after a block comment closes on a line counts as added code', () => {
   const diff = diffOf('A.java', [{ at: 2, added: [' * doc', ' */ int x = 1;'] }, { at: 5, added: [' */'] }]);
   const source = ['/**', ' * doc', ' */ int x = 1;', '/*', ' */'].join('\n');
-  assert.deepEqual([...addedCodeLines(diff, () => source).get('A.java')], [3]);
+  assert.deepEqual([...addedCodeLines(diff, () => source).get('A.java').code], [3]);
 });
 
 test('addedCodeLines ignores deleted files and counts only changed lines of a rename', () => {
@@ -388,7 +388,7 @@ test('addedCodeLines ignores deleted files and counts only changed lines of a re
   const added = addedCodeLines(diff);
   assert.equal(added.has('Gone.java'), false);
   assert.equal(added.has('/dev/null'), false);
-  assert.deepEqual([...added.get('New.java')], [4]);
+  assert.deepEqual([...added.get('New.java').code], [4]);
 });
 
 test('an empty diff fails no clone', () => {
@@ -424,7 +424,7 @@ test('a new copy whose interior lines are wrapped expressions starting with * fa
 
 test('lines starting with * count as code when the file cannot be read', () => {
   const diff = diffOf('A.java', [{ at: 5, added: ['        * factor);'] }]);
-  assert.deepEqual([...addedCodeLines(diff).get('A.java')], [5]);
+  assert.deepEqual([...addedCodeLines(diff).get('A.java').code], [5]);
 });
 
 test('a newly added copy of existing code fails', () => {
@@ -445,6 +445,39 @@ test('two added blocks that copy each other fail', () => {
 test('added code in another file or outside the clone does not fail it', () => {
   const diff = [diffOf('C.java', [{ at: 5, added: code(10) }]), diffOf('A.java', [{ at: 30, added: code(3) }])].join('\n');
   assert.equal(failing([clone([1, 20], [1, 20])], diff), 0);
+});
+
+const edgeClone = (a, b, { startColumn, endColumn }) => {
+  const c = clone(a, b);
+  for (const side of [c.firstFile, c.secondFile]) {
+    side.startLoc.column = startColumn;
+    side.endLoc.column = endColumn;
+  }
+  return c;
+};
+
+test('a line appended to both copies of an old clone that the clone fully covers fails', () => {
+  const line = '        exportQueue.offer(request, timeoutSeconds, TimeUnit.SECONDS);';
+  const diff = [diffOf('A.java', [{ at: 21, added: [line] }]), diffOf('B.java', [{ at: 41, added: [line] }])].join('\n');
+  assert.equal(failing([edgeClone([10, 21], [30, 41], { startColumn: 4, endColumn: line.length })], diff), 1);
+});
+
+test('a line added before one copy that the clone starts partway into does not fail', () => {
+  const line = '        LOG.debug("submitting {}", query.getId());';
+  const diff = diffOf('A.java', [{ at: 10, added: [line] }]);
+  assert.equal(failing([edgeClone([10, 21], [30, 41], { startColumn: line.indexOf(');'), endColumn: 77 })], diff), 0);
+});
+
+test('a closing brace of a newly added method at a clone edge does not fail', () => {
+  const method = ['    private void audit(String id) {', '        log(id);', '    }'];
+  const diff = diffOf('A.java', [{ at: 198, added: method }]);
+  assert.equal(failing([edgeClone([200, 206], [205, 211], { startColumn: 4, endColumn: 85 })], diff), 0);
+});
+
+test('an edited edge line does not fail even when the clone fully covers it', () => {
+  const line = '        exportQueue.offer(request, timeoutSeconds, TimeUnit.SECONDS);';
+  const diff = [diffOf('A.java', [{ at: 21, removed: 1, added: [line] }]), diffOf('B.java', [{ at: 41, removed: 1, added: [line] }])].join('\n');
+  assert.equal(failing([edgeClone([10, 21], [30, 41], { startColumn: 4, endColumn: line.length })], diff), 0);
 });
 
 test('a touched clone that does not fail gets a warning naming both fragments', () => {
