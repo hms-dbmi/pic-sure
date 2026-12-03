@@ -23,11 +23,14 @@ class PhenotypicQueryExecutorTest {
     @Mock
     private PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
+    @Mock
+    private TableStore tableStore;
+
     private PhenotypicQueryExecutor phenotypicQueryExecutor;
 
     @BeforeEach
     public void setup() {
-        phenotypicQueryExecutor = new PhenotypicQueryExecutor(phenotypicObservationStore, 500, 0);
+        phenotypicQueryExecutor = new PhenotypicQueryExecutor(phenotypicObservationStore, tableStore, 500, 0);
     }
 
     @Test
@@ -286,7 +289,7 @@ class PhenotypicQueryExecutorTest {
     private static final String DIAGNOSIS = "\\diagnosis\\D\\";
 
     private PhenotypicQueryExecutor withMinimumClauseSize(int minimum) {
-        return new PhenotypicQueryExecutor(phenotypicObservationStore, 500, minimum);
+        return new PhenotypicQueryExecutor(phenotypicObservationStore, tableStore, 500, minimum);
     }
 
     private static PhenotypicFilter valueFilter(String conceptPath, String value) {

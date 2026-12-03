@@ -11,5 +11,8 @@ public enum PhenotypicFilterType {
     FILTER, @Schema(
         description = "Specifies that a filter will match if the concept path contains any value for itself or any child concept paths."
     )
-    ANY_RECORD_OF
+    ANY_RECORD_OF, @Schema(
+        description = "Specifies that a filter will match patients with at least one row of the table at the concept path that matches `where`."
+    )
+    TABLE_FILTER
 }

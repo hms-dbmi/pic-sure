@@ -25,6 +25,8 @@ public class PhenotypicQueryExecutor {
 
     private final PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
+    private final TableStore tableStore;
+
     private final LoadingCache<String, Set<String>> childConceptCache;
 
     private final int minimumClauseSize;
@@ -35,10 +37,11 @@ public class PhenotypicQueryExecutor {
      */
     @Autowired
     public PhenotypicQueryExecutor(
-        PartitionedPhenotypicObservationStore phenotypicObservationStore,
+        PartitionedPhenotypicObservationStore phenotypicObservationStore, TableStore tableStore,
         @Value("${CHILD_CONCEPT_CACHE_SIZE:500}") int childConceptCacheSize, @Value("${hpds.minimumClauseSize:0}") int minimumClauseSize
     ) {
         this.phenotypicObservationStore = phenotypicObservationStore;
+        this.tableStore = tableStore;
         this.minimumClauseSize = minimumClauseSize;
         if (minimumClauseSize > 0) {
             log.info("Phenotypic clauses matching fewer than {} patients will match nobody", minimumClauseSize);
@@ -92,6 +95,7 @@ public class PhenotypicQueryExecutor {
             case FILTER -> evaluateFilterFilter(phenotypicFilter, consents);
             case REQUIRED -> evaluateRequiredFilter(phenotypicFilter, consents);
             case ANY_RECORD_OF -> evaluateAnyRecordOfFilter(phenotypicFilter, consents);
+            case TABLE_FILTER -> tableStore.getPatientIds(phenotypicFilter, consents);
         };
     }
 
