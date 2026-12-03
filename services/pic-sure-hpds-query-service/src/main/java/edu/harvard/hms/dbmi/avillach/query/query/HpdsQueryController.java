@@ -384,8 +384,10 @@ public class HpdsQueryController {
         {@ApiResponse(responseCode = "200", description = "The status of the query."),
             @ApiResponse(responseCode = "400", description = STATUS_BAD_REQUEST),
             @ApiResponse(responseCode = "403", description = STATUS_FORBIDDEN),
-            @ApiResponse(responseCode = "404", description = "Unknown query id."),
-            @ApiResponse(responseCode = "405", description = METHOD_NOT_ALLOWED),
+            @ApiResponse(
+                responseCode = "404",
+                description = "Unknown query id, or a query whose result HPDS no longer holds and that has to be submitted again."
+            ), @ApiResponse(responseCode = "405", description = METHOD_NOT_ALLOWED),
             @ApiResponse(responseCode = "422", description = "Query stored before v3 cannot be converted to v3."),
             @ApiResponse(responseCode = "502", description = STATUS_BAD_GATEWAY),
             @ApiResponse(responseCode = "503", description = READ_UNAVAILABLE),
