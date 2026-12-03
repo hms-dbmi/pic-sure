@@ -120,6 +120,7 @@ public class QueryService {
     private static final String NOT_THE_OWNER_MESSAGE = "Only the user who submitted this query can read it";
     private static final String STORED_QUERY_UNREADABLE_MESSAGE = "The stored query could not be run again";
     private static final String STATUS_REFUSED_MESSAGE = "HPDS refused to report the status of the query";
+    private static final String RESULT_EXPIRED_MESSAGE = "The result of this query is no longer available. Submit the query again.";
     private static final String RESULT_TYPE_REQUIRED_MESSAGE = "An expected result type is required for a query that has not run before";
     /**
      * How many times the save of an owned row is tried once HPDS has answered its submit. The second try follows a stale pooled connection
@@ -808,7 +809,8 @@ public class QueryService {
      * @param authorizationHeader the caller's {@code Authorization} header
      * @param user the caller as the gateway identified them, or null when there is none
      * @return the status of the job HPDS holds for the query, with {@code picsureResultId} set to the id of the row
-     * @throws PicsureException 404 {@code not_found} when no row has the id; 403 {@code forbidden} when the row has an owner and the caller
+     * @throws PicsureException 404 {@code not_found} when no row has the id, or when HPDS holds no job for a row without an owner, with a
+     *         fixed message that asks for the query to be submitted again; 403 {@code forbidden} when the row has an owner and the caller
      *         is not that owner; 403 {@code consent_denied} when the owner holds no consents, or the consents do not cover a query that has
      *         to run again; 400 {@code sample_disabled} when a sample query has to run again while sampling is turned off; 503
      *         {@code service_unavailable} when another request holds the row for longer than the configured wait; whatever consent lookup,
@@ -823,11 +825,29 @@ public class QueryService {
             return rowLocks.withLock(picsureId, () -> ownedStatus(backend, picsureId, authorizationHeader, owner));
         }
         StoredQuery stored = upgradeToV3(backend, loaded, authorizationHeader);
-        QueryStatus status = hpds.queryStatus(selector.select(backend), stored.resourceResultId());
+        QueryStatus status = statusOfUnownedJob(selector.select(backend), stored.resourceResultId());
         status.setPicsureResultId(picsureId);
         operationsClient.update(picsureId, new UpdateQueryRequest(statusName(status.getStatus()), null, null, null, null));
         status.setResourceID(resourceUuidFromStored(stored));
         return status;
+    }
+
+    /**
+     * Asks HPDS for the status of the job of a row without an owner. Such a row is never run again, so when HPDS holds no job under its
+     * result id, for example after HPDS restarted, the caller is told to submit the query again in place of HPDS's bare 404.
+     *
+     * @throws PicsureException 404 {@code not_found} with a fixed message when HPDS holds no job under the id; any other HPDS refusal as
+     *         HPDS gave it
+     */
+    private QueryStatus statusOfUnownedJob(HpdsTarget target, String resourceResultId) {
+        try {
+            return hpds.queryStatus(target, resourceResultId);
+        } catch (PicsureException refused) {
+            if (refused.getStatus() == HttpStatus.NOT_FOUND) {
+                throw new PicsureException(HttpStatus.NOT_FOUND, "not_found", RESULT_EXPIRED_MESSAGE);
+            }
+            throw refused;
+        }
     }
 
     /**
