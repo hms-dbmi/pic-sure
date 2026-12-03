@@ -13,6 +13,8 @@ dictionary matches the partitions of the dataset by construction:
     categories, or [min, max] for a numeric concept) so the service lists it, and min / max meta
   - the global `\\DCC Harmonized data set\\...` concepts under the dataset `DCC Harmonized data set`, linked by dataset_harmonization to
     every study (the service returns them to a user who holds a consent of a harmonized study)
+  - the `dataset_id` facet category with one facet per study, linked to the study's concepts: the website's landing page counts its entries as
+    the number of studies
   - the other global nodes of the input (`\\_consents\\`, `\\unconsented_study\\`) are not dictionary entries
 
 A real dictionary comes from the dictionary ETL and is restored from a dump instead (DICT_DUMP, see the README).
@@ -146,6 +148,14 @@ def data_sql(truth):
                     metas += [("min", repr(float(lo))), ("max", repr(float(hi)))]
                 for k, v in metas:
                     lines.append(f"INSERT INTO dict.concept_node_meta (concept_node_id, key, value) SELECT concept_node_id, {q(k)}, {q(v)} FROM dict.concept_node WHERE concept_path = {q(path)};")
+    # the dataset_id facet category, one facet per study (the landing page counts its entries as the number of studies), linked to the study's concepts
+    refs = ", ".join(q(ref) for ref in studies)
+    lines.append("INSERT INTO dict.facet_category (name, display, description) VALUES ('dataset_id', 'Study IDs', 'The studies of the dictionary.');")
+    lines.append("INSERT INTO dict.facet (facet_category_id, name, display, description) SELECT c.facet_category_id, d.ref, d.full_name, '' "
+                 f"FROM dict.facet_category c, dict.dataset d WHERE c.name = 'dataset_id' AND d.ref IN ({refs});")
+    lines.append("INSERT INTO dict.facet__concept_node (facet_id, concept_node_id) SELECT f.facet_id, cn.concept_node_id FROM dict.facet f "
+                 "JOIN dict.facet_category c ON c.facet_category_id = f.facet_category_id JOIN dict.dataset d ON d.ref = f.name "
+                 "JOIN dict.concept_node cn ON cn.dataset_id = d.dataset_id WHERE c.name = 'dataset_id';")
     if HARMONIZED in concepts:
         for study in studies:
             lines.append("INSERT INTO dict.dataset_harmonization (harmonized_dataset_id, source_dataset_id) "
