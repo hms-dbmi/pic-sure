@@ -492,12 +492,17 @@ export function mergeClones(list) {
  * Reads `git diff --unified=0` output and returns, per file on the new side, the added lines that carry code.
  * Blank lines, import statements and comment lines are left out, because the duplication check ignores them too.
  * A deleted file has no new side and contributes nothing; a renamed file counts only the lines the rename changed.
+ * The diff has no context lines, so whether an added line sits inside a block comment comes from the file itself:
+ * a line starting with `*` is a comment only when it starts inside a block comment, and otherwise is code, such as
+ * a wrapped multiplication. When a file cannot be read, its `*` lines count as code.
  * @param {string} diff unified diff text
+ * @param {(path: string) => (string|null)} [readSource] returns a file's content on the new side, or null when unavailable
  * @returns {Map<string, Set<number>>} added code line numbers keyed by repository-relative path
  */
-export function addedCodeLines(diff) {
+export function addedCodeLines(diff, readSource = () => null) {
   const byFile = new Map();
   let lines = null;
+  let inBlock = new Set();
   let newLine = 0;
   for (const raw of (diff || '').split('\n')) {
     if (raw.startsWith('diff --git ')) {
@@ -505,11 +510,12 @@ export function addedCodeLines(diff) {
     } else if (raw.startsWith('+++ ')) {
       const path = newSidePath(raw.slice(4));
       lines = path == null ? null : byFile.get(path) ?? byFile.set(path, new Set()).get(path);
+      inBlock = path == null ? new Set() : linesStartingInBlockComment(readSource(path) ?? '');
     } else if (raw.startsWith('@@')) {
       const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
       if (h) newLine = parseInt(h[1], 10);
     } else if (raw.startsWith('+') && lines) {
-      if (isCodeLine(raw.slice(1))) lines.add(newLine);
+      if (isCodeLine(raw.slice(1), inBlock.has(newLine))) lines.add(newLine);
       newLine++;
     } else if (raw.startsWith(' ')) {
       newLine++;
@@ -530,12 +536,62 @@ function newSidePath(header) {
 
 /**
  * Whether a source line takes part in clone detection: not blank, not an import, not a comment line.
+ * A line that starts inside a block comment is a comment unless code follows the closing `*` `/` on it.
  * @param {string} text the line without its diff marker
+ * @param {boolean} [startsInBlockComment] whether the line starts inside a block comment
  * @returns {boolean}
  */
-function isCodeLine(text) {
+function isCodeLine(text, startsInBlockComment = false) {
   const t = text.trim();
-  return t !== '' && !/^import\s+[^;]+;$/.test(t) && !/^(\/\/|\/\*|\*)/.test(t);
+  if (startsInBlockComment) {
+    const close = t.indexOf('*/');
+    return close >= 0 && isCodeLine(t.slice(close + 2));
+  }
+  return t !== '' && !/^import\s+[^;]+;$/.test(t) && !/^(\/\/|\/\*)/.test(t);
+}
+
+/**
+ * Finds the lines of a Java source file that start inside a block comment, so a line such as ` * text` in Javadoc
+ * can be told apart from a `* factor` continuation of an expression. Comment markers inside string, char and
+ * text block literals and inside line comments are ignored.
+ * @param {string} text the file content
+ * @returns {Set<number>} 1-based line numbers whose first character is inside a block comment
+ */
+export function linesStartingInBlockComment(text) {
+  const inside = new Set();
+  let state = 'code';
+  let line = 1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\n') {
+      if (state === 'line' || state === 'string' || state === 'char') state = 'code';
+      line++;
+      if (state === 'block') inside.add(line);
+      continue;
+    }
+    const escaped = c === '\\' && text[i + 1] !== '\n';
+    if (state === 'code') {
+      if (text.startsWith('//', i)) state = 'line';
+      else if (text.startsWith('/*', i)) state = 'block';
+      else if (text.startsWith('"""', i)) state = 'textBlock';
+      else if (c === '"') state = 'string';
+      else if (c === "'") state = 'char';
+      if (state === 'line' || state === 'block') i++;
+      else if (state === 'textBlock') i += 2;
+    } else if (state === 'block') {
+      if (text.startsWith('*/', i)) {
+        state = 'code';
+        i++;
+      }
+    } else if (state === 'string' || state === 'char' || state === 'textBlock') {
+      if (escaped) i++;
+      else if (state === 'textBlock' && text.startsWith('"""', i)) {
+        state = 'code';
+        i += 2;
+      } else if ((state === 'string' && c === '"') || (state === 'char' && c === "'")) state = 'code';
+    }
+  }
+  return inside;
 }
 
 /**
@@ -568,6 +624,23 @@ export function partitionByAddedCode(clones, added) {
     (sideHasAddedCode(d.firstFile, added) || sideHasAddedCode(d.secondFile, added) ? failing : skipped).push(d);
   }
   return { failing, skipped };
+}
+
+/**
+ * Builds the workflow warning annotation for a new clone that does not fail the check because its only added lines
+ * sit on its boundary or are not code. It is placed on the first fragment and names both, so a reviewer sees the
+ * duplication the PR touched without the step failing.
+ * @param {object} d a clone as returned by mergeClones
+ * @returns {string} a `::warning` workflow command
+ */
+export function touchedCloneWarning(d) {
+  const loc = (f) => {
+    const [s, e] = cloneRange(f);
+    return `${f.name}:${s}-${e}`;
+  };
+  const [s, e] = cloneRange(d.firstFile);
+  const message = `${loc(d.firstFile)} and ${loc(d.secondFile)} are duplicated code that this PR edits next to. No added code is inside the duplicated block, so the check does not fail.`;
+  return `::warning file=${escapeCommandProperty(d.firstFile.name)},line=${s},endLine=${e},title=Duplicated code touched::${escapeCommandData(message)}`;
 }
 
 // Workflow-command escaping: data for the message, and the stricter set for property values like file=.

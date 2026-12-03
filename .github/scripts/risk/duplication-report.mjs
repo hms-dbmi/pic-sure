@@ -2,11 +2,12 @@
 // Usage: node duplication-report.mjs <jscpd-report.json> <jscpd-exit-status> <pr.diff>
 // Needs a report from a run with --baseline-from-ref, which sets `isNew` on each clone, and the PR's
 // `git diff --unified=0` against the base. A new clone fails only if it includes code the PR added; a clone that is
-// new only because an edit moved the boundaries of existing duplication is listed as a note and does not fail.
+// new only because an edit moved the boundaries of existing duplication is listed as a note and a warning annotation
+// and does not fail. Source files are read from the working directory, which must be the checked-out PR commit.
 // Exits 1 when a clone fails or jscpd itself exited non-zero (e.g. --fail-on-empty).
 import { readFileSync } from 'node:fs';
 import { summary } from './gh.mjs';
-import { addedCodeLines, cloneRange, mergeClones, partitionByAddedCode, escapeCommandData, escapeCommandProperty } from './lib.mjs';
+import { addedCodeLines, cloneRange, mergeClones, partitionByAddedCode, touchedCloneWarning, escapeCommandData, escapeCommandProperty } from './lib.mjs';
 
 // Display caps only; they don't change what fails the gate.
 const MAX_CLONES = 5;
@@ -18,7 +19,19 @@ if (!file || !status || !diffFile) {
   process.exit(2);
 }
 const report = JSON.parse(readFileSync(file, 'utf8'));
-const added = addedCodeLines(readFileSync(diffFile, 'utf8'));
+/**
+ * Reads a file from the checked-out PR commit, which is the new side of the diff.
+ * @param {string} path repository-relative path
+ * @returns {string|null} the content, or null when the file cannot be read
+ */
+const readSource = (path) => {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return null;
+  }
+};
+const added = addedCodeLines(readFileSync(diffFile, 'utf8'), readSource);
 const partition = partitionByAddedCode((report.duplicates ?? []).filter((d) => d.isNew), added);
 const clones = mergeClones(partition.failing);
 const skipped = mergeClones(partition.skipped);
@@ -37,6 +50,7 @@ if (skipped.length) {
     ...skipped.map((d) => `- \`${loc(d.firstFile)}\` and \`${loc(d.secondFile)}\``),
   );
   console.log(['Not failing:', ...skipped.map((d) => `  ${loc(d.firstFile)} matches ${loc(d.secondFile)}`)].join('\n'));
+  for (const d of skipped) console.log(touchedCloneWarning(d));
 }
 
 if (clones.length === 0) {
