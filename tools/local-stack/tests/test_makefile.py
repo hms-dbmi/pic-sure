@@ -12,6 +12,13 @@ sys.path.insert(0, HERE)
 
 from test_guard import copy_stack
 
+# what the stack's own Makefile exports into a child process (`make test` runs these tests from it): a test sets what it means to test
+EXPORTED = ("SERVICES_REF", "HPDS_REF", "QUERY_REF", "DICT_REF", "LOADER_REF", "API_OBFUSCATION_THRESHOLD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL")
+
+
+def clean_env(**extra):
+    return dict({k: v for k, v in os.environ.items() if k not in EXPORTED}, **extra)
+
 
 class MakefileRulesTest(unittest.TestCase):
     def setUp(self):
@@ -22,7 +29,7 @@ class MakefileRulesTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def make(self, *args):
-        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True)
+        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=clean_env())
 
     def test_real_data_modes_refuse_a_non_loopback_bind_address(self):
         for extra in (["DATASET=dir"], ["DICT_DUMP=/data/dictionary_db.tar"]):
@@ -75,7 +82,7 @@ class WiringBase(unittest.TestCase):
         shutil.copyfile(os.path.join(os.path.dirname(HERE), "services_ref.py"), os.path.join(self.stack, "services_ref.py"))
 
     def make(self, *args):
-        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True)
+        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=clean_env())
 
 
 class ServicesRefWiringTest(WiringBase):
@@ -109,7 +116,7 @@ class ServicesRefWiringTest(WiringBase):
             self.assertIn("ref '%s' does not resolve" % want, r.stdout + r.stderr, svc)
 
     def make_env(self, env, *args):
-        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=dict(os.environ, **env))
+        return subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args], check=False, capture_output=True, text=True, env=clean_env(**env))
 
     def test_a_ref_in_the_environment_beats_the_defaults_and_an_empty_one_follows_services_ref(self):
         r = self.make_env({"HPDS_REF": "from-env"}, "_prepare", "SVC=hpds")
