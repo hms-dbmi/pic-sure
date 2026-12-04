@@ -23,6 +23,8 @@ picsure:
     platform: "${PLATFORM:unknown}"
     environment: "${ENVIRONMENT:unknown}"
     hostname: "${HOSTNAME:}"
+    nih-ico: "${NIH_ICO:}"
+    cadr-name: "${CADR_NAME:}"
     allowed-origin: "${ALLOWED_ORIGIN:*}"
     jwt-claim-mapping: "${JWT_CLAIM_MAPPING:}"
 
