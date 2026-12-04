@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -411,6 +412,15 @@ class AuditLogServiceTest {
         Map<String, Object> record = lastRecord();
         assertEquals(NIH_ICO, record.get("nih_ico"));
         assertEquals("Claimed Repository", record.get("cadr_name"));
+    }
+
+    @Test
+    void everyFieldTheServiceSetsIsReservedFromClaims() throws Exception {
+        serviceWith(null, null).logEvent(fullEvent(), null, null);
+
+        List<String> serviceFields = new ArrayList<>(lastRecord().keySet());
+        serviceFields.remove("logged_in");
+        assertEquals(new HashSet<>(serviceFields), AppConfig.RESERVED_FIELDS);
     }
 
     private static final String NIH_ICO = "NHLBI";

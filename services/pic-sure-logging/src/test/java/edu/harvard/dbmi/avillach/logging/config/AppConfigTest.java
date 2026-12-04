@@ -158,4 +158,36 @@ class AppConfigTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> AppConfig.fromEnvironment(envWith(env)));
         assertTrue(ex.getMessage().contains("JWT_CLAIM_MAPPING"));
     }
+
+    @Test
+    void claimMappingOntoAReservedFieldFails() {
+        Map<String, String> env = new HashMap<>();
+        env.put("LOGGING_API_KEY", "test-key");
+        env.put("JWT_CLAIM_MAPPING", "{\"sub\":\"subject\",\"x\":\"event_type\",\"y\":\"caller\"}");
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> AppConfig.fromEnvironment(envWith(env)));
+        assertTrue(ex.getMessage().contains("JWT_CLAIM_MAPPING"));
+        assertTrue(ex.getMessage().contains("[x -> event_type, y -> caller]"));
+    }
+
+    @Test
+    void everyReservedFieldIsRejectedAsAClaimTarget() {
+        for (String field : AppConfig.RESERVED_FIELDS) {
+            Map<String, String> mapping = Map.of("claim", field);
+            assertThrows(
+                IllegalStateException.class, () -> new AppConfig("key", "app", "platform", "env", "host", null, null, 8080, "*", mapping),
+                field
+            );
+        }
+    }
+
+    @Test
+    void defaultJwtClaimMappingTargetsNoReservedField() {
+        Map<String, String> env = new HashMap<>();
+        env.put("LOGGING_API_KEY", "test-key");
+
+        AppConfig config = AppConfig.fromEnvironment(envWith(env));
+
+        assertTrue(config.jwtClaimMapping().values().stream().noneMatch(AppConfig.RESERVED_FIELDS::contains));
+    }
 }

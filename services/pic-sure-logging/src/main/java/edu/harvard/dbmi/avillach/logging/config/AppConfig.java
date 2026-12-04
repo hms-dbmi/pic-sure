@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.InetAddress;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -28,6 +30,16 @@ public record AppConfig(
     String allowedOrigin, Map<String, String> jwtClaimMapping
 ) {
 
+    /**
+     * Record fields the audit service fills from the event, the request, or its own settings. A token claim mapped onto one of them would
+     * replace the real value, or stand in for it when the event leaves it empty, so a claim mapping may not target them.
+     */
+    public static final Set<String> RESERVED_FIELDS = Set.of(
+        "_time", "event_type", "action", "client_type", "caller", "session_id", "app", "platform", "environment", "hostname", "request_id",
+        "method", "url", "query_string", "src_ip", "dest_ip", "dest_port", "http_user_agent", "http_content_type", "status", "bytes",
+        "duration", "referrer", "metadata", "error"
+    );
+
     private static final Map<String, String> DEFAULT_JWT_CLAIM_MAPPING = Map.ofEntries(
         Map.entry("sub", "subject"), Map.entry("email", "user_email"), Map.entry("name", "user_name"), Map.entry("userid", "user_id"),
         Map.entry("preferred_username", "preferred_username"), Map.entry("org", "user_org"), Map.entry("country_name", "user_country_name"),
@@ -35,6 +47,15 @@ public record AppConfig(
         Map.entry("user_permission_group", "user_permission_group"), Map.entry("uuid", "uuid"), Map.entry("roles", "roles"),
         Map.entry("idp", "user_id_provider"), Map.entry("cadr_name", "cadr_name")
     );
+
+    /**
+     * Validates the claim mapping.
+     *
+     * @throws IllegalStateException when the claim mapping maps a claim onto a field in {@link #RESERVED_FIELDS}
+     */
+    public AppConfig {
+        rejectReservedTargets(jwtClaimMapping);
+    }
 
     public static AppConfig fromEnvironment() {
         return fromEnvironment(System::getenv);
@@ -90,6 +111,18 @@ public record AppConfig(
             return mapper.readValue(json, new TypeReference<Map<String, String>>() {});
         } catch (Exception e) {
             throw new IllegalStateException("JWT_CLAIM_MAPPING must be valid JSON object, got: " + json, e);
+        }
+    }
+
+    private static void rejectReservedTargets(Map<String, String> claimMapping) {
+        if (claimMapping == null) {
+            return;
+        }
+        List<String> clashes = claimMapping.entrySet().stream().filter(entry -> entry.getValue() != null)
+            .filter(entry -> RESERVED_FIELDS.contains(entry.getValue())).map(entry -> entry.getKey() + " -> " + entry.getValue()).sorted()
+            .toList();
+        if (!clashes.isEmpty()) {
+            throw new IllegalStateException("JWT_CLAIM_MAPPING must not map a claim onto a field the audit service sets: " + clashes);
         }
     }
 
