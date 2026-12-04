@@ -516,13 +516,13 @@ public class RASAuthenticationServiceTest {
     private String passportWithTxn(String txn) throws JsonProcessingException {
         String[] parts = exampleRasPassport.split("\\.");
         ObjectMapper mapper = new ObjectMapper();
-        ObjectNode payload = (ObjectNode) mapper.readTree(new String(Base64.getDecoder().decode(parts[1]), StandardCharsets.UTF_8));
+        ObjectNode payload = (ObjectNode) mapper.readTree(new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8));
         if (txn == null) {
             payload.remove("txn");
         } else {
             payload.put("txn", txn);
         }
-        String encodedPayload = Base64.getEncoder().encodeToString(mapper.writeValueAsBytes(payload));
+        String encodedPayload = Base64.getUrlEncoder().withoutPadding().encodeToString(mapper.writeValueAsBytes(payload));
         return parts[0] + "." + encodedPayload + "." + parts[2];
     }
 
