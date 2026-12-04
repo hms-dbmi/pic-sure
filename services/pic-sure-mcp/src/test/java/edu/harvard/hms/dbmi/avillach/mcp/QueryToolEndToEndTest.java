@@ -41,7 +41,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {"MCP_SERVICE_TOKEN=test-mcp-token", "MCP_ADAPTER_BASE_URL=https://picsure.test"}
+    properties = {"MCP_ENABLED=true", "MCP_SERVICE_TOKEN=test-mcp-token", "MCP_ADAPTER_BASE_URL=https://picsure.test"}
 )
 class QueryToolEndToEndTest {
 

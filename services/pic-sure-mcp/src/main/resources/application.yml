@@ -48,6 +48,8 @@ server:
 
 picsure:
   mcp:
+    # Off unless MCP_ENABLED is true: /mcp answers 404 and the health probes stay up.
+    enabled: ${MCP_ENABLED:false}
     gateway-url: ${PICSURE_GATEWAY_URL:}
     service-token: ${MCP_SERVICE_TOKEN:}
     adapter:

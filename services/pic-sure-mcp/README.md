@@ -37,7 +37,8 @@ Query calls go to two fixed paths and nowhere else. `OpenQueryClient` posts to `
 | Variable | Required | Purpose |
 |---|---|---|
 | `PICSURE_GATEWAY_URL` | yes | The gateway's internal base URL, not httpd. Every outbound call goes here. It must be the scheme (`http` or `https`), host, and optional port alone, such as `http://gateway:8080`, with no path, query, fragment, or user info, and startup fails otherwise. |
-| `MCP_SERVICE_TOKEN` | yes | Shared secret sent as `X-PIC-SURE-MCP-TOKEN` on loop-back calls so the gateway can mark them as MCP and exempt them from rate limiting. Use a long random value. Must match the gateway's value. |
+| `MCP_ENABLED` | no, default `false` | Switch for the service. Unset or `false`, `/mcp` answers 404 to every caller and only the health probes respond. A value that is not a boolean fails startup. |
+| `MCP_SERVICE_TOKEN` | yes | Shared secret sent as `X-PIC-SURE-MCP-TOKEN` on loop-back calls so the gateway can mark them as MCP. Must match the gateway's value. |
 | `MCP_ADAPTER_BASE_URL` | yes | The site's public URL, written into generated adapter code. The adapters add `/picsure/...` themselves, so this is the host alone, such as `https://picsure.example.org`. |
 | `MCP_ADAPTER_INCLUDE_CONSENTS` | no, default `false` | Whether generated adapter code passes `include_consents=True`. True on BDC. |
 | `MCP_ADAPTER_SUPPORTS_GENOMIC` | no, default `false` | Whether generated adapter code declares genomic support. True where HPDS has genomic data. |
@@ -56,6 +57,7 @@ Build the module and the libraries it depends on, then start the jar:
 ```bash
 mvn -pl services/pic-sure-mcp -am install
 PICSURE_GATEWAY_URL=http://localhost:8080 \
+MCP_ENABLED=true \
 MCP_SERVICE_TOKEN=local-mcp-token \
 MCP_ADAPTER_BASE_URL=https://localhost \
 SERVER_PORT=8090 \
