@@ -611,11 +611,16 @@ public class UserService {
      * attempt. For the RAS integration here is a sample payload.
      *
      * @param node The response from the introspect endpoint
-     * @return The user
+     * @return The user, or empty when the response has no usable {@code preferred_username}: missing, a JSON null, not text, or blank
      */
     public Optional<User> createRasUser(JsonNode node, Connection connection) {
+        JsonNode preferredUsername = node.get("preferred_username");
+        if (preferredUsername == null || !preferredUsername.isTextual() || preferredUsername.textValue().isBlank()) {
+            logger.info("LOGIN FAILED ___ RAS INTROSPECTION RESPONSE HAS NO USABLE PREFERRED_USERNAME");
+            return Optional.empty();
+        }
         try {
-            String userEmail = node.get("preferred_username").asText();
+            String userEmail = preferredUsername.textValue();
             logger.info("Loading user for sub: {}", userEmail);
 
             User new_user = new User();
