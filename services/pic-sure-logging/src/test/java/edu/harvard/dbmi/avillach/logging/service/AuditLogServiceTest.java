@@ -430,12 +430,21 @@ class AuditLogServiceTest {
     }
 
     @Test
-    void eraCommonsIdStillReadFromTheClaimSpelledAsTheRecordField() throws Exception {
+    void eraCommonsIdIgnoresTheClaimSpelledAsTheRecordField() throws Exception {
         String token = "Bearer " + TestJwtBuilder.buildToken(Map.of("sub", "user123", "eRA_commons_id", "ABC123"));
 
         serviceWithDefaultMapping().logEvent(fullEvent(), token, null);
 
-        assertEquals("ABC123", lastRecord().get("eRA_commons_id"));
+        assertFalse(lastRecord().containsKey("eRA_commons_id"));
+    }
+
+    @Test
+    void eraCommonsIdComesFromTheRasClaimWhenTheTokenCarriesBothSpellings() throws Exception {
+        String token = "Bearer " + TestJwtBuilder.buildToken(Map.of("sub", "user123", "eRA_commons_id", "OLD1", "era_commons_id", "NEW1"));
+
+        serviceWithDefaultMapping().logEvent(fullEvent(), token, null);
+
+        assertEquals("NEW1", lastRecord().get("eRA_commons_id"));
     }
 
     @Test

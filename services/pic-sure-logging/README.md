@@ -201,7 +201,6 @@ JWT_CLAIM_MAPPING='{"sub":"subject","email":"user_email","name":"user_name","rol
 | `org` | `user_org` |
 | `country_name` | `user_country_name` |
 | `nih_ico` | `nih_ico` |
-| `eRA_commons_id` | `eRA_commons_id` |
 | `era_commons_id` | `eRA_commons_id` |
 | `txn` | `txn` |
 | `permission_group` | `user_permission_group` |
