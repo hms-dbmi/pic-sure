@@ -45,6 +45,32 @@ class AccessLogFilterTest {
     }
 
     @Test
+    void endsTheLineWithTheConnectionPeerWhenAsked() throws Exception {
+        AccessLogFilter peerFilter = new AccessLogFilter("test.access", true);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.setRemoteAddr("10.89.0.5");
+        request.addHeader("X-Forwarded-For", "203.0.113.7");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        peerFilter.doFilter(request, response, new MockFilterChain());
+
+        assertThat(appender.list).hasSize(1);
+        // the peer is the connection, never a header value
+        assertThat(appender.list.get(0).getFormattedMessage()).matches("POST /query/sync 200 \\d+ms peer=10\\.89\\.0\\.5");
+    }
+
+    @Test
+    void leavesThePeerOutByDefault() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.setRemoteAddr("10.89.0.5");
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        assertThat(appender.list.get(0).getFormattedMessage()).doesNotContain("peer=");
+    }
+
+    @Test
     void skipsActuatorEndpointsSoProbesAndScrapesDoNotFloodTheLog() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/actuator/health");
 

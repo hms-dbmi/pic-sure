@@ -167,7 +167,7 @@ class McpLoopBackRouteTest {
         dictionaryStub.verify(0, anyRequestedFor(anyUrl()));
         psamaStub.verify(0, postRequestedFor(anyUrl()));
         LoggingEvent event = emittedEvent();
-        assertThat(event.getCaller()).isNull();
+        assertThat(event.getCaller()).isEqualTo("UNKNOWN");
         assertThat(event.getMetadata()).containsEntry("auth_result", "failure")
             .containsEntry("auth_failure_reason", "invalid_service_credential");
     }

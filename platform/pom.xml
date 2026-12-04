@@ -38,12 +38,12 @@
         <!-- Also ahead of the Spring BOM, for the same reason. Apache never published
              tomcat 10.1.58, so the advisories that name it are fixed by 10.1.59. -->
         <tomcat.version>10.1.59</tomcat.version>
-        <!-- Ahead of the 4.1.135.Final that the Spring BOM manages. 4.1.138.Final fixes
-             remotely reachable flaws in the HTTP/1.1, HTTP/2 and RTSP codecs; drop this
-             override once the Spring BOM catches up. -->
-        <netty.version>4.1.138.Final</netty.version>
-        <log4j2.version>2.25.5</log4j2.version>
-        <postgresql.version>42.7.12</postgresql.version>
+        <!-- Ahead of the 4.1.135.Final that the Spring BOM manages. 4.1.141.Final fixes
+             remotely reachable flaws in the HTTP/1.1, HTTP/2, RTSP and DNS codecs and
+             the TLS handler; drop this override once the Spring BOM catches up. -->
+        <netty.version>4.1.141.Final</netty.version>
+        <log4j2.version>2.26.1</log4j2.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <bouncycastle.version>1.84</bouncycastle.version>
         <!-- Not Spring-managed at all; it arrives transitively at 1.24.0 in test scope.
              The advisories name 1.26.0, but that release calls the commons-codec class
@@ -54,12 +54,12 @@
         <!-- Pulled in by commons-compress 1.26+, which 1.24.0 did not depend on. Boot
              manages 3.17.0, which the advisories flag; 3.18.0 is what commons-compress
              itself asks for. -->
-        <commons-lang3.version>3.18.0</commons-lang3.version>
+        <commons-lang3.version>3.22.0</commons-lang3.version>
         <pic-sure-openapi.version>3.0.0</pic-sure-openapi.version>
         <springdoc.version>2.9.1</springdoc.version>
         <swagger-core.version>2.2.55</swagger-core.version>
         <swagger-ui.version>5.32.14</swagger-ui.version>
-        <owasp-java-html-sanitizer.version>20261011.1</owasp-java-html-sanitizer.version>
+        <owasp-java-html-sanitizer.version>20261110.1</owasp-java-html-sanitizer.version>
         <spring-ai.version>1.1.8</spring-ai.version>
     </properties>
     <dependencyManagement>

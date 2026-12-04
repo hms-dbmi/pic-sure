@@ -23,7 +23,16 @@ public final class RequestFilterRegistrations {
      * @return an {@link AccessLogFilter} one order below {@link #requestId()}, so every access line carries {@code MDC[requestId]}
      */
     public static FilterRegistrationBean<AccessLogFilter> accessLog(String loggerName) {
-        FilterRegistrationBean<AccessLogFilter> registration = new FilterRegistrationBean<>(new AccessLogFilter(loggerName));
+        return accessLog(loggerName, false);
+    }
+
+    /**
+     * @param loggerName the logger the access lines go to
+     * @param logPeer true to end each access line with the connection peer, for a service that faces the network directly
+     * @return an {@link AccessLogFilter} one order below {@link #requestId()}, so every access line carries {@code MDC[requestId]}
+     */
+    public static FilterRegistrationBean<AccessLogFilter> accessLog(String loggerName, boolean logPeer) {
+        FilterRegistrationBean<AccessLogFilter> registration = new FilterRegistrationBean<>(new AccessLogFilter(loggerName, logPeer));
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
         return registration;
     }
