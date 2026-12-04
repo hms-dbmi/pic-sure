@@ -240,7 +240,10 @@ public class RASAuthenticationService extends OktaAuthenticationService implemen
         userClaims.setIdp(this.rasConnection.getLabel());
         userClaims.setName(user.getName());
         userClaims.setUserid(introspectResponse.get("userid").asText());
-        userClaims.setPreferred_username(introspectResponse.get("preferred_username").asText());
+        JsonNode preferredUsername = introspectResponse.get("preferred_username");
+        if (preferredUsername != null && preferredUsername.isTextual()) {
+            userClaims.setPreferred_username(preferredUsername.textValue());
+        }
         userClaims.setUser_permission_group(extractPermissionGroupFromPassport(rasPassport));
         userClaims.setRoles(userService.addRoleClaims(user));
 

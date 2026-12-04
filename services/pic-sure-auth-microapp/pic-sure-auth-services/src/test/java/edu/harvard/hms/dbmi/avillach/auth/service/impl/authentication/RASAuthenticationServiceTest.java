@@ -470,6 +470,17 @@ public class RASAuthenticationServiceTest {
         assertEquals("ABC123", numericMappingId.getEra_commons_id());
         assertFalse(objectMappingId.toHashMap().containsKey("era_commons_id"));
         assertFalse(nullPreferredUsername.toHashMap().containsKey("era_commons_id"));
+        assertNull(nullPreferredUsername.getPreferred_username());
+        assertFalse(nullPreferredUsername.toHashMap().containsKey("preferred_username"));
+    }
+
+    @Test
+    public void preferredUsernameThatIsNotTextIsLeftOffTheClaims() {
+        UserClaims numeric = claimsOfLogin("\"preferred_username\":42", exampleRasPassport);
+        UserClaims textual = claimsOfLogin("\"preferred_username\":\"uuid@login.gov\"", exampleRasPassport);
+
+        assertFalse(numeric.toHashMap().containsKey("preferred_username"));
+        assertEquals("uuid@login.gov", textual.getPreferred_username());
     }
 
     @Test
