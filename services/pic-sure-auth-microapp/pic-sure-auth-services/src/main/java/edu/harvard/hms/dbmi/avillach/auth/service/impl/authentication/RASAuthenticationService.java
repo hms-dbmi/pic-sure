@@ -265,8 +265,8 @@ public class RASAuthenticationService extends OktaAuthenticationService implemen
      * login.
      *
      * @param claim the claim node from the introspection response, or null when the response has no such claim
-     * @return the text before the suffix, or empty when the claim is missing, a JSON null, not text, not an eRA identity, or has nothing
-     *         before the suffix
+     * @return the text before the suffix, or empty when the claim is missing, a JSON null, not text, not an eRA identity, has nothing
+     *         before the suffix, or has an {@code @} sign or whitespace before the suffix
      */
     private static Optional<String> eraCommonsIdFrom(JsonNode claim) {
         if (claim == null || !claim.isTextual()) {
@@ -278,7 +278,17 @@ public class RASAuthenticationService extends OktaAuthenticationService implemen
             return Optional.empty();
         }
         String eraCommonsId = identity.substring(0, idLength);
-        return eraCommonsId.isBlank() ? Optional.empty() : Optional.of(eraCommonsId);
+        return isPlainEraCommonsId(eraCommonsId) ? Optional.of(eraCommonsId) : Optional.empty();
+    }
+
+    /**
+     * Tells whether a candidate eRA Commons id is a single token: not empty, with no {@code @} sign and no whitespace.
+     *
+     * @param candidate the text found before the eRA suffix
+     * @return true when the candidate can stand as an eRA Commons id
+     */
+    private static boolean isPlainEraCommonsId(String candidate) {
+        return !candidate.isEmpty() && candidate.chars().noneMatch(c -> c == '@' || Character.isWhitespace(c));
     }
 
     /**

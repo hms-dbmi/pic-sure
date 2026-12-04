@@ -402,6 +402,22 @@ public class RASAuthenticationServiceTest {
     }
 
     @Test
+    public void eraIdentityWithAnAtSignOrWhitespaceBeforeTheSuffixGivesNoEraCommonsId() {
+        UserClaims extraAtSignMappingId = claimsOfLogin(
+            "\"user_mapping_id\":\"foo@login.gov@era.nih.gov\",\"preferred_username\":\"uuid@login.gov\"", exampleRasPassport
+        );
+        UserClaims extraAtSignPreferredUsername = claimsOfLogin("\"preferred_username\":\"x@y@era.nih.gov\"", exampleRasPassport);
+        UserClaims innerSpaceMappingId =
+            claimsOfLogin("\"user_mapping_id\":\"AB C@era.nih.gov\",\"preferred_username\":\"uuid@login.gov\"", exampleRasPassport);
+        UserClaims innerSpacePreferredUsername = claimsOfLogin("\"preferred_username\":\"AB\\tC@era.nih.gov\"", exampleRasPassport);
+
+        assertFalse(extraAtSignMappingId.toHashMap().containsKey("era_commons_id"));
+        assertFalse(extraAtSignPreferredUsername.toHashMap().containsKey("era_commons_id"));
+        assertFalse(innerSpaceMappingId.toHashMap().containsKey("era_commons_id"));
+        assertFalse(innerSpacePreferredUsername.toHashMap().containsKey("era_commons_id"));
+    }
+
+    @Test
     public void whitespaceAroundAnEraIdentityIsIgnored() {
         UserClaims fromMappingId =
             claimsOfLogin("\"user_mapping_id\":\"  ABC123@era.nih.gov  \",\"preferred_username\":\"uuid@login.gov\"", exampleRasPassport);
