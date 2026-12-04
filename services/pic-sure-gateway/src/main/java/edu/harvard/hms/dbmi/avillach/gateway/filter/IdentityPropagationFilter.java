@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -37,8 +38,9 @@ import jakarta.servlet.http.HttpServletResponse;
  * own values, even where the gateway resolved an empty/null value (e.g. open-access requests, users with no privileges).
  * {@code X-Picsure-Access-Type} records which gateway authentication flow admitted the request. Downstream backend routing uses explicit
  * path segments instead. <p> {@value #HEADER_CLIENT_TYPE} is also gateway-owned, so every backend service gets a caller. It is
- * {@value McpCallerFilter#CALLER} when the request's {@link VerifiedCaller} is, so a backend sees that value only on a call the gateway
- * verified. Otherwise it is the client's value as sanitized upstream, or {@value ClientTypeAllowlist#UNKNOWN} when the client sent none.
+ * {@value VerifiedCaller#MCP} or {@value VerifiedCaller#AI_SERVICE} when the request's {@link VerifiedCaller} is one of them, so a backend
+ * sees either value only on a call the gateway verified. Otherwise it is the client's value as sanitized upstream, or
+ * {@value ClientTypeAllowlist#UNKNOWN} when the client sent none.
  */
 public class IdentityPropagationFilter extends OncePerRequestFilter {
 
@@ -100,7 +102,8 @@ public class IdentityPropagationFilter extends OncePerRequestFilter {
 
         IdentityHeadersRequest(HttpServletRequest req, ClientTypeAllowlist clientTypes) {
             super(req);
-            boolean verifiedMcp = VerifiedCaller.get(req).filter(McpCallerFilter.CALLER::equals).isPresent();
+            Optional<String> verifiedClient =
+                VerifiedCaller.get(req).filter(caller -> VerifiedCaller.MCP.equals(caller) || VerifiedCaller.AI_SERVICE.equals(caller));
             ownedHeaders = withClientType(GATEWAY_OWNED_HEADERS);
             put(GatewayUserResolver.HEADER_USER_ID, attr(req, GatewayUserResolver.HEADER_USER_ID));
             put(GatewayUserResolver.HEADER_USER_SUBJECT, attr(req, GatewayUserResolver.HEADER_USER_SUBJECT));
@@ -109,7 +112,7 @@ public class IdentityPropagationFilter extends OncePerRequestFilter {
             put(GatewayUserResolver.HEADER_USER_PRIVILEGES, attr(req, GatewayUserResolver.HEADER_USER_PRIVILEGES));
             put(GatewayUserResolver.HEADER_ACCESS_TYPE, attr(req, GatewayUserResolver.HEADER_ACCESS_TYPE));
             put(HEADER_REQUEST_ID, resolveRequestId(req));
-            put(HEADER_CLIENT_TYPE, verifiedMcp ? McpCallerFilter.CALLER : clientTypeOrUnknown(req, clientTypes));
+            put(HEADER_CLIENT_TYPE, verifiedClient.orElseGet(() -> clientTypeOrUnknown(req, clientTypes)));
         }
 
         private static String clientTypeOrUnknown(HttpServletRequest req, ClientTypeAllowlist clientTypes) {

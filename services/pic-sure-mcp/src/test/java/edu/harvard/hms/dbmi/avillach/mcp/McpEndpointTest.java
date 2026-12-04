@@ -46,14 +46,15 @@ class McpEndpointTest {
     }
 
     @Test
-    void toolsListNamesTheSevenToolsWithReadOnlyAnnotationsAndOutputSchemas() throws Exception {
+    void toolsListNamesTheNineToolsWithReadOnlyAnnotationsAndOutputSchemas() throws Exception {
         JsonNode result = call("""
             {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
 
         JsonNode tools = result.path("tools");
         assertThat(tools.isArray()).isTrue();
         assertThat(tools).extracting(t -> t.path("name").asText()).containsExactlyInAnyOrder(
-            "search_concepts", "list_facets", "get_concept", "get_concepts", "count_participants", "cross_count", "get_adapter_code"
+            "search_concepts", "list_facets", "get_concept", "get_concepts", "count_participants", "cross_count",
+            "authorized_count_participants", "authorized_cross_count", "authorized_study_counts", "get_adapter_code"
         );
         for (JsonNode tool : tools) {
             JsonNode annotations = tool.path("annotations");
@@ -65,12 +66,25 @@ class McpEndpointTest {
             assertThat(tool.path("outputSchema").path("properties").isEmpty()).isFalse();
         }
         JsonNode getConcept = null;
+        JsonNode searchConcepts = null;
+        JsonNode listFacets = null;
         for (JsonNode tool : tools) {
             if ("get_concept".equals(tool.path("name").asText())) {
                 getConcept = tool;
+            } else if ("search_concepts".equals(tool.path("name").asText())) {
+                searchConcepts = tool;
+            } else if ("list_facets".equals(tool.path("name").asText())) {
+                listFacets = tool;
             }
         }
+        assertThat(listFacets).isNotNull();
+        assertThat(listFacets.path("inputSchema").path("properties").fieldNames()).toIterable()
+            .containsExactlyInAnyOrder("search", "category", "match");
+        assertThat(listFacets.path("inputSchema").path("required")).isEmpty();
         assertThat(getConcept).isNotNull();
+        assertThat(searchConcepts).isNotNull();
+        assertThat(searchConcepts.path("outputSchema").path("required")).extracting(JsonNode::asText).contains("concepts")
+            .doesNotContain("terms", "termTotals");
         assertThat(getConcept.path("outputSchema").path("required")).extracting(JsonNode::asText).contains("conceptPath")
             .doesNotContain("min", "max", "values", "valuesOmitted", "meta", "name", "matchedTerms");
     }
@@ -84,7 +98,8 @@ class McpEndpointTest {
      */
     private JsonNode call(String body) throws Exception {
         ResponseEntity<String> response = RestClient.create("http://localhost:" + port).post().uri("/mcp")
-            .contentType(MediaType.APPLICATION_JSON).header("Accept", ACCEPT_JSON_OR_SSE).body(body).retrieve().toEntity(String.class);
+            .contentType(MediaType.APPLICATION_JSON).header("Accept", ACCEPT_JSON_OR_SSE).header("X-User-Id", "user-1")
+            .header("X-User-Privileges", "PIC_SURE_MCP").body(body).retrieve().toEntity(String.class);
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(response.getHeaders().getContentType()).isNotNull();

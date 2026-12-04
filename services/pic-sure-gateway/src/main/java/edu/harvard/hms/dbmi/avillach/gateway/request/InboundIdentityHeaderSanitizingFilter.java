@@ -10,13 +10,13 @@ import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.commons.audit.ClientTypeAllowlist;
 import edu.harvard.hms.dbmi.avillach.commons.audit.VerifiedCaller;
-import edu.harvard.hms.dbmi.avillach.gateway.error.GatewayErrors;
-import edu.harvard.hms.dbmi.avillach.commons.request.RoutedRequestPath;
-import edu.harvard.hms.dbmi.avillach.gateway.filter.McpCallerFilter;
+import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.ApiKeyBearer;
+import edu.harvard.hms.dbmi.avillach.gateway.error.GatewayErrors;
+import edu.harvard.hms.dbmi.avillach.gateway.filter.AiServiceCallerFilter;
+import edu.harvard.hms.dbmi.avillach.gateway.filter.McpCallerFilter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,7 +24,7 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Defense-in-depth, registered UNCONDITIONALLY (see {@code ObservabilityConfig}): strips the five gateway-owned {@code X-User-*} identity
+ * Defense-in-depth, registered UNCONDITIONALLY (see {@code ObservabilityConfig}): strips the gateway-owned {@code X-User-*} identity
  * headers ({@link GatewayUserResolver#HEADER_USER_ID}, {@code _SUBJECT}, {@code _EMAIL}, {@code _ROLES}, {@code _PRIVILEGES}) and
  * {@link GatewayUserResolver#HEADER_ACCESS_TYPE}, the spoofable source-address headers {@code X-Real-IP} and {@code Forwarded}, and the
  * service-to-service {@code X-PIC-SURE-INTERNAL-TOKEN} (a client-presented internal token must never transit the gateway) from every
@@ -35,23 +35,23 @@ import jakarta.servlet.http.HttpServletResponse;
  * leftmost one. {@code X-Session-Id} and {@code request-source} are deliberately left unstripped as client telemetry. {@code X-Client-Type}
  * must be absent, blank, or a single header line holding exactly one value on the {@link ClientTypeAllowlist}; a repeated header, a
  * comma-separated list, or any other value is rejected with 400 {@code unexpected_caller_type} before it reaches a proxied service. An
- * accepted value is rewritten to its listed spelling. The reserved values {@code service} and {@code mcp}, which downstream services use to
- * identify internal calls, are never on the list, so a client cannot present them; the one exception is {@code mcp} on a request
- * {@link McpCallerFilter} has verified. Reserved values are still hidden from the wrapped request, because only
- * {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} may set {@code mcp}, and only for a verified caller. <p>
- * {@value McpCallerFilter#TOKEN_HEADER} is always stripped, so the MCP service secret never reaches a proxied service. An
- * {@code Authorization} header carrying a PSAMA key ({@link ApiKeyBearer}) is stripped from every request except one whose decoded
- * {@link RoutedRequestPath} is exactly {@value McpCallerFilter#MCP_PATH}, the same match {@link McpCallerFilter} uses, because
- * {@code pic-sure-mcp} forwards the key on its loop-back calls to sites that enforce one. <p>
+ * accepted value is rewritten to its listed spelling. The reserved values {@code service}, {@code mcp} and {@code ai-service}, which
+ * downstream services use to identify internal calls, are never on the list, so a client cannot present them; the one exception is the
+ * caller type that {@link McpCallerFilter} or {@link AiServiceCallerFilter} has verified for the request. Reserved values are still hidden
+ * from the wrapped request, because only {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} may set
+ * {@code mcp} or {@code ai-service}, and only for a verified caller. <p> {@value McpCallerFilter#TOKEN_HEADER} and
+ * {@value AiServiceCallerFilter#TOKEN_HEADER} are always stripped, so neither service secret reaches a proxied service. An
+ * {@code Authorization} header carrying a PSAMA key ({@link ApiKeyBearer}) is stripped from every request, {@value McpCallerFilter#MCP_PATH}
+ * included, since {@code pic-sure-mcp} refuses a caller who has no privileges. <p>
  * {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} already hides the identity headers from the client, but
  * this filter exists as an independent trust boundary: even if the DB-free auth chain were ever bypassed or misconfigured, a client's own
  * {@code X-User-Id}/{@code X-User-Privileges}/etc. must never pass through untouched -- that would be an identity/privilege-spoofing hole.
  * This filter closes that hole unconditionally, independent of anything the auth chain does. <p> Runs at order 25: after
  * {@code OpenAccessFilter} (order 20) has extracted the optional API key for PSAMA, and before the remaining DB-free auth chain
- * (introspection order 30+). This keeps the API key from downstream services, other than the MCP route, while still allowing open-access
- * validation to consume it. {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} (order 50) still runs afterward
- * and sets the gateway-resolved values on its own wrapper, which never falls through to the (already-sanitized) client request for these
- * names -- so normal propagation of resolved identity is unaffected by this filter running first.
+ * (introspection order 30+). This keeps the API key from downstream services while still allowing open-access validation to consume it.
+ * {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} (order 50) still runs afterward and sets the
+ * gateway-resolved values on its own wrapper, which never falls through to the (already-sanitized) client request for these names -- so
+ * normal propagation of resolved identity is unaffected by this filter running first.
  */
 public class InboundIdentityHeaderSanitizingFilter extends OncePerRequestFilter {
 
@@ -94,8 +94,8 @@ public class InboundIdentityHeaderSanitizingFilter extends OncePerRequestFilter 
         if (lines.size() > 1) return true;
         if (lines.isEmpty()) return false;
         String value = lines.get(0).trim();
-        boolean verifiedMcp = VerifiedCaller.get(request).filter(McpCallerFilter.CALLER::equals).isPresent();
-        return !value.isEmpty() && clientTypes.resolve(value).isEmpty() && !(verifiedMcp && McpCallerFilter.CALLER.equalsIgnoreCase(value));
+        boolean verifiedAsClaimed = VerifiedCaller.get(request).filter(value::equalsIgnoreCase).isPresent();
+        return !value.isEmpty() && clientTypes.resolve(value).isEmpty() && !verifiedAsClaimed;
     }
 
     static class SanitizedIdentityHeadersRequest extends HttpServletRequestWrapper {
@@ -110,16 +110,15 @@ public class InboundIdentityHeaderSanitizingFilter extends OncePerRequestFilter 
         private static final Set<String> STRIPPED_HEADERS = Set.of(
             GatewayUserResolver.HEADER_USER_ID, GatewayUserResolver.HEADER_USER_SUBJECT, GatewayUserResolver.HEADER_USER_EMAIL,
             GatewayUserResolver.HEADER_USER_ROLES, GatewayUserResolver.HEADER_USER_PRIVILEGES, "X-Real-IP", "Forwarded",
-            "X-PIC-SURE-INTERNAL-TOKEN", GatewayUserResolver.HEADER_ACCESS_TYPE, McpCallerFilter.TOKEN_HEADER
+            "X-PIC-SURE-INTERNAL-TOKEN", GatewayUserResolver.HEADER_ACCESS_TYPE, McpCallerFilter.TOKEN_HEADER,
+            AiServiceCallerFilter.TOKEN_HEADER
         );
 
-        private final boolean onMcpRoute;
         private final ClientTypeAllowlist clientTypes;
 
         SanitizedIdentityHeadersRequest(HttpServletRequest request, ClientTypeAllowlist clientTypes) {
             super(request);
             this.clientTypes = clientTypes;
-            this.onMcpRoute = McpCallerFilter.MCP_PATH.equals(RoutedRequestPath.of(request));
         }
 
         private static boolean isAlwaysStripped(String name) {
@@ -134,7 +133,7 @@ public class InboundIdentityHeaderSanitizingFilter extends OncePerRequestFilter 
         }
 
         private boolean isStrippedApiKey(String name) {
-            return AUTHORIZATION_HEADER.equalsIgnoreCase(name) && !onMcpRoute && carriesApiKey(super.getHeaders(name));
+            return AUTHORIZATION_HEADER.equalsIgnoreCase(name) && carriesApiKey(super.getHeaders(name));
         }
 
         private static boolean carriesApiKey(Enumeration<String> values) {

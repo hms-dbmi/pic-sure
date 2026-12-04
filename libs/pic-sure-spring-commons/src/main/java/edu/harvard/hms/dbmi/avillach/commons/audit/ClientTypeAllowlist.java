@@ -9,8 +9,8 @@ import java.util.Optional;
 
 /**
  * The {@code X-Client-Type} values a client may present. A value is matched case-insensitively and resolves to the spelling listed here, so
- * audit events carry one form of each caller. {@code mcp} and {@code service} are reserved for callers a gateway filter has verified and
- * can never be listed.
+ * audit events carry one form of each caller. {@code mcp}, {@code ai-service} and {@code service} are reserved for callers a gateway
+ * filter has verified and can never be listed.
  */
 public final class ClientTypeAllowlist {
 
@@ -18,7 +18,7 @@ public final class ClientTypeAllowlist {
     public static final String UNKNOWN = "UNKNOWN";
 
     /** Caller types that only a verified source may claim. */
-    public static final List<String> RESERVED = List.of("MCP", "SERVICE");
+    public static final List<String> RESERVED = List.of("MCP", "AI-SERVICE", "SERVICE");
 
     /** The clients PIC-SURE ships: the two adapters and the web frontend. */
     public static final ClientTypeAllowlist DEFAULT = new ClientTypeAllowlist(List.of("PYTHON_ADAPTER", "R_ADAPTER", "FRONTEND"));
