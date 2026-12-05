@@ -7,13 +7,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
-import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
@@ -54,7 +54,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
     private final ClientTypeAllowlist clientTypes;
     private final String destIp;
     private final Integer destPort;
-    private final Predicate<String> forwardAuthorization;
+    private final Function<HttpServletRequest, AuditIdentity> auditIdentity;
     private final Function<HttpServletRequest, String> sourceIp;
 
     /**
@@ -103,29 +103,29 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
         String destIp, Integer destPort
     ) {
-        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, authorization -> true);
+        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, request -> AuditIdentity.UNVERIFIED);
     }
 
     /**
      * @param destIp as for the seven-argument constructor
      * @param destPort as for the seven-argument constructor
-     * @param forwardAuthorization whether a request's {@code Authorization} value is passed on to the logging service, which reads user
-     *        claims from it; a rejected value is dropped and the event is sent without one
+     * @param auditIdentity the authentication verdict evaluated after the request chain completes; WITHHELD drops the token
      */
     public AuditLoggingFilter(
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
-        String destIp, Integer destPort, Predicate<String> forwardAuthorization
+        String destIp, Integer destPort, Function<HttpServletRequest, AuditIdentity> auditIdentity
     ) {
-        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, forwardAuthorization, AuditLoggingFilter::resolveSourceIp);
+        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity, AuditLoggingFilter::resolveSourceIp);
     }
 
     /**
-     * @param forwardAuthorization as for the eight-argument constructor
+     * @param auditIdentity as for the eight-argument constructor
      * @param sourceIp the client address recorded as the event's {@code srcIp}, which also seeds the fallback session id
      */
     public AuditLoggingFilter(
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
-        String destIp, Integer destPort, Predicate<String> forwardAuthorization, Function<HttpServletRequest, String> sourceIp
+        String destIp, Integer destPort, Function<HttpServletRequest, AuditIdentity> auditIdentity,
+        Function<HttpServletRequest, String> sourceIp
     ) {
         this.client = client;
         this.routes = routes;
@@ -134,7 +134,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         this.clientTypes = clientTypes;
         this.destIp = destIp == null || destIp.isBlank() ? null : destIp;
         this.destPort = destPort;
-        this.forwardAuthorization = Objects.requireNonNull(forwardAuthorization, "forwardAuthorization");
+        this.auditIdentity = Objects.requireNonNull(auditIdentity, "auditIdentity");
         this.sourceIp = Objects.requireNonNull(sourceIp, "sourceIp");
     }
 
@@ -242,11 +242,12 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         LoggingEvent event = eventBuilder.build();
 
         String authHeader = request.getHeader("Authorization");
-        if (authHeader != null && !forwardAuthorization.test(authHeader)) {
+        AuditIdentity identity = auditIdentity.apply(request);
+        if (identity == AuditIdentity.WITHHELD) {
             authHeader = null;
         }
         if (authHeader != null || requestId != null) {
-            client.send(event, authHeader, requestId);
+            client.send(event, authHeader, requestId, identity);
         } else {
             client.send(event);
         }

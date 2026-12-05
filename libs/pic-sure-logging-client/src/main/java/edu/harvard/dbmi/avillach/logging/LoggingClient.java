@@ -59,17 +59,30 @@ public class LoggingClient implements AutoCloseable {
      * @param event the logging event to send
      */
     public void send(LoggingEvent event) {
-        send(event, null, null);
+        send(event, null, null, AuditIdentity.WITHHELD);
     }
 
     /**
-     * Send a logging event asynchronously with optional authorization and request ID headers.
+     * Send a logging event asynchronously with optional authorization and request ID headers, treating any token as unverified.
      *
      * @param event the logging event to send
      * @param bearerToken optional Authorization header value (e.g. "Bearer xxx") — passed through so the server can extract JWT claims
      * @param requestId optional X-Request-Id header for correlation
      */
     public void send(LoggingEvent event, String bearerToken, String requestId) {
+        send(event, bearerToken, requestId, AuditIdentity.UNVERIFIED);
+    }
+
+    /**
+     * Sends an event with the sender's authentication verdict. WITHHELD omits both identity headers; otherwise a non-empty token is
+     * accompanied by its verdict. A null verdict is treated as UNVERIFIED.
+     *
+     * @param event the logging event to send
+     * @param bearerToken optional Authorization header value
+     * @param requestId optional X-Request-Id header for correlation
+     * @param identity the sender's authentication verdict
+     */
+    public void send(LoggingEvent event, String bearerToken, String requestId, AuditIdentity identity) {
         if (event == null) {
             LOG.warn("logging-client: ignoring null event");
             return;
@@ -85,7 +98,7 @@ public class LoggingClient implements AutoCloseable {
             return;
         }
 
-        sender.send(body, auditEndpoint, config, resolved, bearerToken, requestId);
+        sender.send(body, auditEndpoint, config, resolved, bearerToken, requestId, identity);
     }
 
     static String sanitizeExceptionMessageForSender(Throwable t) {
@@ -135,6 +148,9 @@ public class LoggingClient implements AutoCloseable {
         public void send(LoggingEvent event, String bearerToken, String requestId) {
             // silently discard
         }
+
+        @Override
+        public void send(LoggingEvent event, String bearerToken, String requestId, AuditIdentity identity) {}
 
         @Override
         public boolean isEnabled() {

@@ -244,7 +244,7 @@ class VisualizationIntegrationTest {
 
     private LoggingEvent singleAuditEvent() {
         ArgumentCaptor<LoggingEvent> captor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient, times(1)).send(captor.capture(), any(), any());
+        verify(loggingClient, times(1)).send(captor.capture(), any(), any(), any());
         verify(loggingClient, never()).send(any());
         return captor.getValue();
     }

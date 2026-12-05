@@ -1,5 +1,18 @@
 package edu.harvard.hms.dbmi.avillach.auth.filter;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
+import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
+import edu.harvard.hms.dbmi.avillach.auth.model.CustomApplicationDetails;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
+import edu.harvard.hms.dbmi.avillach.auth.entity.User;
+import java.util.UUID;
+
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
@@ -428,7 +441,7 @@ class AuditLoggingFilterTest {
 
         filter.doFilter(request, response, filterChain);
 
-        verify(loggingClient).send(any(LoggingEvent.class), eq("Bearer my-token"), any());
+        verify(loggingClient).send(any(LoggingEvent.class), eq("Bearer my-token"), any(), any());
     }
 
     @Test
@@ -472,4 +485,67 @@ class AuditLoggingFilterTest {
         assertEquals("UNLABELED", captor.getValue().getEventType());
         assertEquals("get", captor.getValue().getAction());
     }
+
+    @ParameterizedTest
+    @CsvSource(
+        {"Bearer picsure_u_test,WITHHELD", "Bearer picsure_p_test,WITHHELD", "Bearer picsure_s_test,WITHHELD",
+            "bearer picsure_u_test,WITHHELD", "BEARER   picsure_s_test  ,WITHHELD", "Bearer picsure_login-token,UNVERIFIED",
+            "Bearer ordinary-token,UNVERIFIED", "Basic picsure_u_test,UNVERIFIED", "Bearer PICSURE_u_test,UNVERIFIED"}
+    )
+    void unauthenticatedCredentialDeterminesAuditVerdict(String authorization, AuditIdentity expected) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/some/endpoint");
+        request.addHeader("Authorization", authorization);
+        request.addHeader("X-Request-Id", "request-identity");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(401);
+
+        filter.doFilter(request, response, filterChain);
+
+        verify(loggingClient).send(any(LoggingEvent.class), eq(authorization), eq("request-identity"), eq(expected));
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        {"user,true,200", "user,true,403", "application,true,200", "application,true,403", "user,false,401", "application,false,401",
+            "anonymous,true,200", "missing,false,401"}
+    )
+    void verdictUsesAuthenticatedUserOrApplication(String principalType, boolean authenticated, int status) throws Exception {
+        Object principal;
+        if ("user".equals(principalType)) {
+            User user = new User();
+            user.setUuid(UUID.randomUUID());
+            principal = new CustomUserDetails(user);
+        } else {
+            principal = new CustomApplicationDetails(null);
+        }
+        var authentication = authenticated ? UsernamePasswordAuthenticationToken.authenticated(principal, null, java.util.List.of())
+            : UsernamePasswordAuthenticationToken.unauthenticated(principal, null);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/some/endpoint");
+        request.addHeader("Authorization", "Bearer presented-token");
+        request.addHeader("X-Request-Id", "request-identity");
+        request.addHeader("X-Audit-Identity", "verified");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(status);
+
+        filter.doFilter(request, response, (req, res) -> {
+            if ("anonymous".equals(principalType)) {
+                SecurityContextHolder.getContext().setAuthentication(
+                    new AnonymousAuthenticationToken("key", "anonymousUser", AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS"))
+                );
+            } else if (!"missing".equals(principalType)) {
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+            }
+        });
+
+        AuditIdentity expected =
+            authenticated && ("user".equals(principalType) || "application".equals(principalType)) ? AuditIdentity.VERIFIED
+                : AuditIdentity.UNVERIFIED;
+        verify(loggingClient).send(any(LoggingEvent.class), eq("Bearer presented-token"), eq("request-identity"), eq(expected));
+    }
+
 }
