@@ -107,8 +107,8 @@ public class AuditLogService {
         }
 
         boolean userFields = status == null || status.equals(VERIFIED) || status.equals(EXPIRED);
-        Optional<Map<String, Object>> claims =
-            userFields || status.equals(UNVERIFIED) ? jwtDecodeService.decodeClaims(authorizationHeader) : Optional.empty();
+        boolean decode = userFields || status.equals(UNVERIFIED);
+        Optional<Map<String, Object>> claims = decode ? jwtDecodeService.decodeClaims(authorizationHeader) : Optional.empty();
 
         if (userFields) {
             claims.ifPresent(fields::putAll);
@@ -146,8 +146,13 @@ public class AuditLogService {
     /** Backends copy the raw {@code X-Client-Type} header into {@code client_type_claimed}, so it gets the free-text cleaning. */
     private static Map<String, Object> metadata(EventSanitizer sanitizer, Map<String, Object> metadata) {
         Map<String, Object> result = sanitizer.nested("metadata", metadata, MAX_METADATA_KEYS);
-        if (result != null && result.get(CLIENT_TYPE_CLAIMED) instanceof String claimed && !claimed.isBlank()) {
-            result.put(CLIENT_TYPE_CLAIMED, sanitizer.freeText("metadata." + CLIENT_TYPE_CLAIMED, claimed));
+        if (result != null && result.get(CLIENT_TYPE_CLAIMED) instanceof String claimed) {
+            String cleaned = sanitizer.freeText("metadata." + CLIENT_TYPE_CLAIMED, claimed);
+            if (cleaned == null) {
+                result.remove(CLIENT_TYPE_CLAIMED);
+            } else {
+                result.put(CLIENT_TYPE_CLAIMED, cleaned);
+            }
         }
         return result;
     }

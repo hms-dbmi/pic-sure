@@ -314,7 +314,9 @@ class GoldenAuditOutputTest {
         assertThat(json.get("referrer").asText()).isEqualTo("https://e.com/");
         assertThat(fieldList(json.get("invalid_fields")))
             .containsExactly("request_id", "url", "query_string", "http_user_agent", "http_content_type", "referrer");
-        assertThat(json.get("invalid_values").get("url").asText()).isEqualTo("/a\u0000b");
+        assertThat(json.get("invalid_values").get("url").asText()).as("stripped characters are escaped, not echoed")
+            .isEqualTo("/a\\u0000b");
+        assertThat(json.get("invalid_values").get("query_string").asText()).isEqualTo("q=\\u202Eevil");
     }
 
     @Test
@@ -361,6 +363,17 @@ class GoldenAuditOutputTest {
 
         assertThat(json.get("metadata").get("client_type_claimed").asText()).isEqualTo("pythonadapter");
         assertThat(fieldList(json.get("invalid_fields"))).containsExactly("metadata.client_type_claimed");
+    }
+
+    @Test
+    void blankClaimedClientTypeIsDroppedFromMetadata() throws Exception {
+        Map<String, Object> metadata = Map.of("client_type_claimed", "\t", "other", "kept");
+        service.logEvent(new AuditEvent("TEST", null, null, null, null, null, metadata, null), null, null, null);
+
+        JsonNode json = encodeSoleEvent();
+
+        assertThat(json.get("metadata").has("client_type_claimed")).isFalse();
+        assertThat(json.get("metadata").get("other").asText()).isEqualTo("kept");
     }
 
     enum Token {

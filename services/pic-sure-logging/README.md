@@ -96,7 +96,7 @@ All fields are optional, including `event_type` (a missing one is written as `UN
 
 ### Field checks
 
-Senders copy client-controlled values (headers such as `User-Agent`, `X-Session-Id` and `X-Client-Type`) into events, so a value that fails its check is replaced or dropped and the event is still written. The output field's name is added to `invalid_fields`, and for scalar values the original, cut to 256 characters, goes in `invalid_values`. Null or blank optional values are treated as absent and not flagged.
+Senders copy client-controlled values (headers such as `User-Agent`, `X-Session-Id` and `X-Client-Type`) into events, so a value that fails its check is replaced or dropped and the event is still written. The output field's name is added to `invalid_fields`, and for scalar values the original, cut to 256 characters, goes in `invalid_values` (with any control, line-separator or bidi characters written as `\uXXXX` text). Null or blank optional values are treated as absent and not flagged.
 
 | Field | Check | On failure |
 |---|---|---|
@@ -118,7 +118,7 @@ Senders copy client-controlled values (headers such as `User-Agent`, `X-Session-
 | Status | Condition |
 |---|---|
 | `202 Accepted` | Event assembled and submitted to Logback; durable file writing and downstream shipping are not guaranteed |
-| `400 Bad Request` | Invalid JSON, a body that is not a JSON object, or nesting deeper than 10 levels. Oversized or invalid field values never cause a 400 |
+| `400 Bad Request` | Invalid JSON, a body that is not a JSON object, nesting deeper than 10 levels, or a value of the wrong JSON type (for example a non-numeric or out-of-range-for-its-type `request.status`). Values that fail the [field checks](#field-checks) never cause a 400 |
 | `401 Unauthorized` | Missing or invalid API key |
 | `413 Content Too Large` | Request body exceeds 1 MiB (1,048,576 bytes) |
 | `500 Internal Server Error` | The event could not be assembled or submitted. The Javalin version returned 202 here. The shared logging client sends asynchronously, logs a warning on any non-2xx response, and does not retry |
@@ -217,6 +217,8 @@ The service decodes JWTs from the `Authorization: Bearer <token>` header but **d
 | any other value | as `unverified`; `identity_status` is added to `invalid_fields` | `false` | `unverified` |
 
 The frontend's log proxy sends all five values; backend services send `verified` for authenticated requests and `unverified` otherwise.
+
+The header-absent `client_type=frontend` rule only labels events from an older frontend honestly. `client_type` comes from the event body, so it protects nothing if the frontend proxy passes the browser's body through; only a proxy that sets `client_type` and `X-Audit-Identity` itself does.
 
 ## JWT Claim Extraction
 

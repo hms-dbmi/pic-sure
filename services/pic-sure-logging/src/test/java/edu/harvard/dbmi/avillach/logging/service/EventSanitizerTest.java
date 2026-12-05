@@ -186,6 +186,13 @@ class EventSanitizerTest {
     }
 
     @Test
+    void invalidValuesEscapeStrippableCharacters() {
+        sanitizer.flag("caller", "a\u202Eb\u2028c\nd");
+
+        assertThat(findings()).containsEntry("invalid_values", Map.of("caller", "a\\u202Eb\\u2028c\\u000Ad"));
+    }
+
+    @Test
     void eachFieldIsRecordedOnceWithItsFirstOriginal() {
         sanitizer.flag("caller", "first");
         sanitizer.flag("caller", "second");
