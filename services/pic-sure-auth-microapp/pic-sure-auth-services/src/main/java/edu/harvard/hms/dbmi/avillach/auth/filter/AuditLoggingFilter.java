@@ -11,6 +11,7 @@ import edu.harvard.dbmi.avillach.logging.RequestInfo;
 import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomApplicationDetails;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
+import edu.harvard.hms.dbmi.avillach.auth.service.impl.ApiKeyService;
 import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -172,6 +173,15 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
                     || authentication.getPrincipal() instanceof CustomApplicationDetails) ? AuditIdentity.VERIFIED
                         : AuditIdentity.UNVERIFIED;
             String authHeader = request.getHeader("Authorization");
+            if (identity == AuditIdentity.UNVERIFIED && authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                String token = authHeader.substring(7).trim();
+                if (
+                    token.startsWith(ApiKeyService.USER_KEY_PREFIX) || token.startsWith(ApiKeyService.PLATFORM_KEY_PREFIX)
+                        || token.startsWith(ApiKeyService.OPEN_SESSION_KEY_PREFIX)
+                ) {
+                    identity = AuditIdentity.WITHHELD;
+                }
+            }
             String requestId = request.getHeader("X-Request-Id");
 
             if (authHeader != null || requestId != null) {

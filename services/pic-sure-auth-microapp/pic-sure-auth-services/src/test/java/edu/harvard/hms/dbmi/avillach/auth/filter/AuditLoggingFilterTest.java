@@ -486,6 +486,24 @@ class AuditLoggingFilterTest {
         assertEquals("get", captor.getValue().getAction());
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        {"Bearer picsure_u_test,WITHHELD", "Bearer picsure_p_test,WITHHELD", "Bearer picsure_s_test,WITHHELD",
+            "bearer picsure_u_test,WITHHELD", "BEARER   picsure_s_test  ,WITHHELD", "Bearer picsure_login-token,UNVERIFIED",
+            "Bearer ordinary-token,UNVERIFIED", "Basic picsure_u_test,UNVERIFIED", "Bearer PICSURE_u_test,UNVERIFIED"}
+    )
+    void unauthenticatedCredentialDeterminesAuditVerdict(String authorization, AuditIdentity expected) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/some/endpoint");
+        request.addHeader("Authorization", authorization);
+        request.addHeader("X-Request-Id", "request-identity");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(401);
+
+        filter.doFilter(request, response, filterChain);
+
+        verify(loggingClient).send(any(LoggingEvent.class), eq(authorization), eq("request-identity"), eq(expected));
+    }
+
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
