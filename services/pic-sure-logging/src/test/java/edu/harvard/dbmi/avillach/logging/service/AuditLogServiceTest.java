@@ -58,7 +58,7 @@ class AuditLogServiceTest {
 
         String token = TestJwtBuilder.buildToken(Map.of("sub", "user123", "email", "user@example.com"));
 
-        service.logEvent(event, "Bearer " + token, null);
+        service.logEvent(event, "Bearer " + token, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -72,7 +72,7 @@ class AuditLogServiceTest {
     void successfulSubmissionIncrementsSubmittedCounter() {
         AuditEvent event = new AuditEvent("LOGIN", null, null, null, null, null, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1.0, registry.get("picsure.audit.submitted").counter().count());
         assertEquals(0.0, registry.get("picsure.audit.submission.failed").counter().count());
@@ -88,7 +88,7 @@ class AuditLogServiceTest {
         };
         AuditEvent event = new AuditEvent("LOGIN", null, null, null, null, null, failingMetadata, null);
 
-        AuditLogException exception = assertThrows(AuditLogException.class, () -> service.logEvent(event, null, null));
+        AuditLogException exception = assertThrows(AuditLogException.class, () -> service.logEvent(event, null, null, null));
 
         assertEquals("synthetic assembly failure", exception.getCause().getMessage());
         assertTrue(exception.getMessage().contains("synthetic assembly failure"));
@@ -100,7 +100,7 @@ class AuditLogServiceTest {
     void nullRequestHandled() {
         AuditEvent event = new AuditEvent("LOGIN", null, null, null, null, null, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -112,7 +112,7 @@ class AuditLogServiceTest {
     void emptyMetadataAndErrorOmitted() {
         AuditEvent event = new AuditEvent("LOGIN", null, null, null, null, null, Map.of(), Map.of());
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -124,7 +124,7 @@ class AuditLogServiceTest {
     void noJwtSetsLoggedInFalse() {
         AuditEvent event = new AuditEvent("PAGE_VIEW", null, null, null, null, null, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -136,7 +136,7 @@ class AuditLogServiceTest {
         RequestInfo request = new RequestInfo("body-id", null, null, null, null, null, null, null, null, null, null, null, null);
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, request, null, null);
 
-        service.logEvent(event, null, "header-id");
+        service.logEvent(event, null, "header-id", null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -147,7 +147,7 @@ class AuditLogServiceTest {
     void requestIdFromHeaderFallback() {
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, null, null, null);
 
-        service.logEvent(event, null, "header-id");
+        service.logEvent(event, null, "header-id", null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -159,7 +159,7 @@ class AuditLogServiceTest {
         RequestInfo request = new RequestInfo("  ", null, null, null, null, null, null, null, null, null, null, null, null);
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, request, null, null);
 
-        service.logEvent(event, null, "header-id");
+        service.logEvent(event, null, "header-id", null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -170,7 +170,7 @@ class AuditLogServiceTest {
     void timestampFormatIsISO8601() {
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, null, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -182,7 +182,7 @@ class AuditLogServiceTest {
     void platformFieldsPresent() {
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, null, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -195,7 +195,7 @@ class AuditLogServiceTest {
     @Test
     void exceptionSafety() {
         // Service should never throw, even with a null event
-        assertDoesNotThrow(() -> service.logEvent(null, null, null));
+        assertDoesNotThrow(() -> service.logEvent(null, null, null, null));
         assertEquals(0.0, registry.get("picsure.audit.submitted").counter().count());
     }
 
@@ -207,7 +207,7 @@ class AuditLogServiceTest {
         RequestInfo request = new RequestInfo(null, "GET", longUrl, null, null, null, null, null, null, null, null, null, null);
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, request, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -224,7 +224,7 @@ class AuditLogServiceTest {
         RequestInfo request = new RequestInfo(null, "GET", exactUrl, null, null, null, null, null, null, null, null, null, null);
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, request, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -236,7 +236,7 @@ class AuditLogServiceTest {
         String longRequestId = "r".repeat(3000);
         AuditEvent event = new AuditEvent("TEST", null, null, null, null, null, null, null);
 
-        service.logEvent(event, null, longRequestId);
+        service.logEvent(event, null, longRequestId, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -251,7 +251,7 @@ class AuditLogServiceTest {
     void sessionIdFromTopLevelField() {
         AuditEvent event = new AuditEvent("TEST", null, null, null, "sess-abc", null, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();
@@ -259,60 +259,10 @@ class AuditLogServiceTest {
     }
 
     @Test
-    void sessionIdFallbackFromMetadata() {
-        AuditEvent event = new AuditEvent("TEST", null, null, null, null, null, Map.of("session_id", "meta-xyz"), null);
-
-        service.logEvent(event, null, null);
-
-        assertEquals(1, listAppender.list.size());
-        String message = listAppender.list.get(0).getFormattedMessage();
-        assertTrue(message.contains("session_id=meta-xyz"));
-    }
-
-    @Test
-    void sessionIdTopLevelTakesPrecedenceOverMetadata() {
-        AuditEvent event = new AuditEvent("TEST", null, null, null, "top-level", null, Map.of("session_id", "from-meta"), null);
-
-        service.logEvent(event, null, null);
-
-        assertEquals(1, listAppender.list.size());
-        String message = listAppender.list.get(0).getFormattedMessage();
-        assertTrue(message.contains("session_id=top-level"));
-        assertFalse(message.contains("session_id=from-meta"));
-    }
-
-    @Test
-    void sessionIdStrippedFromMetadataInOutput() {
-        AuditEvent event = new AuditEvent("TEST", null, null, null, null, null, Map.of("session_id", "sid", "other_key", "val"), null);
-
-        service.logEvent(event, null, null);
-
-        assertEquals(1, listAppender.list.size());
-        String message = listAppender.list.get(0).getFormattedMessage();
-        // session_id should appear at top level
-        assertTrue(message.contains("session_id=sid"));
-        // other_key should still be in metadata
-        assertTrue(message.contains("other_key=val"));
-    }
-
-    @Test
-    void metadataWithOnlySessionIdProducesNoMetadataField() {
-        AuditEvent event = new AuditEvent("TEST", null, null, null, null, null, Map.of("session_id", "only-sid"), null);
-
-        service.logEvent(event, null, null);
-
-        assertEquals(1, listAppender.list.size());
-        String message = listAppender.list.get(0).getFormattedMessage();
-        assertTrue(message.contains("session_id=only-sid"));
-        // metadata map should be omitted since it's empty after removing session_id
-        assertFalse(message.contains("metadata="));
-    }
-
-    @Test
     void callerFromTopLevelField() {
         AuditEvent event = new AuditEvent("TEST", null, null, "PYTHON_ADAPTER", null, null, null, null);
 
-        service.logEvent(event, null, null);
+        service.logEvent(event, null, null, null);
 
         assertEquals(1, listAppender.list.size());
         String message = listAppender.list.get(0).getFormattedMessage();

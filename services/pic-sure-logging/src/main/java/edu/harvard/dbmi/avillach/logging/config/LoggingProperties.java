@@ -25,7 +25,7 @@ public record LoggingProperties(
     private static final Set<String> RESERVED_AUDIT_OUTPUT_FIELDS = Set.of(
         "_time", "event_type", "action", "client_type", "caller", "session_id", "logged_in", "app", "platform", "environment", "hostname",
         "request_id", "method", "url", "query_string", "src_ip", "dest_ip", "dest_port", "http_user_agent", "http_content_type", "status",
-        "bytes", "duration", "referrer", "metadata", "error"
+        "bytes", "duration", "referrer", "metadata", "error", "identity_status", "claimed_identity", "invalid_fields", "invalid_values"
     );
 
     public LoggingProperties {
