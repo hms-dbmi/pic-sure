@@ -6,9 +6,11 @@ import edu.harvard.hms.dbmi.avillach.openapi.PublicEndpoint;
 import edu.harvard.hms.dbmi.avillach.openapi.PublicEndpoint.Access;
 import edu.harvard.hms.dbmi.avillach.auth.model.InvalidRefreshToken;
 import edu.harvard.hms.dbmi.avillach.auth.model.ValidRefreshToken;
+import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenIdentityRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenInspectionRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.PICSUREResponse;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.RefreshedTokenResponse;
+import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenIdentityResponse;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenInspectionResponse;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authorization.AuthorizationService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.TokenService;
@@ -17,6 +19,7 @@ import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -130,6 +133,24 @@ public class TokenController {
                 yield PICSUREResponse.success(RefreshedTokenResponse.from(validRefreshToken));
             }
         };
+    }
+
+    /**
+     * Reports which subject a token names without deciding what that subject may do. Callers use it to attribute audit events, including
+     * ones sent with an expired token, so it checks only the signature: no user lookup, session check, access rules or refresh.
+     */
+    @Operation(
+        summary = "Check a token's signed identity",
+        description = "Checks the signature and reports the subject and whether the token has expired. "
+            + "Does not check users, sessions or permissions, and does not refresh the token."
+    )
+    @ApiResponse(responseCode = "200", description = "The identity verdict. A token that cannot be verified has verified=false and no sub.")
+    @AuditEvent(type = "ACCESS", action = "token.verify_identity")
+    @PostMapping(path = "/identity", produces = "application/json")
+    @SecurityRequirements
+    @PublicEndpoint(Access.ANONYMOUS)
+    public ResponseEntity<TokenIdentityResponse> identity(@RequestBody TokenIdentityRequest identityRequest) {
+        return ResponseEntity.ok(tokenService.verifyIdentity(identityRequest.token()));
     }
 
 }
