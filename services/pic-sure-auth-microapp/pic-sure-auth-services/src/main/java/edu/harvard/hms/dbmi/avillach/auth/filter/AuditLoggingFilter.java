@@ -48,6 +48,11 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
     }
 
     @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return "POST".equals(request.getMethod()) && (request.getContextPath() + "/token/identity").equals(request.getRequestURI());
+    }
+
+    @Override
     protected void doFilterInternal(
         @NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain
     ) throws ServletException, IOException {

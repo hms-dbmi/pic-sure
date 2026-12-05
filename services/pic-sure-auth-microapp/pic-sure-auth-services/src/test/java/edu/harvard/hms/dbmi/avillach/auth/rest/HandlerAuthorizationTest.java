@@ -113,6 +113,7 @@ class HandlerAuthorizationTest {
             Map.entry("TermsOfServiceController#hasUserAcceptedTOS", Access.AUTHENTICATED),
             Map.entry("TermsOfServiceController#acceptTermsOfService", Access.AUTHENTICATED),
             Map.entry("TokenController#inspectToken", Access.AUTHENTICATED),
+            Map.entry("TokenIdentityController#identity", Access.ANONYMOUS),
             Map.entry("TokenController#refreshToken", Access.AUTHENTICATED),
             Map.entry("UserController#getCurrentUser", Access.AUTHENTICATED),
             Map.entry("UserController#getUserConsents", Access.AUTHENTICATED),

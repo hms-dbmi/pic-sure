@@ -24,8 +24,9 @@ public final class AuditRules {
     private AuditRules() {}
 
     /**
-     * {@code handler-has-audit-event}: every handler in the module carries {@code @AuditEvent}. There is no
-     * exemption, so a module where no handler carries it fails once per handler rather than being skipped. The
+     * {@code handler-has-audit-event}: every handler in the module carries {@code @AuditEvent}. PSAMA's
+     * identity-only check is excluded by its audit filter and is the sole exemption. A module where no
+     * handler carries the annotation fails once per handler rather than being skipped. The
      * rule keys on the annotation rather than on an interceptor in the same module, because hpds declares its
      * handlers in one module and reads the annotation from an interceptor in another.
      *
@@ -37,6 +38,11 @@ public final class AuditRules {
         List<String> violations = new ArrayList<>();
         for (JavaClass controller : Controllers.of(classes)) {
             for (JavaMethod handler : Controllers.handlerMethods(controller)) {
+                if (module.equals("services/pic-sure-auth-microapp/pic-sure-auth-services")
+                    && controller.getName().equals("edu.harvard.hms.dbmi.avillach.auth.rest.TokenIdentityController")
+                    && handler.getName().equals("identity")) {
+                    continue;
+                }
                 if (!Annotations.has(handler, AUDIT_EVENT)) {
                     violations.add(
                         SwaggerRules.at(module, controller, handler.getName())

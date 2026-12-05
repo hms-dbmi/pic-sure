@@ -79,6 +79,11 @@ public class JWTFilter extends OncePerRequestFilter {
         this.sessionService = sessionService;
     }
 
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return "POST".equals(request.getMethod()) && (request.getContextPath() + "/token/identity").equals(request.getRequestURI());
+    }
+
     /**
      * Filter that performs authentication and authorization checks based on the provided request headers. The filter checks for the
      * presence of the "Authorization" header and validates the token. It sets the appropriate security context based on the type of token

@@ -42,7 +42,7 @@ class PublicRoutesBindingTest {
         assertThat(publicRoutes.shipped()).containsExactly(
             anyMethod("/actuator/health"), anyMethod("/actuator/info"), anyMethod("/authentication"), anyMethod("/authentication/**"),
             anyMethod("/v3/api-docs/**"), anyMethod("/tos/latest"), anyMethod("/open/validate"), anyMethod("/open/apiKey"),
-            anyMethod("/logout"), new PublicRoute("/open/session", Set.of("POST"))
+            anyMethod("/logout"), new PublicRoute("/open/session", Set.of("POST")), new PublicRoute("/token/identity", Set.of("POST"))
         );
         assertThat(publicRoutes.additional()).isEmpty();
     }
@@ -57,7 +57,7 @@ class PublicRoutesBindingTest {
     @CsvSource(
         {"GET, /actuator/health", "GET, /actuator/info", "POST, /authentication", "POST, /authentication/okta", "GET, /authentication/x/y",
             "GET, /v3/api-docs", "GET, /v3/api-docs/swagger-config", "GET, /tos/latest", "POST, /open/validate", "GET, /open/validate",
-            "POST, /open/apiKey", "POST, /logout", "POST, /open/session"}
+            "POST, /open/apiKey", "POST, /logout", "POST, /open/session", "POST, /token/identity"}
     )
     void publicRouteIsReachableWithoutAToken(String method, String path) {
         assertThat(statusWithoutToken(method, path)).isNotIn(401, 403);
@@ -70,7 +70,7 @@ class PublicRoutesBindingTest {
             "POST, /tos/accept", "GET, /tos/latest/x", "POST, /token/inspect", "GET, /token/refresh", "GET, /authenticationx",
             "GET, /open/validate/x", "GET, /open", "GET, /actuator/env", "GET, /actuator", "GET, /v3/api-docsx", "GET, /cache",
             "GET, /cache/mergedRulesCache", "GET, /apiKey", "POST, /apiKey/platform", "GET, /open/apiKey/x", "GET, /open/session",
-            "DELETE, /open/session", "POST, /open/session/x"}
+            "DELETE, /open/session", "POST, /open/session/x", "GET, /token/identity", "POST, /token/identity/x"}
     )
     void protectedRequestIsRefusedWithoutAToken(String method, String path) {
         assertThat(statusWithoutToken(method, path)).isEqualTo(403);
