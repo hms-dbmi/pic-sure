@@ -1,5 +1,7 @@
 package edu.harvard.dbmi.avillach.visualization.logging;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
+import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
@@ -87,7 +89,11 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
                 builder.error(error);
             }
 
-            loggingClient.send(builder.build(), request.getHeader("Authorization"), requestId);
+            AuditIdentity identity =
+                GatewayUserResolver.ACCESS_TYPE_AUTHORIZED.equals(request.getHeader(GatewayUserResolver.HEADER_ACCESS_TYPE))
+                    ? AuditIdentity.VERIFIED
+                    : AuditIdentity.UNVERIFIED;
+            loggingClient.send(builder.build(), request.getHeader("Authorization"), requestId, identity);
         } catch (Exception e) {
             logger.debug("Failed to send audit log event: {}", e.getMessage());
         }

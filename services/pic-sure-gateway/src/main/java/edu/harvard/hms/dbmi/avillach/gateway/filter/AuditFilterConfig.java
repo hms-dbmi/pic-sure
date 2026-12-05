@@ -2,7 +2,7 @@ package edu.harvard.hms.dbmi.avillach.gateway.filter;
 
 import java.net.InetAddress;
 import java.util.List;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -20,6 +20,9 @@ import edu.harvard.hms.dbmi.avillach.commons.net.ClientIpResolver;
 import edu.harvard.hms.dbmi.avillach.commons.net.UnresolvablePeerException;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.ApiKeyBearer;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitProperties;
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
+import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingClientFactory;
 
@@ -85,10 +88,17 @@ public class AuditFilterConfig {
         // The base filter skips paths ending in /system/status or /openapi.json and paths containing /info/,
         // /bin/continuous, or /logging. Gateway-local actuator and API-documentation paths are also skipped.
         List<String> skipContains = List.of("/info/", "/bin/continuous", "/logging", "/actuator", "/openapi", "/swagger-ui");
-        Predicate<String> forwardAuthorization = authorization -> ApiKeyBearer.extract(authorization) == null;
+        Function<HttpServletRequest, AuditIdentity> auditIdentity = request -> {
+            if (ApiKeyBearer.extract(request.getHeader("Authorization")) != null) {
+                return AuditIdentity.WITHHELD;
+            }
+            return GatewayUserResolver.ACCESS_TYPE_AUTHORIZED.equals(request.getAttribute(GatewayUserResolver.HEADER_ACCESS_TYPE))
+                ? AuditIdentity.VERIFIED
+                : AuditIdentity.UNVERIFIED;
+        };
         AuditLoggingFilter filter = rateLimit.trustedProxies().isEmpty()
-            ? new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, forwardAuthorization)
-            : new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, forwardAuthorization, request -> {
+            ? new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity)
+            : new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity, request -> {
                 ClientIp ip;
                 try {
                     ip = clientIps.resolve(request);

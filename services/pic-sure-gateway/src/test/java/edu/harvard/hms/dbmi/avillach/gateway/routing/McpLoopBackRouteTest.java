@@ -1,5 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.gateway.routing;
 
+import static org.mockito.ArgumentMatchers.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
@@ -127,7 +128,7 @@ class McpLoopBackRouteTest {
 
     private LoggingEvent emittedEvent() {
         ArgumentCaptor<LoggingEvent> emitted = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient, timeout(5000)).send(emitted.capture(), ArgumentMatchers.any(), ArgumentMatchers.any());
+        verify(loggingClient, timeout(5000)).send(emitted.capture(), ArgumentMatchers.any(), ArgumentMatchers.any(), any());
         return emitted.getValue();
     }
 
