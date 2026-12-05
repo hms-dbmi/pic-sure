@@ -19,9 +19,13 @@ public class JwtDecodeService {
         this.claimMapping = claimMapping;
     }
 
-    public Map<String, Object> extractClaims(String authorizationHeader) {
+    /**
+     * Decodes the bearer token's mapped claims without checking its signature. Empty when there is no token or it can't be decoded; a
+     * decodable token with none of the mapped claims gives an empty map.
+     */
+    public Optional<Map<String, Object>> decodeClaims(String authorizationHeader) {
         if (authorizationHeader == null || authorizationHeader.isBlank()) {
-            return Map.of("logged_in", false);
+            return Optional.empty();
         }
 
         String token = authorizationHeader.strip();
@@ -30,12 +34,12 @@ public class JwtDecodeService {
         }
 
         if (token.isBlank()) {
-            return Map.of("logged_in", false);
+            return Optional.empty();
         }
 
         if (token.length() > MAX_TOKEN_BYTES) {
             log.warn("JWT token exceeds maximum size of {} bytes (got {})", MAX_TOKEN_BYTES, token.length());
-            return Map.of("logged_in", false);
+            return Optional.empty();
         }
 
         try {
@@ -57,13 +61,10 @@ public class JwtDecodeService {
                 }
             }
 
-            // Always emit the canonical field, even if direct construction bypasses mapping validation.
-            result.put("logged_in", true);
-
-            return result;
+            return Optional.of(result);
         } catch (Exception e) {
             log.warn("Failed to decode JWT: {}", e.getClass().getSimpleName());
-            return Map.of("logged_in", false);
+            return Optional.empty();
         }
     }
 
