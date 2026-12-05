@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
+import java.net.URI;
 import java.util.Date;
 import java.util.Map;
 
@@ -79,7 +80,7 @@ class TokenIdentityControllerTest {
         String token = signed(SECRET, SUBJECT, 60_000);
         mockMvc.perform(request(body(token))).andExpect(status().isOk())
             .andExpect(content().json("{\"verified\":true,\"expired\":false,\"sub\":\"" + SUBJECT + "\"}", true));
-        assertThat(output.getAll()).doesNotContain(token);
+        assertThat(output.getAll()).doesNotContain(token, "parseTokenAllowingExpiration() throws:");
     }
 
     @Test
@@ -103,24 +104,36 @@ class TokenIdentityControllerTest {
     }
 
     @Test
-    void rejectsWrongKeyEvenWhenExpired() throws Exception {
+    void encodedIdentityPathAlsoSkipsAuthenticationAndAudit() throws Exception {
+        mockMvc
+            .perform(
+                post(URI.create("/auth/token/%69dentity")).contextPath("/auth").header("Authorization", "x")
+                    .contentType(MediaType.APPLICATION_JSON).content(body(signed(SECRET, SUBJECT, 60_000)))
+            ).andExpect(status().isOk())
+            .andExpect(content().json("{\"verified\":true,\"expired\":false,\"sub\":\"" + SUBJECT + "\"}", true));
+    }
+
+    @Test
+    void rejectsWrongKeyEvenWhenExpired(CapturedOutput output) throws Exception {
         for (long ttl : new long[] {60_000, -60_000}) {
             mockMvc.perform(request(body(signed("different-test-secret-long-enough-for-hmac-sha-256", SUBJECT, ttl))))
                 .andExpect(status().isOk()).andExpect(content().json(REJECTED, true));
         }
+        assertThat(output.getAll()).doesNotContain("parseTokenAllowingExpiration() throws:");
     }
 
     @Test
-    void rejectsUnsignedToken() throws Exception {
+    void rejectsUnsignedToken(CapturedOutput output) throws Exception {
         mockMvc.perform(request(body(Jwts.builder().subject(SUBJECT).compact()))).andExpect(status().isOk())
             .andExpect(content().json(REJECTED, true));
+        assertThat(output.getAll()).doesNotContain("parseTokenAllowingExpiration() throws:");
     }
 
     @Test
     void rejectsGarbageWithoutLoggingIt(CapturedOutput output) throws Exception {
         String token = "identity-sensitive-garbage";
         mockMvc.perform(request(body(token))).andExpect(status().isOk()).andExpect(content().json(REJECTED, true));
-        assertThat(output.getAll()).doesNotContain(token);
+        assertThat(output.getAll()).doesNotContain(token, "parseTokenAllowingExpiration() throws:");
     }
 
     @ParameterizedTest

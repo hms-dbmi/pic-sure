@@ -25,6 +25,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 @Component
 @Order(2)
@@ -49,7 +50,8 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return "POST".equals(request.getMethod()) && (request.getContextPath() + "/token/identity").equals(request.getRequestURI());
+        return "POST".equals(request.getMethod())
+            && "/token/identity".equals(UrlPathHelper.defaultInstance.getPathWithinApplication(request));
     }
 
     @Override

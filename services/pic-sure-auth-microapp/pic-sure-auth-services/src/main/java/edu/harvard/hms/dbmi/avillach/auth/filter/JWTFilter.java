@@ -31,6 +31,7 @@ import org.springframework.security.web.authentication.WebAuthenticationDetailsS
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 import java.io.IOException;
 import java.util.Date;
@@ -81,7 +82,8 @@ public class JWTFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return "POST".equals(request.getMethod()) && (request.getContextPath() + "/token/identity").equals(request.getRequestURI());
+        return "POST".equals(request.getMethod())
+            && "/token/identity".equals(UrlPathHelper.defaultInstance.getPathWithinApplication(request));
     }
 
     /**
