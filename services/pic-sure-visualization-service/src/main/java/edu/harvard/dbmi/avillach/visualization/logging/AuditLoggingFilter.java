@@ -1,6 +1,8 @@
 package edu.harvard.dbmi.avillach.visualization.logging;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
+import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AbstractAuditLoggingFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -120,5 +122,18 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
             return headerValue;
         }
         return UUID.randomUUID().toString();
+    }
+
+    /**
+     * Trusts the token when the gateway validated it, which it reports as an {@code authorized} access type.
+     *
+     * @param request the request being served
+     * @return {@link AuditIdentity#VERIFIED} for an {@code authorized} access type, else {@link AuditIdentity#UNVERIFIED}
+     */
+    @Override
+    protected AuditIdentity auditIdentity(HttpServletRequest request) {
+        return GatewayUserResolver.ACCESS_TYPE_AUTHORIZED.equals(request.getHeader(GatewayUserResolver.HEADER_ACCESS_TYPE))
+            ? AuditIdentity.VERIFIED
+            : AuditIdentity.UNVERIFIED;
     }
 }

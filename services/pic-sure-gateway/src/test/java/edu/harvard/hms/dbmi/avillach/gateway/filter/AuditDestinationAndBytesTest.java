@@ -113,8 +113,8 @@ class AuditDestinationAndBytesTest {
      */
     private RequestInfo emittedRequest(String path) {
         ArgumentCaptor<LoggingEvent> emitted = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient, timeout(5000)).send(argThat(event -> path.equals(event.getRequest().getUrl())), any(), any());
-        verify(loggingClient, atLeastOnce()).send(emitted.capture(), any(), any());
+        verify(loggingClient, timeout(5000)).send(argThat(event -> path.equals(event.getRequest().getUrl())), any(), any(), any());
+        verify(loggingClient, atLeastOnce()).send(emitted.capture(), any(), any(), any());
         return emitted.getAllValues().stream().map(LoggingEvent::getRequest).filter(info -> path.equals(info.getUrl())).findFirst()
             .orElseThrow();
     }

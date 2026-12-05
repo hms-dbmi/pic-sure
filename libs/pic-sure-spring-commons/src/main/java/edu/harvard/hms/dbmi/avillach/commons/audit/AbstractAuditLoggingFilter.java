@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
@@ -197,13 +198,14 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Returns the {@code Authorization} value passed to the client with the event, which the logging service reads user claims from.
+     * Returns this service's verdict on the request's {@code Authorization} value, which is sent with the event so the logging service
+     * knows whether to trust the claims it reads from the token. Called after the chain, so authentication the chain performed can be read.
      *
      * @param request the request being served
-     * @return the {@code Authorization} header by default, or null when none was sent, so the event is sent without one
+     * @return {@link AuditIdentity#UNVERIFIED} by default; {@link AuditIdentity#WITHHELD} sends the event without the token
      */
-    protected String authorization(HttpServletRequest request) {
-        return request.getHeader("Authorization");
+    protected AuditIdentity auditIdentity(HttpServletRequest request) {
+        return AuditIdentity.UNVERIFIED;
     }
 
     /**
@@ -265,9 +267,10 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
         }
         LoggingEvent event = eventBuilder.build();
 
-        String authHeader = authorization(request);
+        AuditIdentity identity = auditIdentity(request);
+        String authHeader = identity == AuditIdentity.WITHHELD ? null : request.getHeader("Authorization");
         if (authHeader != null || requestId != null) {
-            client.send(event, authHeader, requestId);
+            client.send(event, authHeader, requestId, identity);
         } else {
             client.send(event);
         }

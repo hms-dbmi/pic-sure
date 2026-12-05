@@ -20,6 +20,7 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import jakarta.servlet.FilterChain;
@@ -137,7 +138,7 @@ class AuditLoggingFilterTest {
         subclass.doFilter(request, response, new MockFilterChain());
 
         verify(client, never()).send(any(LoggingEvent.class));
-        verify(client, never()).send(any(LoggingEvent.class), any(), any());
+        verify(client, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     @Test
@@ -446,7 +447,7 @@ class AuditLoggingFilterTest {
         LoggingClient client = mock(LoggingClient.class);
         when(client.isEnabled()).thenReturn(true);
         AuditLoggingFilter filter = new AuditLoggingFilter(
-            client, routes, new AuditContext(), List.of(), null, null, null, authorization -> true, request -> "198.51.100.1"
+            client, routes, new AuditContext(), List.of(), null, null, null, request -> AuditIdentity.UNVERIFIED, request -> "198.51.100.1"
         );
 
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
@@ -471,7 +472,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         verify(client, never()).send(any(LoggingEvent.class));
-        verify(client, never()).send(any(LoggingEvent.class), any(), any());
+        verify(client, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     private final AuditRouteTable routedPaths = new AuditRouteTable(
@@ -532,16 +533,15 @@ class AuditLoggingFilterTest {
 
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
-        verify(client).send(any(LoggingEvent.class), eq("Bearer some.jwt.token"), eq("req-1"));
+        verify(client).send(any(LoggingEvent.class), eq("Bearer some.jwt.token"), eq("req-1"), eq(AuditIdentity.UNVERIFIED));
     }
 
     @Test
-    void anAuthorizationTheForwardPredicateRejectsIsNotSentButTheRequestIdStillIs() throws Exception {
+    void withheldAuthorizationIsNotSentButTheRequestIdStillIs() throws Exception {
         LoggingClient client = mock(LoggingClient.class);
         when(client.isEnabled()).thenReturn(true);
-        AuditLoggingFilter filter = new AuditLoggingFilter(
-            client, routes, new AuditContext(), List.of(), null, null, null, authorization -> !authorization.contains("secret")
-        );
+        AuditLoggingFilter filter =
+            new AuditLoggingFilter(client, routes, new AuditContext(), List.of(), null, null, null, request -> AuditIdentity.WITHHELD);
 
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
         request.addHeader("Authorization", "Bearer secret-key");
@@ -549,6 +549,23 @@ class AuditLoggingFilterTest {
 
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
-        verify(client).send(any(LoggingEvent.class), isNull(), eq("req-1"));
+        verify(client).send(any(LoggingEvent.class), isNull(), eq("req-1"), eq(AuditIdentity.WITHHELD));
     }
+
+    @Test
+    void identityIsResolvedAfterTheRequestCompletes() throws Exception {
+        LoggingClient client = mock(LoggingClient.class);
+        when(client.isEnabled()).thenReturn(true);
+        AuditLoggingFilter filter = new AuditLoggingFilter(
+            client, routes, new AuditContext(), List.of(), null, null, null,
+            request -> Boolean.TRUE.equals(request.getAttribute("authenticated")) ? AuditIdentity.VERIFIED : AuditIdentity.UNVERIFIED
+        );
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/query/sync");
+        request.addHeader("Authorization", "Bearer user-token");
+
+        filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> req.setAttribute("authenticated", true));
+
+        verify(client).send(any(LoggingEvent.class), eq("Bearer user-token"), isNull(), eq(AuditIdentity.VERIFIED));
+    }
+
 }

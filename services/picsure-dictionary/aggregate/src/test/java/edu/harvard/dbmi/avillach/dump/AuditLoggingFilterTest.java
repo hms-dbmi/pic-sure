@@ -1,5 +1,7 @@
 package edu.harvard.dbmi.avillach.dump;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -99,4 +101,18 @@ class AuditLoggingFilterTest {
 
         assertThrows(ServletException.class, () -> filter.doFilter(mockRequest(), new MockHttpServletResponse(), failing));
     }
+
+    @Test
+    void dumpTokensAreUnverifiedEvenWithIdentityHeaders() throws Exception {
+        MockHttpServletRequest request = mockRequest();
+        request.addHeader("Authorization", "Bearer user-token");
+        request.addHeader("X-Request-Id", "request-identity");
+        request.addHeader("X-Picsure-Access-Type", "authorized");
+        request.addHeader("X-Audit-Identity", "verified");
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(loggingClient).send(any(LoggingEvent.class), eq("Bearer user-token"), eq("request-identity"), eq(AuditIdentity.UNVERIFIED));
+    }
+
 }

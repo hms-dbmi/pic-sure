@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.AbstractProcessor;
@@ -110,7 +111,7 @@ class AuditMockMvcTest {
     }
 
     @Test
-    void bearerTokenIsPassedThrough() throws Exception {
+    void bearerTokenIsWithheld() throws Exception {
         when(loggingClient.isEnabled()).thenReturn(true);
 
         mockMvc.perform(
@@ -122,9 +123,9 @@ class AuditMockMvcTest {
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
         ArgumentCaptor<String> authCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> reqIdCaptor = ArgumentCaptor.forClass(String.class);
-        verify(loggingClient, atLeastOnce()).send(eventCaptor.capture(), authCaptor.capture(), reqIdCaptor.capture());
+        verify(loggingClient, atLeastOnce()).send(eventCaptor.capture(), authCaptor.capture(), reqIdCaptor.capture(), eq(AuditIdentity.WITHHELD));
 
-        assertEquals("Bearer mytoken", authCaptor.getValue());
+        assertNull(authCaptor.getValue());
         assertEquals("req-99", reqIdCaptor.getValue());
     }
 
