@@ -17,22 +17,16 @@ import java.util.Map;
 @RestController
 public class AuditController {
 
-    private static final int MAX_METADATA_KEYS = 50;
-    private static final int MAX_ERROR_KEYS = 20;
     private static final int MAX_NESTING_DEPTH = 10;
-    private static final int MAX_STRING_LENGTH = 10_240;
 
     /**
      * Hardened mapper for parsing /audit bodies. Deliberately NOT a Spring bean: an ObjectMapper bean trips
      * JacksonAutoConfiguration's @ConditionalOnMissingBean and would replace Boot's auto-configured mapper (JavaTimeModule and all) for
      * every response in the context. StreamReadConstraints govern reading only, and this is the service's sole hand-rolled Jackson read
-     * path.
+     * path. String length is left to RequestSizeLimitFilter's 1 MB cap; AuditLogService truncates long values instead of rejecting them.
      */
     private static final ObjectMapper AUDIT_MAPPER = new ObjectMapper(
-        JsonFactory.builder()
-            .streamReadConstraints(
-                StreamReadConstraints.builder().maxNestingDepth(MAX_NESTING_DEPTH).maxStringLength(MAX_STRING_LENGTH).build()
-            ).build()
+        JsonFactory.builder().streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(MAX_NESTING_DEPTH).build()).build()
     );
 
     private final AuditLogService auditLogService;
@@ -46,7 +40,8 @@ public class AuditController {
     @PostMapping("/audit")
     public ResponseEntity<Map<String, String>> audit(
         @RequestBody String body, @RequestHeader(value = "Authorization", required = false) String authorizationHeader,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestIdHeader
+        @RequestHeader(value = "X-Request-Id", required = false) String requestIdHeader,
+        @RequestHeader(value = "X-Audit-Identity", required = false) String auditIdentityHeader
     ) {
         AuditEvent event;
         try {
@@ -54,18 +49,11 @@ public class AuditController {
         } catch (Exception e) {
             throw new BadRequestException("Invalid JSON: " + e.getMessage());
         }
-
-        if (event.metadata() != null && event.metadata().size() > MAX_METADATA_KEYS) {
-            throw new BadRequestException("metadata must not exceed " + MAX_METADATA_KEYS + " keys");
-        }
-        if (event.error() != null && event.error().size() > MAX_ERROR_KEYS) {
-            throw new BadRequestException("error must not exceed " + MAX_ERROR_KEYS + " keys");
-        }
-        if (event.eventType() == null || event.eventType().isBlank()) {
-            throw new BadRequestException("event_type is required");
+        if (event == null) {
+            throw new BadRequestException("Invalid JSON: expected an object");
         }
 
-        auditLogService.logEvent(event, authorizationHeader, requestIdHeader);
+        auditLogService.logEvent(event, authorizationHeader, requestIdHeader, auditIdentityHeader);
 
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("status", "accepted"));
     }

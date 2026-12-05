@@ -1,6 +1,13 @@
 package edu.harvard.dbmi.avillach.logging.web;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import edu.harvard.dbmi.avillach.logging.TestJwtBuilder;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -17,6 +24,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -33,6 +41,24 @@ class AuditControllerTest {
 
     @LocalServerPort
     private int port;
+
+    private final ListAppender<ILoggingEvent> auditLines = new ListAppender<>();
+
+    @BeforeEach
+    void captureAuditLines() {
+        auditLines.start();
+        ((Logger) LoggerFactory.getLogger("AUDIT")).addAppender(auditLines);
+    }
+
+    @AfterEach
+    void stopCapturing() {
+        ((Logger) LoggerFactory.getLogger("AUDIT")).detachAppender(auditLines);
+    }
+
+    private String soleAuditLine() {
+        assertThat(auditLines.list).hasSize(1);
+        return auditLines.list.get(0).getFormattedMessage();
+    }
 
     private ResponseEntity<String> postAudit(String body, String apiKey) {
         HttpHeaders headers = new HttpHeaders();
@@ -86,13 +112,35 @@ class AuditControllerTest {
     }
 
     @Test
-    void missingEventTypeReturns400() {
-        assertThat(postAudit("{\"action\":\"execute\"}", API_KEY).getStatusCode().value()).isEqualTo(400);
+    void missingEventTypeIsAccepted() {
+        assertThat(postAudit("{\"action\":\"execute\"}", API_KEY).getStatusCode().value()).isEqualTo(202);
+        assertThat(soleAuditLine()).contains("event_type=UNKNOWN");
     }
 
     @Test
-    void blankEventTypeReturns400() {
-        assertThat(postAudit("{\"event_type\":\"   \"}", API_KEY).getStatusCode().value()).isEqualTo(400);
+    void blankEventTypeIsAccepted() {
+        assertThat(postAudit("{\"event_type\":\"   \"}", API_KEY).getStatusCode().value()).isEqualTo(202);
+    }
+
+    @Test
+    void jsonNullReturns400() {
+        assertThat(postAudit("null", API_KEY).getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void jsonArrayReturns400() {
+        assertThat(postAudit("[]", API_KEY).getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void auditIdentityHeaderReachesTheService() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-API-Key", API_KEY);
+        headers.set("X-Audit-Identity", "rejected");
+        headers.setBearerAuth(TestJwtBuilder.buildToken(Map.of("sub", "user123")));
+        rest.exchange("/audit", HttpMethod.POST, new HttpEntity<>("{\"event_type\":\"TEST\"}", headers), String.class);
+
+        assertThat(soleAuditLine()).contains("identity_status=rejected").doesNotContain("user123");
     }
 
     @Test
@@ -126,15 +174,17 @@ class AuditControllerTest {
     }
 
     @Test
-    void stringLongerThan10KbReturns400() {
-        String json = "{\"event_type\":\"TEST\",\"action\":\"" + "x".repeat(11_000) + "\"}";
+    void stringLongerThan10KbIsAccepted() {
+        String json = "{\"event_type\":\"TEST\",\"metadata\":{\"k\":\"" + "x".repeat(11_000) + "\"}}";
 
-        assertThat(postAudit(json, API_KEY).getStatusCode().value()).isEqualTo(400);
+        assertThat(postAudit(json, API_KEY).getStatusCode().value()).isEqualTo(202);
+        assertThat(soleAuditLine()).contains("invalid_fields=[metadata]");
     }
 
     @Test
-    void metadataOver50KeysReturns400() {
-        assertThat(postAudit("{\"event_type\":\"TEST\",\"metadata\":" + jsonMap(51) + "}", API_KEY).getStatusCode().value()).isEqualTo(400);
+    void metadataOver50KeysIsAccepted() {
+        assertThat(postAudit("{\"event_type\":\"TEST\",\"metadata\":" + jsonMap(51) + "}", API_KEY).getStatusCode().value()).isEqualTo(202);
+        assertThat(soleAuditLine()).contains("invalid_fields=[metadata]").doesNotContain("key51");
     }
 
     @Test
@@ -143,8 +193,9 @@ class AuditControllerTest {
     }
 
     @Test
-    void errorOver20KeysReturns400() {
-        assertThat(postAudit("{\"event_type\":\"TEST\",\"error\":" + jsonMap(21) + "}", API_KEY).getStatusCode().value()).isEqualTo(400);
+    void errorOver20KeysIsAccepted() {
+        assertThat(postAudit("{\"event_type\":\"TEST\",\"error\":" + jsonMap(21) + "}", API_KEY).getStatusCode().value()).isEqualTo(202);
+        assertThat(soleAuditLine()).contains("invalid_fields=[error]");
     }
 
     @Test
