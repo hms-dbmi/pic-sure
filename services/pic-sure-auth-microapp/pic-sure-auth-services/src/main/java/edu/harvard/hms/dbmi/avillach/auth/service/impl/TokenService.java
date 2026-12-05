@@ -12,6 +12,7 @@ import edu.harvard.hms.dbmi.avillach.auth.repository.UserRepository;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authorization.AuthorizationService;
 import edu.harvard.hms.dbmi.avillach.auth.utils.AuthNaming;
 import edu.harvard.hms.dbmi.avillach.auth.utils.JWTUtil;
+import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenIdentityResponse;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import org.slf4j.Logger;
@@ -285,4 +286,15 @@ public class TokenService {
         return new ValidRefreshToken(refreshedToken, ZonedDateTime.ofInstant(expirationDate.toInstant(), ZoneOffset.UTC).toString());
     }
 
+    /**
+     * Checks a token's signature only, so an expired token still names its subject.
+     *
+     * @return the signed subject and whether the token has expired, or an unverified verdict when the signature does not check out
+     */
+    public TokenIdentityResponse verifyIdentity(String token) {
+        return jwtUtil.parseTokenAllowingExpiration(token).map(claims -> {
+            Date expiration = claims.getExpiration();
+            return new TokenIdentityResponse(true, expiration != null && !expiration.after(new Date()), claims.getSubject());
+        }).orElseGet(() -> new TokenIdentityResponse(false, false, null));
+    }
 }

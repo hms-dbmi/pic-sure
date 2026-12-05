@@ -1,0 +1,123 @@
+package edu.harvard.hms.dbmi.avillach.auth.rest;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.harvard.dbmi.avillach.logging.LoggingClient;
+import edu.harvard.hms.dbmi.avillach.auth.service.impl.CustomUserDetailService;
+import edu.harvard.hms.dbmi.avillach.auth.service.impl.SessionService;
+import edu.harvard.hms.dbmi.avillach.auth.utils.AuthNaming;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+/** POST /token/identity through the real filter chain, with no Authorization header. */
+@SpringBootTest(
+    properties = {"spring.datasource.url=jdbc:h2:mem:psama-identity;MODE=MySQL;DB_CLOSE_DELAY=-1;NON_KEYWORDS=USER,VALUE,KEY",
+        "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa", "spring.datasource.password=",
+        "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect", "spring.jpa.hibernate.ddl-auto=create-drop",
+        "application.client.secret=identity-test-secret-long-enough-for-hmac-sha-256", "application.client.secret.base64=false",
+        "management.endpoints.web.exposure.include=none"}
+)
+@AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
+class TokenIdentityTest {
+    private static final String SECRET = "identity-test-secret-long-enough-for-hmac-sha-256";
+    private static final String OTHER_SECRET = "different-test-secret-long-enough-for-hmac-sha-256";
+    private static final String SUBJECT = "identity-test-subject";
+    private static final String UNVERIFIED = "{\"verified\":false,\"expired\":false,\"sub\":null}";
+
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private ObjectMapper mapper;
+    @MockitoBean
+    private LoggingClient loggingClient;
+    @MockitoBean
+    private CustomUserDetailService users;
+    @MockitoBean
+    private SessionService sessions;
+
+    @AfterEach
+    void neverLooksUpUsersOrSessions() {
+        verifyNoInteractions(users, sessions);
+    }
+
+    @Test
+    void verifiesACurrentToken() throws Exception {
+        check(signed(SECRET, SUBJECT, 60_000)).andExpect(status().isOk()).andExpect(content().json(verdict(false, SUBJECT), true));
+    }
+
+    @Test
+    void verifiesAnExpiredTokenAndSaysItExpired() throws Exception {
+        check(signed(SECRET, SUBJECT, -86_400_000)).andExpect(status().isOk()).andExpect(content().json(verdict(true, SUBJECT), true));
+    }
+
+    @Test
+    void returnsALongTermTokensSubjectUnchanged() throws Exception {
+        String subject = AuthNaming.LONG_TERM_TOKEN_PREFIX + "|" + SUBJECT;
+        check(signed(SECRET, subject, 60_000)).andExpect(status().isOk()).andExpect(content().json(verdict(false, subject), true));
+    }
+
+    @Test
+    void doesNotVerifyATokenItDidNotSign(CapturedOutput output) throws Exception {
+        String garbage = "identity-test-garbage";
+        List<String> tokens = List.of(
+            signed(OTHER_SECRET, SUBJECT, 60_000), signed(OTHER_SECRET, SUBJECT, -60_000), Jwts.builder().subject(SUBJECT).compact(),
+            Jwts.builder().content("{\"exp\":\"not-a-date\"}").signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)))
+                .compact(),
+            garbage, " "
+        );
+        for (String token : tokens) {
+            check(token).andExpect(status().isOk()).andExpect(content().json(UNVERIFIED, true));
+        }
+        assertThat(output.getAll()).doesNotContain(garbage);
+    }
+
+    @Test
+    void doesNotVerifyAMissingToken() throws Exception {
+        send("{}").andExpect(status().isOk()).andExpect(content().json(UNVERIFIED, true));
+    }
+
+    @Test
+    void answers400ForABodyThatIsNotJson() throws Exception {
+        send("{").andExpect(status().isBadRequest());
+    }
+
+    private ResultActions check(String token) throws Exception {
+        return send(mapper.writeValueAsString(Map.of("token", token)));
+    }
+
+    private ResultActions send(String body) throws Exception {
+        return mockMvc.perform(post("/auth/token/identity").contextPath("/auth").contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private String verdict(boolean expired, String subject) throws Exception {
+        return mapper.writeValueAsString(Map.of("verified", true, "expired", expired, "sub", subject));
+    }
+
+    private static String signed(String secret, String subject, long ttl) {
+        return Jwts.builder().subject(subject).expiration(new Date(System.currentTimeMillis() + ttl))
+            .signWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))).compact();
+    }
+}
