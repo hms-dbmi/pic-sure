@@ -7,12 +7,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Checks the fields of one audit event. A value that fails its check is replaced or dropped and the event is still written: senders pass
  * through client-controlled headers, so one bad value must not cost the whole event. Each failure records the output field name in
- * {@code invalid_fields} and, for scalar values, the original (truncated) in {@code invalid_values}.
+ * {@code invalid_fields} and, for scalar values, the original (truncated) in {@code invalid_values}, with the characters free-text cleaning
+ * strips written as backslash-u escapes so the original can't reintroduce them. Null or blank optional values count as absent and are not
+ * flagged.
  *
  * <p>Not thread-safe: create one per event.
  */
@@ -51,7 +54,6 @@ final class EventSanitizer {
         return value;
     }
 
-    /** Returns the value if it matches, otherwise null. Null or blank input is treated as absent and not flagged. */
     String matching(String field, String value, Pattern pattern) {
         if (isAbsent(value)) {
             return null;
@@ -119,7 +121,7 @@ final class EventSanitizer {
     void flag(String field, String original) {
         invalidFields.add(field);
         if (original != null) {
-            invalidValues.putIfAbsent(field, truncate(original, MAX_INVALID_VALUE_LENGTH));
+            invalidValues.putIfAbsent(field, escapeUnsafe(truncate(original, MAX_INVALID_VALUE_LENGTH)));
         }
     }
 
@@ -130,6 +132,10 @@ final class EventSanitizer {
         if (!invalidValues.isEmpty()) {
             fields.put("invalid_values", invalidValues);
         }
+    }
+
+    private static String escapeUnsafe(String value) {
+        return UNSAFE_TEXT.matcher(value).replaceAll(m -> Matcher.quoteReplacement("\\u%04X".formatted((int) m.group().charAt(0))));
     }
 
     private static String truncate(String value, int maxLength) {
