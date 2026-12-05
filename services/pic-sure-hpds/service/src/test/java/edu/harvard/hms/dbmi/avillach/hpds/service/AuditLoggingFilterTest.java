@@ -351,7 +351,7 @@ class AuditLoggingFilterTest {
     // ---- Service credentials are withheld from audit events ----
 
     @Test
-    void testAuthorizationHeaderPresentCallsSendWithAuthAndRequestId() throws Exception {
+    void testAuthorizationIsWithheldWhileRequestIdIsForwarded() throws Exception {
         MockHttpServletRequest request = mockRequest("/PIC-SURE/query", "POST");
         request.addHeader("Authorization", "Bearer token123");
         request.addHeader("X-Request-Id", "req-456");
@@ -375,7 +375,7 @@ class AuditLoggingFilterTest {
 
         ArgumentCaptor<LoggingEvent> captor = ArgumentCaptor.forClass(LoggingEvent.class);
         verify(loggingClient).send(captor.capture());
-        verify(loggingClient, never()).send(any(LoggingEvent.class), anyString(), anyString(), eq(AuditIdentity.WITHHELD));
+        verify(loggingClient, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     // ---- Disabled logging client ----
@@ -391,7 +391,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         verify(loggingClient, never()).send(any(LoggingEvent.class));
-        verify(loggingClient, never()).send(any(LoggingEvent.class), anyString(), anyString(), eq(AuditIdentity.WITHHELD));
+        verify(loggingClient, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     // ---- AuditAttributes metadata merge ----
@@ -459,7 +459,6 @@ class AuditLoggingFilterTest {
         assertNotNull(event.getRequest().getDuration());
     }
 
-
     @Test
     void serviceTokenWithoutRequestIdIsAlsoWithheld() throws Exception {
         MockHttpServletRequest request = mockRequest("/PIC-SURE/query", "POST");
@@ -469,7 +468,6 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
         verify(loggingClient).send(any(LoggingEvent.class));
-
     }
 
 }
