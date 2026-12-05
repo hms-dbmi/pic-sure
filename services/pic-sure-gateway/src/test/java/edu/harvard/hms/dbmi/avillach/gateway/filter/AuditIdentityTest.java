@@ -39,12 +39,15 @@ class AuditIdentityTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true,false,200,VERIFIED", "false,false,401,UNVERIFIED", "true,true,200,UNVERIFIED"})
+    @CsvSource({"true,false,200,VERIFIED", "false,false,401,UNVERIFIED", "false,false,403,UNVERIFIED", "true,true,200,UNVERIFIED"})
     void verdictFollowsIntrospectionRatherThanInboundHeaders(boolean active, boolean publicRoute, int status, AuditIdentity identity)
         throws Exception {
         PsamaClient psama = mock(PsamaClient.class);
-        when(psama.introspect(anyString(), anyMap()))
-            .thenReturn(new IntrospectionResponse(active, "user-id", "subject", null, null, List.of(), false, null, null));
+        when(psama.introspect(anyString(), anyMap())).thenReturn(
+            new IntrospectionResponse(
+                active, "user-id", "subject", null, null, List.of(), false, null, status == 403 ? "Access denied" : null
+            )
+        );
         PsamaIntrospectionFilter introspection = new PsamaIntrospectionFilter(
             psama, audit,
             new PublicEndpointPolicy(
