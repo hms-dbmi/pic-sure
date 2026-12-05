@@ -216,7 +216,7 @@ The service decodes JWTs from the `Authorization: Bearer <token>` header but **d
 | absent, any other `client_type` | top-level user fields (senders that predate the header) | `true` if the token decodes | omitted |
 | any other value | as `unverified`; `identity_status` is added to `invalid_fields` | `false` | `unverified` |
 
-The frontend's log proxy sends all five values; backend services send `verified` for authenticated requests and `unverified` otherwise.
+The frontend's log proxy sends all five values. Backend services send `verified` for authenticated requests and `unverified` otherwise; when a service withholds the token (HPDS, and requests made with an open-access key), it sends neither the token nor the header.
 
 The header-absent `client_type=frontend` rule only labels events from an older frontend honestly. `client_type` comes from the event body, so it protects nothing if the frontend proxy passes the browser's body through; only a proxy that sets `client_type` and `X-Audit-Identity` itself does.
 
