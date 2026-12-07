@@ -169,7 +169,7 @@ class QueryPersistenceCommittedTest {
             )
         );
 
-        ConcurrentSaveAssertions.assertTheSecondRunStands(firstRun, service.get(picsureId), runsOf(picsureId));
+        ConcurrentSaveAssertions.assertTheSecondRunStands(firstRun, ONE_STUDY, service.get(picsureId), runsOf(picsureId));
         assertThat(savedWhileTheUpdateWasHeld).isFalse();
     }
 
@@ -181,13 +181,13 @@ class QueryPersistenceCommittedTest {
         service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs0.c1")), "FIRST_SUBMIT"));
 
         for (int round = 1; round <= RESAVE_ROUNDS; round++) {
-            List<SaveOutcome> outcomes = RacingResaves.run(
-                repo, runRepo, generalQueryRepo, transactionManager, stopped, owned(picsureId, owner, TWO_STUDIES, "CONSENT_CHANGE"),
-                owned(picsureId, owner, ONE_STUDY, "CONSENT_CHANGE")
-            );
+            List<SaveQueryRequest> requests =
+                List.of(owned(picsureId, owner, TWO_STUDIES, "CONSENT_CHANGE"), owned(picsureId, owner, ONE_STUDY, "CONSENT_CHANGE"));
+            List<SaveOutcome> outcomes =
+                RacingResaves.run(repo, runRepo, generalQueryRepo, transactionManager, stopped, requests.get(0), requests.get(1));
 
             ConcurrentSaveAssertions.assertRunsAreOrdered(
-                round, outcomes, service.get(picsureId), runsOf(picsureId),
+                round, requests, outcomes, service.get(picsureId), runsOf(picsureId),
                 runRepo.findFirstByQueryUuidOrderBySubmittedAtDesc(picsureId).orElseThrow()
             );
         }
@@ -463,7 +463,7 @@ class QueryPersistenceCommittedTest {
         assertThatThrownBy(() -> alwaysLosing.save(variant(picsureId, UUID.randomUUID(), UUID.randomUUID(), false, "COUNT")))
             .isInstanceOf(CannotAcquireLockException.class);
 
-        assertThat(generalQueryInserts).hasValue(QueryPersistenceService.INSERT_ATTEMPTS);
+        assertThat(generalQueryInserts).hasValue(3);
         assertThat(repo.findById(picsureId)).isEmpty();
         assertThat(runRepo.count()).isZero();
         assertThat(generalQueryRepo.count()).isZero();
