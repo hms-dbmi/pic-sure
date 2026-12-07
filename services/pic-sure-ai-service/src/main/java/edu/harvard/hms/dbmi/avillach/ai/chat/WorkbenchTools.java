@@ -128,11 +128,20 @@ class WorkbenchTools {
         this.closer = closer;
     }
 
-    /** Queued closes are best effort at shutdown: the threads are daemons, and a session left behind is reclaimed by the idle expiry. */
+    /**
+     * Closes every session, so switching the workbench off (a restart) leaves no patient data on disk. Queued closes of dropped owners are
+     * best effort: the threads are daemons, and the sessions they would have closed are covered by closeAll and, after a crash, the idle
+     * expiry.
+     */
     @PreDestroy
     void shutdown() {
         if (closer instanceof ExecutorService service) {
             service.shutdown();
+        }
+        try {
+            workbench.closeAll();
+        } catch (RuntimeException e) {
+            log.warn("Workbench closeAll failed: {}", ErrorSummary.of(e));
         }
     }
 

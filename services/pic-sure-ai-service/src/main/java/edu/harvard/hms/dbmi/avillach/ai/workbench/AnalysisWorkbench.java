@@ -58,4 +58,10 @@ public interface AnalysisWorkbench {
      * @param conversationId the conversation whose kernel is restarted
      */
     void resetKernel(String owner, String conversationId);
+
+    /**
+     * Ends every session and deletes everything they hold. Called when the service shuts down, which is how switching the workbench off (a
+     * restart) closes the sessions. A no-op when there are none, and it must not throw.
+     */
+    void closeAll();
 }
