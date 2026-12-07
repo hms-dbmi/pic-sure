@@ -41,16 +41,30 @@ public record ChatResponse(
         description = "Plain text for the researcher about the service itself, not the dictionary: for example that this conversation's "
             + "earlier messages were dropped to make room. Absent when there is nothing to tell.",
         example = "Your earlier messages in this conversation were cleared, so this message starts a new conversation."
-    ) String notice
+    ) String notice,
+    @Schema(
+        description = "Workbench turns only: an opaque reference for each view (table or figure) the turn's code produced, in order, for the "
+            + "browser to fetch. Never the view's content. Absent outside the workbench or when the turn showed nothing.",
+        example = "[\"view-1\"]"
+    ) List<String> views
 ) {
 
+    public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search, String notice) {
+        this(response, query, facets, search, notice, null);
+    }
+
     public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search) {
-        this(response, query, facets, search, null);
+        this(response, query, facets, search, null, null);
     }
 
     /** @return this response carrying the notice */
     public ChatResponse withNotice(String notice) {
-        return new ChatResponse(response, query, facets, search, notice);
+        return new ChatResponse(response, query, facets, search, notice, views);
+    }
+
+    /** @return this response carrying the view references; an empty list is left out */
+    public ChatResponse withViews(List<String> views) {
+        return new ChatResponse(response, query, facets, search, notice, views == null || views.isEmpty() ? null : List.copyOf(views));
     }
 
     /**
