@@ -256,7 +256,7 @@ class ToolUseLoopService implements ChatOrchestrator {
         int maxFilters = proposeQueryTool.maxFilters();
         String message =
             CurrentState.appendedTo(request, currentQuery, EarlierTurns.removedByHand(earlier, currentQuery, maxFilters), maxFilters);
-        log.debug("Message as the model sees it (earlierTurns={}): {}", earlier.size(), message);
+        log.debug("Message as the model sees it (earlierTurns={}): {}", earlier.size(), LogSanitizer.clean(message));
         history.add(new UserEntry(message));
         TurnState state = new TurnState(currentQuery);
         state.removedByHand = EarlierTurns.removedPathsByHand(earlier, currentQuery, maxFilters);
@@ -344,7 +344,8 @@ class ToolUseLoopService implements ChatOrchestrator {
         }
         log.info(
             "Chat turn: outcome={} stop={} proposed=[{}] earlierTurns={} userId={} {}", fallback ? "fallback" : "answered",
-            stop.name().toLowerCase(Locale.ROOT), String.join(", ", proposed), earlier.size(), caller.userId(), stats.summary()
+            stop.name().toLowerCase(Locale.ROOT), LogSanitizer.clean(String.join(", ", proposed)), earlier.size(),
+            LogSanitizer.clean(caller.userId()), LogSanitizer.clean(stats.summary())
         );
         return evicted.map(why -> response.withNotice(noticeFor(why))).orElse(response);
     }
@@ -356,8 +357,8 @@ class ToolUseLoopService implements ChatOrchestrator {
     /** 5xx is this service or a dependency failing; anything else is a request this turn could not serve. */
     private static void logFailedTurn(CallerContext caller, TurnStats stats, HttpStatus status, String errorType, Throwable error) {
         log.atLevel(status.is5xxServerError() ? Level.ERROR : Level.WARN).log(
-            "Chat turn: outcome=error status={} errorType={} userId={} {} error={}", status.value(), errorType, caller.userId(),
-            stats.summary(), ErrorSummary.of(error)
+            "Chat turn: outcome=error status={} errorType={} userId={} {} error={}", status.value(), errorType,
+            LogSanitizer.clean(caller.userId()), LogSanitizer.clean(stats.summary()), LogSanitizer.clean(ErrorSummary.of(error))
         );
     }
 
@@ -495,7 +496,7 @@ class ToolUseLoopService implements ChatOrchestrator {
         log.info(
             "Model call: n={} durationMs={} done={} toolCalls={} textChars={} inputTokens={} outputTokens={}", stats.modelCalls,
             (System.nanoTime() - start) / 1_000_000, result.done(),
-            result.hasToolCalls() ? result.toolCalls().stream().map(RequestedToolCall::name).toList() : List.of(),
+            LogSanitizer.clean(result.hasToolCalls() ? result.toolCalls().stream().map(RequestedToolCall::name).toList() : List.of()),
             result.text() == null ? 0 : result.text().length(), result.inputTokens(), result.outputTokens()
         );
         log.debug("Model call #{} text: {}", stats.modelCalls, LogSanitizer.clean(result.text()));
@@ -534,8 +535,8 @@ class ToolUseLoopService implements ChatOrchestrator {
             }
             stats.addToolCall(call.name(), result);
             log.info(
-                "Tool call: name={} id={} durationMs={} error={} chars={}", call.name(), call.id(), (System.nanoTime() - start) / 1_000_000,
-                result.error(), result.content() == null ? 0 : result.content().length()
+                "Tool call: name={} id={} durationMs={} error={} chars={}", LogSanitizer.clean(call.name()), LogSanitizer.clean(call.id()),
+                (System.nanoTime() - start) / 1_000_000, result.error(), result.content() == null ? 0 : result.content().length()
             );
             log.debug(
                 "Tool result content: name={} id={} {}", LogSanitizer.clean(call.name()), LogSanitizer.clean(call.id()),
@@ -553,7 +554,7 @@ class ToolUseLoopService implements ChatOrchestrator {
         int failures = state.failureCounts.merge(call.name() + "\n" + result.content(), 1, Integer::sum);
         if (failures >= MAX_REPEATED_FAILURES) {
             state.toolsStopped = true;
-            log.warn("Tool {} failed the same way {} times; stopping tool use for this turn", call.name(), failures);
+            log.warn("Tool {} failed the same way {} times; stopping tool use for this turn", LogSanitizer.clean(call.name()), failures);
             return ToolResult.failure(REPEATED_FAILURE_STOP_RESULT);
         }
         return failures > 1 ? ToolResult.failure(result.content() + REPEATED_FAILURE_NOTE) : result;
@@ -661,7 +662,10 @@ class ToolUseLoopService implements ChatOrchestrator {
             ToolResult result = toolGateway.callTool(call.name(), forwarded, caller);
             return LIST_FACETS.equals(call.name()) ? withNoCategoriesNote(result) : result;
         } catch (RuntimeException e) {
-            log.warn("Tool call failed: name={} id={} error={}", call.name(), call.id(), ErrorSummary.of(e));
+            log.warn(
+                "Tool call failed: name={} id={} error={}", LogSanitizer.clean(call.name()), LogSanitizer.clean(call.id()),
+                LogSanitizer.clean(ErrorSummary.of(e))
+            );
             return ToolResult.failure("The " + call.name() + " lookup failed: " + e.getMessage());
         }
     }

@@ -4,6 +4,7 @@ import edu.harvard.hms.dbmi.avillach.commons.audit.VerifiedCaller;
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUser;
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.commons.identity.Privileges;
+import edu.harvard.hms.dbmi.avillach.commons.request.LogSanitizer;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -62,7 +63,7 @@ public class McpAccessFilter extends OncePerRequestFilter {
         }
         log.info(
             "Refused /mcp call: needs {} or, from {}, {}; clientType={} userId={}", PRIVILEGE, AI_SERVICE_CLIENT, ASSISTANT_PRIVILEGE,
-            request.getHeader(CLIENT_TYPE_HEADER), request.getHeader(CallerHeaders.USER_ID_HEADER)
+            LogSanitizer.clean(request.getHeader(CLIENT_TYPE_HEADER)), LogSanitizer.clean(request.getHeader(CallerHeaders.USER_ID_HEADER))
         );
         response.setStatus(HttpStatus.FORBIDDEN.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);

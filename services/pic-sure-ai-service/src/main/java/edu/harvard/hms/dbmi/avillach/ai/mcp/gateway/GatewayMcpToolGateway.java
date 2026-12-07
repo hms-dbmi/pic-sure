@@ -26,6 +26,7 @@ import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolResult;
 import edu.harvard.hms.dbmi.avillach.commons.audit.VerifiedCaller;
+import edu.harvard.hms.dbmi.avillach.commons.request.LogSanitizer;
 import edu.harvard.hms.dbmi.avillach.commons.request.RequestIdFilter;
 
 /**
@@ -137,11 +138,11 @@ public class GatewayMcpToolGateway implements McpToolGateway {
             ensureInitialized(caller);
             response = post(COUNT_TOOLS.contains(name) ? countClient : restClient, rpcRequest(2, "tools/call", params), caller);
         } catch (RestClientException e) {
-            log.warn("MCP tools/call failed: tool={} error={}", name, ErrorSummary.of(e));
+            log.warn("MCP tools/call failed: tool={} error={}", LogSanitizer.clean(name), LogSanitizer.clean(ErrorSummary.of(e)));
             return ToolResult.failure(COUNT_TOOLS.contains(name) ? COUNT_UNAVAILABLE : UNAVAILABLE);
         }
         if (response == null) {
-            log.warn("MCP tools/call returned no body: tool={}", name);
+            log.warn("MCP tools/call returned no body: tool={}", LogSanitizer.clean(name));
             return ToolResult.failure(UNAVAILABLE);
         }
 
