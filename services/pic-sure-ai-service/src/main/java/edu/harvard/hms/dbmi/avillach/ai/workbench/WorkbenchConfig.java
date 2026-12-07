@@ -33,6 +33,9 @@ class WorkbenchConfig {
 
             @Override
             public void resetKernel(String owner, String conversationId) {}
+
+            @Override
+            public void closeAll() {}
         };
     }
 }
