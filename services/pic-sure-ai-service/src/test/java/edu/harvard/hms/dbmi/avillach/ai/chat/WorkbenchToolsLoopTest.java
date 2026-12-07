@@ -406,6 +406,21 @@ class WorkbenchToolsLoopTest {
     }
 
     @Test
+    void shutdownClosesEverySessionAndAFailingCloseAllDoesNotEscape() {
+        FakeWorkbench workbench = new FakeWorkbench();
+        new WorkbenchTools(workbench, JSON, 5, Duration.ofSeconds(30), 2).shutdown();
+        assertTrue(workbench.closedAll);
+
+        AnalysisWorkbench failing = new FakeWorkbench() {
+            @Override
+            public void closeAll() {
+                throw new IllegalStateException("sandbox down");
+            }
+        };
+        new WorkbenchTools(failing, JSON, 5, Duration.ofSeconds(30), 2).shutdown();
+    }
+
+    @Test
     void aFailingKernelResetIsLoggedAndDoesNotEscape() {
         AnalysisWorkbench workbench = new FakeWorkbench() {
             @Override
@@ -554,6 +569,7 @@ class WorkbenchToolsLoopTest {
         final List<String> runs = new ArrayList<>();
         final List<String> closed = new ArrayList<>();
         final List<String> kernelResets = new ArrayList<>();
+        boolean closedAll;
         final List<String> resetConversations = new ArrayList<>();
         String lastOwner;
         String lastConversation;
@@ -590,6 +606,11 @@ class WorkbenchToolsLoopTest {
         @Override
         public void close(String owner) {
             closed.add(owner);
+        }
+
+        @Override
+        public void closeAll() {
+            closedAll = true;
         }
 
         @Override
