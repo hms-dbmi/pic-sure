@@ -293,8 +293,10 @@ class QueryPersistenceMySqlTest {
             )
         );
 
-        ConcurrentSaveAssertions
-            .assertTheSecondRunStands(firstRun, service.get(picsureId), runRepository.findByQueryUuidOrderBySubmittedAtAsc(picsureId));
+        ConcurrentSaveAssertions.assertTheSecondRunStands(
+            firstRun, Map.of(CONSENTS, List.of("phs1.c1")), service.get(picsureId),
+            runRepository.findByQueryUuidOrderBySubmittedAtAsc(picsureId)
+        );
         assertThat(savedWhileTheUpdateWasHeld).isFalse();
     }
 
@@ -306,14 +308,15 @@ class QueryPersistenceMySqlTest {
         service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs0.c1")), "FIRST_SUBMIT"));
 
         for (int round = 1; round <= 10; round++) {
-            List<SaveOutcome> outcomes = RacingResaves.run(
-                queryRepository, runRepository, generalQueryRepository, transactionManager, stopped,
+            List<SaveQueryRequest> requests = List.of(
                 owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1", "phs2.c1")), "CONSENT_CHANGE"),
                 owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "CONSENT_CHANGE")
             );
+            List<SaveOutcome> outcomes = RacingResaves
+                .run(queryRepository, runRepository, generalQueryRepository, transactionManager, stopped, requests.get(0), requests.get(1));
 
             ConcurrentSaveAssertions.assertRunsAreOrdered(
-                round, outcomes, service.get(picsureId), runRepository.findByQueryUuidOrderBySubmittedAtAsc(picsureId),
+                round, requests, outcomes, service.get(picsureId), runRepository.findByQueryUuidOrderBySubmittedAtAsc(picsureId),
                 runRepository.findFirstByQueryUuidOrderBySubmittedAtDesc(picsureId).orElseThrow()
             );
         }
