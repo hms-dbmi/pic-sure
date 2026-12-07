@@ -13,8 +13,8 @@ import com.fasterxml.jackson.databind.JsonNode;
  * @param message the researcher's message as sent, without the screen state appended to it: the next request carries the screen as it is
  *        then, and that is what counts
  * @param reply the reply the researcher was sent
- * @param toolResults every successful dictionary lookup this turn, in order. Never shown to the model again; they rebuild what the guards
- *        have seen (see {@link EarlierTurns})
+ * @param toolResults every successful dictionary lookup this turn, in order, and every {@code run_code} cell that ran, with how it ended.
+ *        Never shown to the model again; they rebuild what the guards have seen (see {@link EarlierTurns})
  * @param sentQuery the query the response sent the researcher, or null if it sent none. What the service proposed, not what is on their
  *        screen, which every request still carries: it is kept only to tell the model what the researcher has since removed by hand
  */
@@ -27,7 +27,8 @@ public record ConversationTurn(String message, String reply, List<ToolOutput> to
     /**
      * @param toolName the tool that ran
      * @param argumentsJson the arguments it was called with
-     * @param content its result, after the service's own additions (such as the empty {@code list_facets} note)
+     * @param content its result, after the service's own additions (such as the empty {@code list_facets} note). For {@code run_code} only
+     *        {@code succeeded}, {@code errored} or {@code timed_out}, as the workbench reported: the cell is kept, not what it printed
      */
     public record ToolOutput(String toolName, String argumentsJson, String content) {
     }

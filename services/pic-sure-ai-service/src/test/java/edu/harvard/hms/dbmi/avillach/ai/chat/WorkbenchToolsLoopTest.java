@@ -1,0 +1,601 @@
+package edu.harvard.hms.dbmi.avillach.ai.chat;
+
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+
+import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
+import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
+import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolResult;
+import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry;
+import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.ToolResultEntry;
+import edu.harvard.hms.dbmi.avillach.ai.model.ConverseModelClient;
+import edu.harvard.hms.dbmi.avillach.ai.model.ModelTurnResult;
+import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CellResult;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.DataSchema;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ModelView;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.WorkbenchException;
+import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The code-execution tools in the chat loop, against a fake workbench. */
+class WorkbenchToolsLoopTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ChatRequest REQUEST = new ChatRequest("analyse", "conv-1", "req-1", null, null, null);
+    private static final CallerContext CALLER = new CallerContext("Bearer test-jwt", "req-1", "user-1", "authorized");
+    private static final String OWNER = CALLER.owner();
+    private static final String RUN = "{\"language\":\"python\",\"code\":\"print(df.age.mean())\"}";
+    private static final String CANARY = "CANARY-full-view-row";
+
+    @Test
+    void theToolsAreOfferedOnTheWorkbenchEndpointOnly() {
+        Harness plain = new Harness(5, doneTurn("ok"));
+        plain.loop.handle(REQUEST, CALLER);
+        assertFalse(plain.model.lastToolNames.contains("run_code"), plain.model.lastToolNames.toString());
+        assertFalse(plain.model.lastToolNames.contains("describe_data"), plain.model.lastToolNames.toString());
+        assertFalse(plain.model.lastSystemPrompt.contains("run_code"));
+
+        Harness workbench = new Harness(5, doneTurn("ok"));
+        workbench.loop.handleWorkbench(REQUEST, CALLER);
+        assertTrue(workbench.model.lastToolNames.containsAll(List.of("run_code", "describe_data", "propose_query")));
+        assertTrue(workbench.model.lastSystemPrompt.contains("run_code"));
+    }
+
+    @Test
+    void aModelThatCallsRunCodeOnThePlainEndpointAnywayIsRefusedAndNothingRuns() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("ok"));
+
+        harness.loop.handle(REQUEST, CALLER);
+
+        assertTrue(harness.workbench.runs.isEmpty());
+        assertTrue(lastToolResult(harness.model).content().startsWith("Unknown tool"));
+    }
+
+    @Test
+    void runCodeCallsTheWorkbenchOnceAndTheModelGetsTheGatedResultInTheEnvelope() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("The mean age is 54."));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(1, harness.workbench.runs.size());
+        assertEquals("print(df.age.mean())", harness.workbench.runs.get(0));
+        assertEquals(Duration.ofSeconds(30), harness.workbench.lastTimeout);
+        assertEquals(OWNER, harness.workbench.lastOwner);
+        JsonNode result = parse(lastToolResult(harness.model));
+        assertFalse(lastToolResult(harness.model).error());
+        assertEquals("cell-1", result.path("cell_id").asText());
+        assertEquals("mean 54", result.path("untrusted_sandbox_output").path("stdout").asText());
+        assertEquals("The mean age is 54.", response.response());
+    }
+
+    @Test
+    void theNewToolsAreDispatchedWithoutTheGatewayToolClass() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), toolCallTurn("describe_data", "{}"), doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.gateway.calls.isEmpty(), harness.gateway.calls.toString());
+    }
+
+    @Test
+    void aBadLanguageOrEmptyCodeIsAToolErrorAndNeverReachesTheWorkbench() {
+        for (
+            String arguments : List.of(
+                "{\"language\":\"r\",\"code\":\"x\"}", "{\"code\":\"x\"}", "{\"language\":\"python\",\"code\":\"\"}",
+                "{\"language\":\"python\",\"code\":\"  \"}", "{\"language\":\"python\"}", "{\"language\":\"python\",\"code\":5}",
+                "not json", "null", "[]", "\"print(1)\""
+            )
+        ) {
+            Harness harness = new Harness(5, toolCallTurn("run_code", arguments), doneTurn("ok"));
+
+            ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+            assertTrue(harness.workbench.runs.isEmpty(), arguments);
+            assertTrue(lastToolResult(harness.model).error(), arguments);
+            assertEquals("ok", response.response());
+        }
+    }
+
+    @Test
+    void unparseableArgumentsAreReportedAsInvalidJsonNotAsAWrongLanguage() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", "{\"language\":\"python\",\"code\":\"print(\"x\")\"}"), doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(lastToolResult(harness.model).content().contains("not valid JSON"), lastToolResult(harness.model).content());
+        assertTrue(harness.workbench.runs.isEmpty());
+    }
+
+    @Test
+    void anOpenAccessPageIsRefusedAndNothingIsOfferedOrRun() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("ok"));
+        ChatRequest open = new ChatRequest("analyse", "conv-1", "req-1", null, null, null, true);
+
+        PicsureException refused = assertThrows(PicsureException.class, () -> harness.loop.handleWorkbench(open, CALLER));
+
+        assertEquals(HttpStatus.FORBIDDEN, refused.getStatus());
+        assertTrue(harness.workbench.runs.isEmpty());
+        assertTrue(harness.model.lastToolNames.isEmpty());
+    }
+
+    @Test
+    void modelWrittenCodeThatLooksLikeAConceptPathIsNotRefusedByThePathGuard() {
+        String code = "{\"language\":\"python\",\"code\":\"df['\\\\\\\\phs000001\\\\\\\\age\\\\\\\\']\"}";
+        Harness harness = new Harness(5, toolCallTurn("run_code", code), doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(1, harness.workbench.runs.size());
+    }
+
+    @Test
+    void describeDataGivesTheModelColumnNamesAndTypes() {
+        Harness harness = new Harness(5, toolCallTurn("describe_data", "{}"), doneTurn("ok"));
+        harness.workbench.schema = new DataSchema(List.of(new DataSchema.Column("age", "int64"), new DataSchema.Column("sex", "object")));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        JsonNode columns = parse(lastToolResult(harness.model)).path("untrusted_sandbox_output").path("columns");
+        assertEquals("age", columns.get(0).path("name").asText());
+        assertEquals("int64", columns.get(0).path("type").asText());
+        assertEquals("sex", columns.get(1).path("name").asText());
+    }
+
+    @Test
+    void theSchemaTypeHasNoFieldThatCanHoldACellValue() {
+        assertEquals(List.of("columns"), Stream.of(DataSchema.class.getRecordComponents()).map(c -> c.getName()).toList());
+        assertEquals(List.of("name", "type"), Stream.of(DataSchema.Column.class.getRecordComponents()).map(c -> c.getName()).toList());
+        assertTrue(Stream.of(DataSchema.Column.class.getRecordComponents()).allMatch(c -> c.getType() == String.class));
+    }
+
+    @Test
+    void theExtraRunCodeCallGetsALimitErrorAndTheTurnFinishes() {
+        Harness harness = new Harness(
+            2, toolCallTurn("run_code", RUN), toolCallTurn("run_code", RUN), toolCallTurn("run_code", RUN), doneTurn("Here is what I have.")
+        );
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(2, harness.workbench.runs.size(), "the third call never reaches the workbench");
+        assertTrue(lastToolResult(harness.model, 4).error());
+        assertTrue(lastToolResult(harness.model, 4).content().contains("limit"), lastToolResult(harness.model, 4).content());
+        assertEquals("Here is what I have.", response.response());
+    }
+
+    @Test
+    void aTimeoutResultReachesTheModelAndTheTurnContinues() {
+        Harness harness =
+            new Harness(5, toolCallTurn("run_code", RUN), toolCallTurn("run_code", RUN), doneTurn("It timed out; I will sample."));
+        harness.workbench.nextView = JSON.createObjectNode().put("status", "timeout");
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals("timeout", parse(lastToolResult(harness.model, 3)).path("untrusted_sandbox_output").path("status").asText());
+        assertFalse(lastToolResult(harness.model, 3).error());
+        assertEquals(2, harness.workbench.runs.size());
+        assertEquals("It timed out; I will sample.", response.response());
+    }
+
+    @Test
+    void aWorkbenchErrorGivesTheModelAPlainToolErrorAndTheChatKeepsWorking() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("The workbench is down."));
+        harness.workbench.failure = new WorkbenchException("The analysis workbench could not be reached.");
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        ToolResultEntry result = lastToolResult(harness.model);
+        assertTrue(result.error());
+        assertEquals("The analysis workbench could not be reached.", result.content());
+        assertEquals("The workbench is down.", response.response());
+    }
+
+    @Test
+    void anUnexpectedFailureNeverPutsAStackTraceOrItsMessageInFrontOfTheModel() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), toolCallTurn("describe_data", "{}"), doneTurn("Unavailable."));
+        harness.workbench.failure =
+            new IllegalStateException("socket /var/run/docker.sock refused at edu.harvard.Secret.run(Secret.java:9)");
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        for (int call : new int[] {2, 3}) {
+            ToolResultEntry result = lastToolResult(harness.model, call);
+            assertTrue(result.error());
+            assertFalse(result.content().contains("docker.sock"), result.content());
+            assertFalse(result.content().contains("edu.harvard"), result.content());
+            assertFalse(result.content().contains("Exception"), result.content());
+        }
+        assertEquals("Unavailable.", response.response());
+    }
+
+    @Test
+    void theResponseCarriesViewReferencesAndNoViewContent() throws Exception {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("Done."));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(List.of("view-1"), response.views());
+        String body = JSON.writeValueAsString(response);
+        assertTrue(body.contains("view-1"));
+        assertFalse(body.contains(CANARY), body);
+    }
+
+    @Test
+    void aTurnWithNoRunsHasNoViewsField() throws Exception {
+        Harness harness = new Harness(5, doneTurn("Hi."));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertNull(response.views());
+        assertFalse(JSON.writeValueAsString(response).contains("views"));
+    }
+
+    @Test
+    void theConversationStoreHoldsTheCodeAndWhetherItRanButNeverItsOutput() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("Done."));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        List<ConversationTurn> turns = harness.store.turns(new ConversationStore.Key(OWNER, "conv-1"));
+        ConversationTurn.ToolOutput stored = turns.get(0).toolResults().get(0);
+        assertEquals("run_code", stored.toolName());
+        assertTrue(stored.argumentsJson().contains("print(df.age.mean())"));
+        assertEquals("succeeded", stored.content());
+    }
+
+    @Test
+    void aCellThatErroredOrTimedOutIsStoredWithHowItEnded() {
+        for (CellOutcome outcome : List.of(CellOutcome.ERRORED, CellOutcome.TIMED_OUT)) {
+            Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("Done."));
+            harness.workbench.nextOutcome = outcome;
+
+            harness.loop.handleWorkbench(REQUEST, CALLER);
+
+            ConversationTurn.ToolOutput stored =
+                harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")).get(0).toolResults().get(0);
+            assertEquals(outcome.name().toLowerCase(java.util.Locale.ROOT), stored.content());
+            assertTrue(stored.argumentsJson().contains("print(df.age.mean())"));
+        }
+    }
+
+    @Test
+    void aConversationIdThatIsNotAPlainNameIsRefusedBeforeItReachesTheWorkbench() {
+        for (String id : List.of("../x", "a b", "line\nbreak", "x".repeat(129))) {
+            Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("ok"));
+            ChatRequest request = new ChatRequest("analyse", id, "req-1", null, null, null);
+
+            PicsureException refused = assertThrows(PicsureException.class, () -> harness.loop.handleWorkbench(request, CALLER));
+
+            assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+            assertTrue(harness.workbench.runs.isEmpty());
+        }
+    }
+
+    @Test
+    void aWorkbenchFailureStoresNoCellBecauseItSaysNothingAboutTheCode() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("Done."));
+        harness.workbench.failure = new WorkbenchException("sandbox down");
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")).get(0).toolResults().isEmpty());
+    }
+
+    @Test
+    void theCellRunsInTheConversationsOwnKernelAndAFailedTurnResetsOnlyThatOne() {
+        Harness ran = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("ok"));
+        ran.loop.handleWorkbench(REQUEST, CALLER);
+        assertEquals("conv-1", ran.workbench.lastConversation);
+        assertEquals(3, ran.workbench.lastMaxKernels, "the cap on kernels is sent with every run");
+
+        Harness failed = new Harness(5, toolCallTurn("run_code", RUN));
+        failed.loop.handleWorkbench(REQUEST, CALLER);
+        assertEquals(List.of("conv-1"), failed.workbench.resetConversations);
+    }
+
+    @Test
+    void describeDataOutputIsNotStored() {
+        Harness harness = new Harness(5, toolCallTurn("describe_data", "{}"), doneTurn("Done."));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")).get(0).toolResults().isEmpty());
+    }
+
+    @Test
+    void sandboxOutputNeverTeachesThePathGuard() {
+        String path = "\\phs000001\\age\\";
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("ok"));
+        harness.workbench.nextView = JSON.createObjectNode().put("stdout", path);
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+        TurnState later = new TurnState(null);
+        EarlierTurns.learnInto(later, harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")));
+
+        String call = "{\"conceptPath\":\"" + path.replace("\\", "\\\\") + "\"}";
+        assertNotNull(later.conceptPaths.firstUnseenIn(call), "a path printed by the sandbox is still unseen");
+    }
+
+    @Test
+    void droppingTheOwnerClosesTheirWorkbenchSession() {
+        FakeWorkbench workbench = new FakeWorkbench();
+        List<Consumer<String>> listeners = new ArrayList<>();
+        ConversationStore store = new ConversationStore() {
+            @Override
+            public List<ConversationTurn> turns(Key key) {
+                return List.of();
+            }
+
+            @Override
+            public void append(Key key, ConversationTurn turn) {}
+
+            @Override
+            public void onOwnerDropped(Consumer<String> listener) {
+                listeners.add(listener);
+            }
+        };
+
+        List<Runnable> queued = new ArrayList<>();
+        new WorkbenchTools(workbench, JSON, store, 5, Duration.ofSeconds(30), 2, queued::add);
+        listeners.forEach(listener -> listener.accept("user:user-1"));
+
+        assertTrue(workbench.closed.isEmpty(), "the store's call returns before the sandbox is touched");
+        queued.forEach(Runnable::run);
+        assertEquals(List.of("user:user-1"), workbench.closed);
+    }
+
+    @Test
+    void aQueuedCloseIsSkippedWhenTheOwnerHasUsedTheWorkbenchSinceTheDrop() {
+        FakeWorkbench workbench = new FakeWorkbench();
+        List<Consumer<String>> listeners = new ArrayList<>();
+        ConversationStore store = new ConversationStore() {
+            @Override
+            public List<ConversationTurn> turns(Key key) {
+                return List.of();
+            }
+
+            @Override
+            public void append(Key key, ConversationTurn turn) {}
+
+            @Override
+            public void onOwnerDropped(Consumer<String> listener) {
+                listeners.add(listener);
+            }
+        };
+        List<Runnable> queued = new ArrayList<>();
+        WorkbenchTools tools = new WorkbenchTools(workbench, JSON, store, 5, Duration.ofSeconds(30), 2, queued::add);
+
+        tools.call("run_code", readTree(RUN), "user:before", new TurnState(null));
+        listeners.forEach(listener -> listener.accept("user:before"));
+        listeners.forEach(listener -> listener.accept("user:back"));
+        listeners.forEach(listener -> listener.accept("user:gone"));
+        listeners.forEach(listener -> listener.accept("user:rejected"));
+        tools.call("run_code", readTree(RUN), "user:back", new TurnState(null));
+        tools.call("run_code", readTree("{\"language\":\"r\",\"code\":\"x\"}"), "user:rejected", new TurnState(null));
+        queued.forEach(Runnable::run);
+
+        assertEquals(List.of("user:before", "user:gone", "user:rejected"), workbench.closed);
+    }
+
+    @Test
+    void aRunThatNeverReachedTheWorkbenchIsNotStoredAsAFailedCell() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", "{\"language\":\"r\",\"code\":\"x\"}"), doneTurn("Done."));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")).get(0).toolResults().isEmpty());
+    }
+
+    @Test
+    void aFailingKernelResetIsLoggedAndDoesNotEscape() {
+        AnalysisWorkbench workbench = new FakeWorkbench() {
+            @Override
+            public void resetKernel(String owner, String conversationId) {
+                throw new IllegalStateException("sandbox down");
+            }
+        };
+
+        new WorkbenchTools(workbench, JSON, 5, Duration.ofSeconds(30), 2).resetKernel("user:user-1", "conv-1");
+    }
+
+    @Test
+    void aTurnThatEndsInTheFallbackAfterRunningCodeRestartsTheKernelAndKeepsTheSession() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
+        assertEquals(List.of(OWNER), harness.workbench.kernelResets);
+        assertTrue(harness.workbench.closed.isEmpty());
+    }
+
+    @Test
+    void aTurnThatFailsAfterRunningCodeRestartsTheKernelAndKeepsTheSession() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("ok"));
+        harness.model.failOnCall = 2;
+
+        assertThrows(PicsureException.class, () -> harness.loop.handleWorkbench(REQUEST, CALLER));
+
+        assertEquals(List.of(OWNER), harness.workbench.kernelResets);
+        assertTrue(harness.workbench.closed.isEmpty());
+    }
+
+    @Test
+    void aTurnThatAnswersOrNeverRanCodeLeavesTheSessionAlone() {
+        Harness answered = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("ok"));
+        answered.loop.handleWorkbench(REQUEST, CALLER);
+        Harness noCode = new Harness(5, doneTurn("ok"));
+        noCode.model.failOnCall = 1;
+        assertThrows(PicsureException.class, () -> noCode.loop.handleWorkbench(REQUEST, CALLER));
+
+        assertTrue(answered.workbench.kernelResets.isEmpty());
+        assertTrue(noCode.workbench.kernelResets.isEmpty());
+    }
+
+    @Test
+    void thePromptTellsTheModelToWriteSelfContainedCells() {
+        Harness harness = new Harness(5, doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.model.lastSystemPrompt.contains("self-contained"));
+    }
+
+    private static ToolResultEntry lastToolResult(FakeModel model) {
+        return lastToolResult(model, model.histories.size());
+    }
+
+    private static ToolResultEntry lastToolResult(FakeModel model, int callNumber) {
+        List<ConversationEntry> history = model.histories.get(callNumber - 1);
+        return (ToolResultEntry) history.get(history.size() - 1);
+    }
+
+    private static JsonNode readTree(String json) {
+        try {
+            return JSON.readTree(json);
+        } catch (Exception e) {
+            throw new AssertionError(json, e);
+        }
+    }
+
+    private static JsonNode parse(ToolResultEntry entry) {
+        try {
+            return JSON.readTree(entry.content());
+        } catch (Exception e) {
+            throw new AssertionError(entry.content(), e);
+        }
+    }
+
+    private static ModelTurnResult doneTurn(String text) {
+        return new ModelTurnResult(true, text, List.of(), 10, 5);
+    }
+
+    private static ModelTurnResult toolCallTurn(String tool, String arguments) {
+        return new ModelTurnResult(false, null, List.of(new RequestedToolCall("call-" + tool, tool, arguments)), 10, 5);
+    }
+
+    private static final class Harness {
+
+        final FakeModel model;
+        final FakeWorkbench workbench = new FakeWorkbench();
+        final FakeGateway gateway = new FakeGateway();
+        final ConversationStore store = ToolUseLoopService.newConversationStore();
+        final ToolUseLoopService loop;
+
+        Harness(int maxRuns, ModelTurnResult... turns) {
+            model = new FakeModel(turns);
+            WorkbenchTools tools = new WorkbenchTools(workbench, JSON, maxRuns, Duration.ofSeconds(30), 3);
+            loop = new ToolUseLoopService(model, gateway, new ProposeQueryTool(JSON), 8, Set.of(), store, tools);
+        }
+    }
+
+    private static final class FakeModel implements ConverseModelClient {
+
+        private final Deque<ModelTurnResult> turns;
+        final List<List<ConversationEntry>> histories = new ArrayList<>();
+        String lastSystemPrompt;
+        int failOnCall;
+        List<String> lastToolNames = List.of();
+
+        FakeModel(ModelTurnResult... turns) {
+            this.turns = new ArrayDeque<>(List.of(turns));
+        }
+
+        @Override
+        public ModelTurnResult send(String systemPrompt, List<ConversationEntry> history, List<ToolDefinition> tools) {
+            lastSystemPrompt = systemPrompt;
+            lastToolNames = tools.stream().map(ToolDefinition::name).toList();
+            histories.add(List.copyOf(history));
+            if (histories.size() == failOnCall) {
+                throw new IllegalStateException("model down");
+            }
+            return turns.size() > 1 ? turns.poll() : turns.peek();
+        }
+    }
+
+    private static final class FakeGateway implements McpToolGateway {
+
+        final List<String> calls = new ArrayList<>();
+
+        @Override
+        public List<ToolDefinition> listTools(CallerContext caller) {
+            return List.of();
+        }
+
+        @Override
+        public ToolResult callTool(String name, String argumentsJson, CallerContext caller) {
+            calls.add(name);
+            return ToolResult.success("{}");
+        }
+    }
+
+    /** The full view, which the browser would show, holds a canary the interface never hands to the loop. */
+    private static class FakeWorkbench implements AnalysisWorkbench {
+
+        final List<String> runs = new ArrayList<>();
+        final List<String> closed = new ArrayList<>();
+        final List<String> kernelResets = new ArrayList<>();
+        final List<String> resetConversations = new ArrayList<>();
+        String lastOwner;
+        String lastConversation;
+        int lastMaxKernels;
+        CellOutcome nextOutcome = CellOutcome.SUCCEEDED;
+        Duration lastTimeout;
+        RuntimeException failure;
+        DataSchema schema = new DataSchema(List.of());
+        JsonNode nextView = JSON.createObjectNode().put("stdout", "mean 54");
+        private int cells;
+
+        @Override
+        public CellResult run(String owner, String conversationId, String code, Duration timeout, int maxKernelsPerOwner) {
+            if (failure != null) {
+                throw failure;
+            }
+            runs.add(code);
+            lastOwner = owner;
+            lastConversation = conversationId;
+            lastMaxKernels = maxKernelsPerOwner;
+            lastTimeout = timeout;
+            cells++;
+            return new CellResult("cell-" + cells, new ModelView(nextView), "view-" + cells, nextOutcome);
+        }
+
+        @Override
+        public DataSchema schema(String owner) {
+            if (failure != null) {
+                throw failure;
+            }
+            return schema;
+        }
+
+        @Override
+        public void close(String owner) {
+            closed.add(owner);
+        }
+
+        @Override
+        public void resetKernel(String owner, String conversationId) {
+            kernelResets.add(owner);
+            resetConversations.add(conversationId);
+        }
+    }
+}

@@ -30,6 +30,13 @@ picsure:
     # Most filters (subqueries count too) a query may hold and still be read or proposed by the
     # model. The UI has no such limit; this only bounds what is resent to the model on every call.
     max-filters: ${AI_MAX_FILTERS:100}
+    workbench:
+      # Off (the default) registers no workbench endpoint or code-execution tools, so /ai/workbench/chat answers 404. Needs AI_ENABLED too.
+      enabled: ${AI_WORKBENCH_ENABLED:false}
+      # Most run_code calls in one turn; the next gets a tool error and the turn finishes.
+      max-runs-per-turn: ${AI_WORKBENCH_MAX_RUNS_PER_TURN:5}
+      # The longest one cell may run. Passed to the workbench, which enforces it and reports a timeout to the model.
+      cell-timeout: ${AI_WORKBENCH_CELL_TIMEOUT:30s}
     model:
       # aws-sdk (default): ConverseSdkModelClient, real AWS Bedrock Converse over SigV4/IAM.
       # http: ConverseHttpModelClient, the same Converse wire shape over a plain bearer token to a

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.slf4j.event.Level;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -65,7 +67,7 @@ import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
  * fails, or ends in the fallback reply, is not added, so its retry starts from the same place.
  */
 @Service
-class ToolUseLoopService implements ChatOrchestrator {
+class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(ToolUseLoopService.class);
 
@@ -90,6 +92,10 @@ class ToolUseLoopService implements ChatOrchestrator {
         "{{counts}}",
         "The authorized count tools give exact counts, limited to the studies and consents the researcher can access, so they find no one in a study outside that access. The open count tools give obfuscated open-access counts that ignore their consents. Use an exact count by default; use an open count when they ask for a feasibility check or an open-access number, or when an exact count finds no one or is refused for lack of access and the data may be outside what they can access. Report each number separately and say which kind it is; you may say an open count was run because the exact count found no one or was refused, but never present an open count as exact, add the two, or treat their difference as meaningful."
     );
+
+    private static final Pattern WORKBENCH_CONVERSATION_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
+
+    private static final String WORKBENCH_PROMPT = loadPrompt("/prompts/workbench-prompt.txt");
 
     private static final String AUTHORIZED_COUNT_PARTICIPANTS = "authorized_count_participants";
 
@@ -148,6 +154,8 @@ class ToolUseLoopService implements ChatOrchestrator {
     private final int maxIterations;
     private final Set<String> excludedTools;
     private final ConversationStore conversations;
+    /** Null when the workbench is switched off, so no turn can offer or run its tools. */
+    private final WorkbenchTools workbenchTools;
 
     ToolUseLoopService(ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool, int maxIterations) {
         this(modelClient, toolGateway, proposeQueryTool, maxIterations, newConversationStore());
@@ -172,12 +180,28 @@ class ToolUseLoopService implements ChatOrchestrator {
      * @param excludedTools gateway tool names withheld from the model and refused if it requests them anyway -- tools the connected UI has
      *        no use for. Costs input tokens on every model call otherwise, since the definitions are resent each time.
      */
+    ToolUseLoopService(
+        ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool, int maxIterations,
+        Set<String> excludedTools, ConversationStore conversations
+    ) {
+        this(modelClient, toolGateway, proposeQueryTool, maxIterations, excludedTools, conversations, (WorkbenchTools) null);
+    }
+
     @Autowired
     ToolUseLoopService(
         ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool,
         @Value("${picsure.ai.max-tool-iterations:8}") int maxIterations,
-        @Value("${picsure.ai.mcp.excluded-tools:get_adapter_code}") Set<String> excludedTools, ConversationStore conversations
+        @Value("${picsure.ai.mcp.excluded-tools:get_adapter_code}") Set<String> excludedTools, ConversationStore conversations,
+        ObjectProvider<WorkbenchTools> workbenchTools
     ) {
+        this(modelClient, toolGateway, proposeQueryTool, maxIterations, excludedTools, conversations, workbenchTools.getIfAvailable());
+    }
+
+    ToolUseLoopService(
+        ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool, int maxIterations,
+        Set<String> excludedTools, ConversationStore conversations, WorkbenchTools workbenchTools
+    ) {
+        this.workbenchTools = workbenchTools;
         this.modelClient = modelClient;
         this.toolGateway = toolGateway;
         this.proposeQueryTool = proposeQueryTool;
@@ -188,19 +212,45 @@ class ToolUseLoopService implements ChatOrchestrator {
 
     @Override
     public ChatResponse handle(ChatRequest request, CallerContext caller) {
+        return handle(request, caller, false);
+    }
+
+    @Override
+    public ChatResponse handleWorkbench(ChatRequest request, CallerContext caller) {
+        if (workbenchTools == null) {
+            throw new IllegalStateException("The workbench is switched off");
+        }
+        return handle(request, caller, true);
+    }
+
+    private ChatResponse handle(ChatRequest request, CallerContext caller, boolean workbench) {
         MDC.put("conversationId", request.conversationId());
         MDC.put("chatRequestId", request.requestId());
         TurnStats stats = new TurnStats();
         try {
             // Inside the try so a rejected request still gets its one turn line (a WARN naming the invalid field).
             ProposeQueryInput currentQuery = ChatStateValidator.requireValid(request);
+            if (workbench && !WORKBENCH_CONVERSATION_ID.matcher(request.conversationId()).matches()) {
+                // The id names a kernel in the sandbox, so it is held to a plain shape before it gets there.
+                throw new PicsureException(
+                    HttpStatus.BAD_REQUEST, "invalid_conversation_id",
+                    "conversationId must be 1 to 128 letters, digits, dots, colons, underscores or hyphens."
+                );
+            }
+            if (workbench && request.openAccessRequested()) {
+                throw new PicsureException(
+                    HttpStatus.FORBIDDEN, "workbench_not_open_access", "The analysis workbench is not available to open-access callers."
+                );
+            }
             // An open-access page narrows the tools and prompt only; the conversation stays keyed by who the caller really is.
             CallerContext effective = request.openAccessRequested() ? caller.asOpenAccess() : caller;
-            return handleTurn(request, caller.owner(), effective, stats, currentQuery);
+            return handleTurn(request, caller.owner(), effective, stats, currentQuery, workbench);
         } catch (PicsureException e) {
+            resetKernelAfterFailedTurn(caller.owner(), request.conversationId(), stats);
             logFailedTurn(caller, stats, e.getStatus(), e.getErrorType(), e.getCause() == null ? e : e.getCause());
             throw e;
         } catch (RuntimeException e) {
+            resetKernelAfterFailedTurn(caller.owner(), request.conversationId(), stats);
             logFailedTurn(caller, stats, HttpStatus.INTERNAL_SERVER_ERROR, "internal_error", e);
             // Already logged in one line; escaping as-is, the servlet container would log it again with its full stack trace.
             throw new PicsureException(
@@ -209,6 +259,17 @@ class ToolUseLoopService implements ChatOrchestrator {
         } finally {
             MDC.remove("conversationId");
             MDC.remove("chatRequestId");
+        }
+    }
+
+    /**
+     * A turn that fails or ends in the fallback text is retried from scratch, and the model may write the same cells again. Restarting the
+     * kernel means a retry never builds on what the failed turn's cells changed. The session and its loaded data are kept: setting them up
+     * again is the expensive part.
+     */
+    private void resetKernelAfterFailedTurn(String owner, String conversationId, TurnStats stats) {
+        if (stats.codeRan && workbenchTools != null) {
+            workbenchTools.resetKernel(owner, conversationId);
         }
     }
 
@@ -244,11 +305,15 @@ class ToolUseLoopService implements ChatOrchestrator {
     }
 
     private ChatResponse handleTurn(
-        ChatRequest request, String owner, CallerContext caller, TurnStats stats, ProposeQueryInput currentQuery
+        ChatRequest request, String owner, CallerContext caller, TurnStats stats, ProposeQueryInput currentQuery, boolean workbench
     ) {
         List<ToolDefinition> tools = new ArrayList<>(listTools(caller).stream().filter(tool -> !isExcluded(tool.name(), caller)).toList());
         String systemPrompt = isAuthorized(caller) ? AUTHORIZED_PROMPT : OPEN_PROMPT;
         tools.add(proposeQueryTool.definition());
+        if (workbench) {
+            tools.addAll(workbenchTools.definitions());
+            systemPrompt = systemPrompt + " " + WORKBENCH_PROMPT;
+        }
         ConversationStore.Key conversation = new ConversationStore.Key(owner, request.conversationId());
         List<ConversationTurn> earlier = conversations.turns(conversation);
         Optional<ConversationStore.Eviction> evicted = earlier.isEmpty() ? conversations.evictionOf(conversation) : Optional.empty();
@@ -259,6 +324,9 @@ class ToolUseLoopService implements ChatOrchestrator {
         log.debug("Message as the model sees it (earlierTurns={}): {}", earlier.size(), LogSanitizer.clean(message));
         history.add(new UserEntry(message));
         TurnState state = new TurnState(currentQuery);
+        state.workbenchOffered = workbench;
+        state.owner = owner;
+        state.conversationId = request.conversationId();
         state.removedByHand = EarlierTurns.removedPathsByHand(earlier, currentQuery, maxFilters);
         state.maxFilters = maxFilters;
         state.currentSearch = ChatStateValidator.searchText(request.search());
@@ -325,7 +393,7 @@ class ToolUseLoopService implements ChatOrchestrator {
             proposeCountedQuery(turn.text(), history, caller, state, stats);
         }
 
-        ChatResponse response = respond(turn.hasToolCalls() ? null : turn.text(), state, request);
+        ChatResponse response = respond(turn.hasToolCalls() ? null : turn.text(), state, request).withViews(state.viewRefs);
         List<String> proposed = new ArrayList<>();
         if (response.query() != null) {
             proposed.add("query");
@@ -338,7 +406,9 @@ class ToolUseLoopService implements ChatOrchestrator {
         }
         boolean fallback = FALLBACK_TEXT.equals(response.response());
         // A fallback is no answer to replay: the model would read it as its own earlier reply.
-        if (!fallback) {
+        if (fallback) {
+            resetKernelAfterFailedTurn(owner, request.conversationId(), stats);
+        } else {
             conversations
                 .append(conversation, new ConversationTurn(request.message(), response.response(), state.toolOutputs, response.query()));
         }
@@ -513,11 +583,24 @@ class ToolUseLoopService implements ChatOrchestrator {
             );
             long start = System.nanoTime();
             JsonNode arguments = readJson(call.argumentsJson());
+            int runsBefore = state.codeRuns;
+            state.cellOutcome = null;
             ToolResult result = state.toolsStopped ? ToolResult.failure(CAP_REACHED_RESULT)
                 : withRepeatedFailureCheck(call, callToolSafely(call, arguments, caller, state), state);
+            stats.codeRan |= state.codeRuns > runsBefore;
+            if (WorkbenchTools.RUN_CODE.equals(call.name()) && state.cellOutcome != null) {
+                // Only a cell the kernel ran is kept, with how it ended. Its output is not: that is derived from patient data and nothing
+                // reads it back. A workbench failure says nothing about the cell, so it keeps nothing.
+                state.toolOutputs.add(
+                    new ConversationTurn.ToolOutput(call.name(), call.argumentsJson(), state.cellOutcome.name().toLowerCase(Locale.ROOT))
+                );
+            }
             if (!result.error()) {
-                state.learnPathsFrom(call.name(), result.content());
-                if (!ProposeQueryTool.NAME.equals(call.name())) {
+                // Sandbox output teaches nothing about the dictionary, so it never feeds the path guard.
+                if (!WorkbenchTools.NAMES.contains(call.name())) {
+                    state.learnPathsFrom(call.name(), result.content());
+                }
+                if (!ProposeQueryTool.NAME.equals(call.name()) && !WorkbenchTools.NAMES.contains(call.name())) {
                     state.toolOutputs.add(new ConversationTurn.ToolOutput(call.name(), call.argumentsJson(), result.content()));
                 }
                 if (SEARCH_CONCEPTS.equals(call.name())) {
@@ -625,6 +708,11 @@ class ToolUseLoopService implements ChatOrchestrator {
         try {
             if (isExcluded(call.name(), caller)) {
                 return ToolResult.failure("Unknown tool: " + call.name());
+            }
+            if (WorkbenchTools.NAMES.contains(call.name())) {
+                // Before the concept-path guards: model-written code may hold anything, and is not a dictionary lookup.
+                return state.workbenchOffered && workbenchTools != null ? workbenchTools.call(call.name(), arguments, state.owner, state)
+                    : ToolResult.failure("Unknown tool: " + call.name());
             }
             // A concept path the model was never shown is invented (small models copy the placeholder paths in tool examples), and
             // would run against nothing or be proposed to the researcher. Refuse it so the model searches first.
