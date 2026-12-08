@@ -100,7 +100,8 @@ class SignUrlServiceTest {
         assertEquals("export-bucket.s3.us-west-2.amazonaws.com", url.getHost());
         assertEquals("/a1b2c3.csv", url.getPath());
         List<String> query = List.of(url.getRawQuery().split("&"));
-        assertTrue(query.contains("X-Amz-Expires=900"), "expiry in " + query);
+        long expirySeconds = expirySeconds(query);
+        assertTrue(expirySeconds == 899 || expirySeconds == 900, "expiry in " + query);
         assertTrue(query.stream().anyMatch(parameter -> parameter.startsWith("X-Amz-Signature=")), "signature in " + query);
     }
 
@@ -123,6 +124,20 @@ class SignUrlServiceTest {
             putBack(ACCESS_KEY_PROPERTY, accessKeyBefore);
             putBack(SECRET_KEY_PROPERTY, secretKeyBefore);
         }
+    }
+
+    /**
+     * Reads the lifetime of a presigned link from its query. The SDK computes it from two clock readings, so a link signed for 900 seconds
+     * reads 899 when the signing call crosses a second boundary.
+     *
+     * @param query the link's query parameters, still URL-encoded
+     * @return the value of {@code X-Amz-Expires} in seconds
+     * @throws AssertionError if the query has no {@code X-Amz-Expires} parameter
+     */
+    private static long expirySeconds(List<String> query) {
+        return query.stream().filter(parameter -> parameter.startsWith("X-Amz-Expires=")).findFirst()
+            .map(parameter -> Long.parseLong(parameter.substring("X-Amz-Expires=".length())))
+            .orElseThrow(() -> new AssertionError("no X-Amz-Expires in " + query));
     }
 
     private static void putBack(String property, String valueBefore) {
