@@ -23,8 +23,8 @@ import jakarta.validation.Valid;
  * <p>The caller needs {@code ASSISTED_SEARCH}, the same privilege as plain chat: the turn's dictionary and count lookups reach
  * {@code pic-sure-mcp} on it. That guard and the {@code picsure.ai.workbench.enabled} switch are the whole gate except one rule the loop
  * enforces: a request that asks for open access is refused with 403. There is deliberately no separate workbench privilege; see the
- * README's "Who can use it" for how to add one. Replies are stored in the same {@link TurnResultStore} as plain chat but kept apart per endpoint, under
- * the same once-per-{@code requestId} rules ({@link TurnGate}).
+ * README's "Who can use it" for how to add one. Replies are stored in the same {@link TurnResultStore} as plain chat but kept apart per
+ * endpoint, under the same once-per-{@code requestId} rules ({@link TurnGate}).
  */
 @Tag(name = "AI workbench chat", description = "AI-assisted analysis on loaded data")
 @RestController
