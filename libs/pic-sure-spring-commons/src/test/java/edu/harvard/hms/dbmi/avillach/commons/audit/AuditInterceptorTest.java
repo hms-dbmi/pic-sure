@@ -1,4 +1,4 @@
-package edu.harvard.hms.dbmi.avillach.hpds.service;
+package edu.harvard.hms.dbmi.avillach.commons.audit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -9,9 +9,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
 
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditInterceptor;
 
 class AuditInterceptorTest {
 
@@ -26,15 +24,12 @@ class AuditInterceptorTest {
     static class TestController {
 
         @AuditEvent(type = "QUERY", action = "query.submitted")
-        public void queryEndpoint() {
-        }
+        public void queryEndpoint() {}
 
         @AuditEvent(type = "DATA_ACCESS", action = "query.result")
-        public void resultEndpoint() {
-        }
+        public void resultEndpoint() {}
 
-        public void unannotatedEndpoint() {
-        }
+        public void unannotatedEndpoint() {}
     }
 
     private HandlerMethod handlerFor(String methodName) throws Exception {

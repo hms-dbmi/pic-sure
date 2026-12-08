@@ -17,9 +17,9 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
 
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditInterceptor;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditInterceptor;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditLoggingFilter;
 
 class AuditIntegrationTest {
@@ -160,7 +160,6 @@ class AuditIntegrationTest {
         assertEquals(500, error.get("status"));
         assertEquals("server_error", error.get("error_type"));
 
-        // Verify no v3 api_version for non-v3 path
-        assertNull(event.getMetadata().get("api_version"));
+        assertNull(event.getMetadata(), "a non-v3 path with no controller metadata sends no metadata");
     }
 }

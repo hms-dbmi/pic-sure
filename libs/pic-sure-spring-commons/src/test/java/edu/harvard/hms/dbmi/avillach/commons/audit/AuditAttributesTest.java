@@ -1,4 +1,4 @@
-package edu.harvard.hms.dbmi.avillach.hpds.service;
+package edu.harvard.hms.dbmi.avillach.commons.audit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -7,7 +7,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditAttributes;
 
 class AuditAttributesTest {
 

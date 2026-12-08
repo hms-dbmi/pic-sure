@@ -3,19 +3,27 @@ package edu.harvard.hms.dbmi.avillach.auth.filter;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
-import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.auth.entity.User;
+import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletResponse;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -30,8 +38,13 @@ class AuditLoggingFilterTest {
     void setUp() {
         loggingClient = mock(LoggingClient.class);
         when(loggingClient.isEnabled()).thenReturn(true);
-        filter = new AuditLoggingFilter(loggingClient);
+        filter = new AuditLoggingFilter(loggingClient, null, null);
         filterChain = mock(FilterChain.class);
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -372,19 +385,81 @@ class AuditLoggingFilterTest {
     }
 
     @Test
-    void shouldExtractClientIpFromXForwardedFor() {
-        MockHttpServletRequest request = new MockHttpServletRequest();
+    void shouldReportTheLeftmostXForwardedForEntryAsTheSourceIp() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/some/endpoint");
         request.addHeader("X-Forwarded-For", "1.2.3.4, 5.6.7.8");
 
-        assertEquals("1.2.3.4", AuditAttributes.extractClientIp(request));
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+
+        assertEquals("1.2.3.4", sentEvent().getRequest().getSrcIp());
     }
 
     @Test
-    void shouldFallbackToRemoteAddr() {
-        MockHttpServletRequest request = new MockHttpServletRequest();
+    void shouldFallbackToRemoteAddr() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/some/endpoint");
         request.setRemoteAddr("10.0.0.1");
 
-        assertEquals("10.0.0.1", AuditAttributes.extractClientIp(request));
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+
+        assertEquals("10.0.0.1", sentEvent().getRequest().getSrcIp());
+    }
+
+    @Test
+    void shouldSkipActuatorUnderTheContextPath() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/auth/actuator/health");
+        request.setContextPath("/auth");
+
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+
+        verify(filterChain).doFilter(eq(request), any());
+        verify(loggingClient, never()).send(any(LoggingEvent.class));
+    }
+
+    @Test
+    void shouldReportTheFullRequestUriIncludingTheContextPath() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/auth/user/me");
+        request.setContextPath("/auth");
+
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+
+        assertEquals("/auth/user/me", sentEvent().getRequest().getUrl());
+    }
+
+    @Test
+    void shouldReportTheConfiguredDestination() throws Exception {
+        filter = new AuditLoggingFilter(loggingClient, "10.1.2.3", 8443);
+
+        filter.doFilter(new MockHttpServletRequest("GET", "/user/me"), new MockHttpServletResponse(), filterChain);
+
+        assertEquals("10.1.2.3", sentEvent().getRequest().getDestIp());
+        assertEquals(Integer.valueOf(8443), sentEvent().getRequest().getDestPort());
+    }
+
+    @Test
+    void shouldLetTheAuthenticatedUserWinOverControllerMetadata() throws Exception {
+        User user = new User();
+        UUID userId = UUID.randomUUID();
+        user.setUuid(userId);
+        user.setEmail("user@example.org");
+        SecurityContextHolder.getContext()
+            .setAuthentication(new UsernamePasswordAuthenticationToken(new CustomUserDetails(user), null, List.of()));
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/user/me");
+        AuditAttributes.putMetadata(request, "user_id", "spoofed");
+        AuditAttributes.putMetadata(request, "query_id", "q-1");
+
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+
+        Map<String, Object> metadata = sentEvent().getMetadata();
+        assertEquals(userId.toString(), metadata.get("user_id"));
+        assertEquals("user@example.org", metadata.get("user_email"));
+        assertEquals("q-1", metadata.get("query_id"));
+    }
+
+    @Test
+    void shouldLeaveMetadataNullWhenNothingWasAdded() throws Exception {
+        filter.doFilter(new MockHttpServletRequest("GET", "/some/endpoint"), new MockHttpServletResponse(), filterChain);
+
+        assertNull(sentEvent().getMetadata());
     }
 
     @Test
@@ -675,7 +750,7 @@ class AuditLoggingFilterTest {
         );
 
         assertSame(failure, thrown);
-        assertNull(sentEvent().getRequest().getBytes());
+        assertThrownChainReportedAsServerError(sentEvent());
     }
 
     @Test
@@ -691,7 +766,14 @@ class AuditLoggingFilterTest {
         );
 
         assertSame(failure, thrown);
-        assertNull(sentEvent().getRequest().getBytes());
+        assertThrownChainReportedAsServerError(sentEvent());
+    }
+
+    private static void assertThrownChainReportedAsServerError(LoggingEvent event) {
+        assertNull(event.getRequest().getBytes());
+        assertEquals(Integer.valueOf(500), event.getRequest().getStatus());
+        assertEquals(500, event.getError().get("status"));
+        assertEquals("server_error", event.getError().get("error_type"));
     }
 
     @Test

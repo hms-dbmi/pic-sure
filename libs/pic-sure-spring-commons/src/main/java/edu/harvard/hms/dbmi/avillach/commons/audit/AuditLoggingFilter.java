@@ -1,50 +1,34 @@
 package edu.harvard.hms.dbmi.avillach.commons.audit;
 
-import java.io.IOException;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
-import org.springframework.web.filter.OncePerRequestFilter;
-
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
-import edu.harvard.dbmi.avillach.logging.LoggingEvent;
-import edu.harvard.dbmi.avillach.logging.RequestInfo;
-import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
 import edu.harvard.hms.dbmi.avillach.commons.request.RoutedRequestPath;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Base {@link OncePerRequestFilter} that maps each non-skipped request to an {@link AuditRoute} and emits an audit event through the
- * {@link LoggingClient}. Both the skip check and route matching use {@link RoutedRequestPath}, the decoded path a path-pattern router
- * matches, so an encoded spelling of a path is skipped or gets the same event type and action exactly as its plain spelling does; the
- * event's {@code url} stays the raw request URI. {@code shouldNotFilter} is deliberately {@code protected} and non-final so gateway
- * subclasses can widen the skip set for pass-through paths. <p> Each event reports {@code dest_ip} and {@code dest_port}, the configured
- * values when present and otherwise the request's local address and port. <p> {@code bytes} is the number of response body bytes written to
- * the response's output stream while the rest of the chain ran, before compression or chunk framing, counted by a
+ * Gateway audit filter that maps each non-skipped request to an {@link AuditRoute} and emits an audit event through the
+ * {@link LoggingClient}, building the event as {@link AbstractAuditLoggingFilter} does. Both the skip check and route matching use
+ * {@link RoutedRequestPath}, the decoded path a path-pattern router matches, so an encoded spelling of a path is skipped or gets the same
+ * event type and action exactly as its plain spelling does; the event's {@code url} stays the raw request URI. {@code shouldNotFilter}
+ * stays {@code protected} and non-final so gateway subclasses can widen the skip set for pass-through paths. <p> A request that matches no
+ * route is reported with event type {@code OTHER} and the HTTP method as its action. A chain that throws is reported with status 500 unless
+ * the response already carried an error status. <p> Each event reports {@code dest_ip} and {@code dest_port}, the configured values when
+ * present and otherwise the request's local address and port. <p> {@code bytes} is the number of response body bytes written to the
+ * response's output stream while the rest of the chain ran, before compression or chunk framing, counted by a
  * {@link ByteCountingResponseWrapper}. It is left unset when that count is not what the client received: after {@code sendError}, where the
  * container renders the body later, when the response's writer was used, since characters written to it are not counted, when the chain
  * exits by throwing, and when asynchronous processing has started and the body may still be being written. It is 0 for a {@code HEAD}
  * request, for a status that cannot carry a body (1xx, 204 and 304) and after a redirect, where the client receives no body whatever was
  * written, and 0 for a response with no body.
  */
-public class AuditLoggingFilter extends OncePerRequestFilter {
+public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
 
-    private static final Logger logger = LoggerFactory.getLogger(AuditLoggingFilter.class);
-
-    private final LoggingClient client;
     private final AuditRouteTable routes;
     private final AuditContext audit;
     private final List<String> skipContains;
     private final ClientTypeAllowlist clientTypes;
-    private final String destIp;
-    private final Integer destPort;
 
     /**
      * Creates a filter that records the client-supplied {@code X-Client-Type} header as the audit event's {@code caller}.
@@ -92,20 +76,22 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
         String destIp, Integer destPort
     ) {
-        this.client = client;
+        super(client, destIp, destPort);
         this.routes = routes;
         this.audit = audit;
         this.skipContains = skipContains != null ? List.copyOf(skipContains) : List.of();
         this.clientTypes = clientTypes;
-        this.destIp = destIp == null || destIp.isBlank() ? null : destIp;
-        this.destPort = destPort;
     }
 
+    /**
+     * Skips {@code OPTIONS} requests, paths ending in {@code /system/status} or {@code /openapi.json}, and paths containing any
+     * {@code skipContains} fragment, all matched on the {@link RoutedRequestPath}.
+     *
+     * @param request the incoming request
+     * @return true when the request is not audited
+     */
     @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) {
-        if (client == null || !client.isEnabled()) {
-            return true;
-        }
+    protected boolean skip(HttpServletRequest request) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
@@ -125,130 +111,77 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         return false;
     }
 
+    /**
+     * Returns the event type of the matching route.
+     *
+     * @param request the request being served
+     * @return the matched route's event type, or {@code OTHER} when no route matches
+     */
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
-        throws ServletException, IOException {
-        long startTime = System.currentTimeMillis();
-        ByteCountingResponseWrapper countedResponse = new ByteCountingResponseWrapper(response);
-        boolean chainReturned = false;
-        try {
-            filterChain.doFilter(request, countedResponse);
-            chainReturned = true;
-        } finally {
-            try {
-                emit(request, countedResponse, System.currentTimeMillis() - startTime, chainReturned);
-            } catch (Exception e) {
-                logger.warn("AuditLoggingFilter failed to log request", e);
-            }
-        }
+    protected String eventType(HttpServletRequest request) {
+        AuditRoute route = matchingRoute(request);
+        return route != null ? route.getEventType() : "OTHER";
     }
 
-    private void emit(HttpServletRequest request, ByteCountingResponseWrapper response, long duration, boolean chainReturned) {
-        String path = request.getRequestURI();
-        String method = request.getMethod();
+    /**
+     * Returns the action of the matching route.
+     *
+     * @param request the request being served
+     * @return the matched route's action, or the HTTP method when no route matches
+     */
+    @Override
+    protected String action(HttpServletRequest request) {
+        AuditRoute route = matchingRoute(request);
+        return route != null ? route.getAction() : request.getMethod();
+    }
 
-        AuditRoute route = routes != null ? routes.match(RoutedRequestPath.of(request), method).orElse(null) : null;
-        String eventType = route != null ? route.getEventType() : "OTHER";
-        String action = route != null ? route.getAction() : method;
-
-        String requestId = request.getHeader("X-Request-Id");
-        if (requestId == null || requestId.isBlank()) {
-            requestId = MDC.get("requestId");
-        }
-
-        String srcIp = resolveSourceIp(request);
-        String userAgent = request.getHeader("User-Agent");
-        String sessionId = SessionIdResolver.resolve(request.getHeader("X-Session-Id"), srcIp, userAgent);
-
-        RequestInfo requestInfo =
-            RequestInfo.builder().requestId(requestId).method(method).url(path).queryString(request.getQueryString()).srcIp(srcIp)
-                .destIp(destIp != null ? destIp : request.getLocalAddr()).destPort(destPort != null ? destPort : request.getLocalPort())
-                .status(response.getStatus()).duration(duration).httpUserAgent(userAgent).httpContentType(response.getContentType())
-                .bytes(bytesTheClientReceived(request, response, chainReturned)).referrer(request.getHeader("Referer")).build();
-
-        Map<String, Object> metadata = new LinkedHashMap<>();
+    /**
+     * Adds the {@link AuditContext} metadata without replacing keys already present.
+     *
+     * @param request the request being served
+     * @param metadata the event's metadata
+     */
+    @Override
+    protected void addMetadata(HttpServletRequest request, Map<String, Object> metadata) {
         if (audit != null) {
             audit.getMetadata().forEach(metadata::putIfAbsent);
         }
+    }
 
+    /**
+     * Returns the caller. Without a {@link ClientTypeAllowlist} this is the {@code X-Client-Type} header. With one, it is the
+     * {@link VerifiedCaller} request attribute when set, else the header if it is on the list, else {@code UNKNOWN}, and a non-empty header
+     * is also recorded as metadata {@code client_type_claimed}.
+     *
+     * @param request the request being served
+     * @param metadata the event's metadata, which receives {@code client_type_claimed}
+     * @return the caller, or null when no allowlist is configured and the header is absent or empty
+     */
+    @Override
+    protected String caller(HttpServletRequest request, Map<String, Object> metadata) {
+        if (clientTypes == null) {
+            return super.caller(request, metadata);
+        }
         String claimedClientType = request.getHeader("X-Client-Type");
-        boolean hasClaimedClientType = claimedClientType != null && !claimedClientType.isEmpty();
-        String caller;
-        if (clientTypes != null) {
-            caller =
-                VerifiedCaller.get(request).orElseGet(() -> clientTypes.resolve(claimedClientType).orElse(ClientTypeAllowlist.UNKNOWN));
-            if (hasClaimedClientType) {
-                metadata.put("client_type_claimed", claimedClientType);
-            }
-        } else {
-            caller = hasClaimedClientType ? claimedClientType : null;
+        if (claimedClientType != null && !claimedClientType.isEmpty()) {
+            metadata.put("client_type_claimed", claimedClientType);
         }
-
-        LoggingEvent.Builder eventBuilder = LoggingEvent.builder(eventType).action(action).sessionId(sessionId).request(requestInfo)
-            .metadata(metadata.isEmpty() ? null : metadata);
-
-        if (caller != null) {
-            eventBuilder.caller(caller);
-        }
-
-        if (response.getStatus() >= 400) {
-            Map<String, Object> error = new LinkedHashMap<>();
-            error.put("status", response.getStatus());
-            error.put("error_type", response.getStatus() >= 500 ? "server_error" : "client_error");
-            eventBuilder.error(error);
-        }
-
-        LoggingEvent event = eventBuilder.build();
-
-        String authHeader = request.getHeader("Authorization");
-        if (authHeader != null || requestId != null) {
-            client.send(event, authHeader, requestId);
-        } else {
-            client.send(event);
-        }
+        return VerifiedCaller.get(request).orElseGet(() -> clientTypes.resolve(claimedClientType).orElse(ClientTypeAllowlist.UNKNOWN));
     }
 
     /**
-     * Returns the body size to report, or null when the counted bytes are not what the client received. Public so that an audit filter that
-     * does not extend this class reports {@code bytes} by the same rule.
+     * Returns the rightmost {@code X-Forwarded-For} entry, the address the front proxy appended, so a client-supplied leading entry is
+     * never reported.
      *
-     * @param request the audited request
-     * @param response the wrapper that counted the body
-     * @param chainReturned false when the rest of the chain exited by throwing
-     * @return null after {@code sendError}, use of the response's writer, a thrown chain or the start of asynchronous processing; 0 for a
-     *         {@code HEAD} request or a status that cannot carry a body; otherwise the counted bytes
+     * @param request the request being served
+     * @return the rightmost forwarded address, else the remote address
      */
-    public static Long bytesTheClientReceived(HttpServletRequest request, ByteCountingResponseWrapper response, boolean chainReturned) {
-        if (!chainReturned || response.isByteCountUnknown() || request.isAsyncStarted()) {
-            return null;
-        }
-        if ("HEAD".equalsIgnoreCase(request.getMethod()) || cannotCarryBody(response.getStatus())) {
-            return 0L;
-        }
-        return response.getByteCount();
+    @Override
+    protected String sourceIp(HttpServletRequest request) {
+        return rightmostSourceIp(request);
     }
 
-    /**
-     * Tells whether a response with this status is sent without a body, so anything the application wrote never reaches the client.
-     *
-     * @param status the response status code
-     * @return true for an informational status (1xx), 204 and 304
-     */
-    private static boolean cannotCarryBody(int status) {
-        return (status >= 100 && status < 200) || status == 204 || status == 304;
-    }
-
-    /**
-     * Takes the RIGHTMOST X-Forwarded-For entry, not the leftmost: clients can send an arbitrary XFF header of their own, and the trusted
-     * front proxy (AIO httpd) APPENDS the address it saw -- so the rightmost entry is the nearest trusted hop and cannot be client-forged,
-     * while the leftmost is whatever the client chose to send.
-     */
-    private String resolveSourceIp(HttpServletRequest request) {
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.isBlank()) {
-            String[] hops = forwardedFor.split(",");
-            return hops[hops.length - 1].trim();
-        }
-        return request.getRemoteAddr();
+    private AuditRoute matchingRoute(HttpServletRequest request) {
+        return routes != null ? routes.match(RoutedRequestPath.of(request), request.getMethod()).orElse(null) : null;
     }
 }
