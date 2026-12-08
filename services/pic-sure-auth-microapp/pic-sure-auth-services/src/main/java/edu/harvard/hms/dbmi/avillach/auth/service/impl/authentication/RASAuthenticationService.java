@@ -182,6 +182,14 @@ public class RASAuthenticationService extends OktaAuthenticationService implemen
             );
             return Optional.empty();
         }
+
+        if (StringUtils.isBlank(rasPassport.get().getTxn())) {
+            logWithCode(
+                Level.ERROR, authRequest.get("code"), "validateRASPassport() LOGIN FAILED ___ PASSPORT HAS NO TRANSACTION ID ___ USER: {}",
+                user.getSubject()
+            );
+            return Optional.empty();
+        }
         return rasPassport;
     }
 
@@ -251,9 +259,7 @@ public class RASAuthenticationService extends OktaAuthenticationService implemen
             userClaims.setUser_mapping_id(introspectResponse.get("user_mapping_id").asText());
         }
 
-        if (StringUtils.isNotBlank(rasPassport.getTxn())) {
-            userClaims.setTxn(rasPassport.getTxn());
-        }
+        userClaims.setTxn(rasPassport.getTxn());
         userClaims.setEra_commons_id(
             eraCommonsIdFrom(introspectResponse.get("user_mapping_id"))
                 .or(() -> eraCommonsIdFrom(introspectResponse.get("preferred_username"))).orElse(null)

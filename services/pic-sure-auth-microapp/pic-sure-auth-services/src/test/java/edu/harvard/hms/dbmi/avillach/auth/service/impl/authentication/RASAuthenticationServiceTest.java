@@ -484,14 +484,25 @@ public class RASAuthenticationServiceTest {
     }
 
     @Test
-    public void passportWithoutATransactionIdGivesNoTxnClaim() throws JsonProcessingException {
-        UserClaims missing = claimsOfLogin("\"preferred_username\":\"ABC123@era.nih.gov\"", passportWithTxn(null));
-        UserClaims blank = claimsOfLogin("\"preferred_username\":\"ABC123@era.nih.gov\"", passportWithTxn("  "));
+    public void passportWithoutATransactionIdFailsTheLogin() throws JsonProcessingException {
+        rasAuthenticationLogger.setLevel(Level.INFO);
 
-        assertNull(missing.getTxn());
-        assertFalse(missing.toHashMap().containsKey("txn"));
-        assertFalse(blank.toHashMap().containsKey("txn"));
-        assertEquals("ABC123", missing.getEra_commons_id());
+        for (String txn : Arrays.asList(null, "", "  ")) {
+            String introspectionResponse = "{\"active\":true,\"sub\":\"example_email@test.com\",\"client_id\":\"test_client_id\","
+                + "\"userid\":\"test_userid\",\"preferred_username\":\"ABC123@era.nih.gov\",\"passport_jwt_v11\":\"" + passportWithTxn(txn)
+                + "\"}";
+            mockTokenAndIntrospectionResponses(introspectionResponse);
+            User user = createTestUser();
+            user.setSubject("okta-ras|no-txn-subject");
+            when(userService.createRasUser(any(), any())).thenReturn(Optional.of(user));
+
+            assertNull(rasAuthenticationService.authenticate(authRequest, testDomain), "txn " + txn);
+        }
+
+        assertEquals(3, countLogMessages("PASSPORT HAS NO TRANSACTION ID ___ USER: okta-ras|no-txn-subject"));
+        assertNoLogContains(code);
+        verify(userService, never()).updateUserConsents(any(), any());
+        verify(userService, never()).getUserProfileResponse(any());
     }
 
     /**
