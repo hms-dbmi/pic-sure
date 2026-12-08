@@ -40,6 +40,7 @@ class WorkbenchChatControllerTest {
     private static MockHttpServletRequestBuilder chat() {
         return post("/workbench/chat").contentType(MediaType.APPLICATION_JSON).content(BODY).header("Authorization", TOKEN);
     }
+
     private static MockHttpServletRequestBuilder asUser(MockHttpServletRequestBuilder request, String privileges) {
         return request.header("X-User-Id", "user-a").header("X-Picsure-Access-Type", "authorized").header("X-User-Privileges", privileges);
     }
@@ -65,8 +66,8 @@ class WorkbenchChatControllerTest {
 
         @Test
         void anAssistedSearchCallerGetsTheReplyAndItsViews() throws Exception {
-            mockMvc.perform(asUser(chat(), "ASSISTED_SEARCH")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.response").value("ok")).andExpect(jsonPath("$.views[0]").value("view-1"));
+            mockMvc.perform(asUser(chat(), "ASSISTED_SEARCH")).andExpect(status().isOk()).andExpect(jsonPath("$.response").value("ok"))
+                .andExpect(jsonPath("$.views[0]").value("view-1"));
             assertThat(calls.get()).isEqualTo(1);
         }
 
@@ -89,8 +90,7 @@ class WorkbenchChatControllerTest {
         void fetchingAReplyNeedsAssistedSearchToo() throws Exception {
             mockMvc.perform(asUser(chat(), "ASSISTED_SEARCH")).andExpect(status().isOk());
 
-            mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "ASSISTED_SEARCH"))
-                .andExpect(status().isOk());
+            mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "ASSISTED_SEARCH")).andExpect(status().isOk());
             mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "WORKBENCH"))
                 .andExpect(status().isForbidden());
         }
@@ -99,8 +99,7 @@ class WorkbenchChatControllerTest {
         void thePlainChatEndpointDoesNotExistHere() throws Exception {
             mockMvc.perform(
                 asUser(
-                    post("/chat").contentType(MediaType.APPLICATION_JSON).content(BODY).header("Authorization", TOKEN),
-                    "ASSISTED_SEARCH"
+                    post("/chat").contentType(MediaType.APPLICATION_JSON).content(BODY).header("Authorization", TOKEN), "ASSISTED_SEARCH"
                 )
             ).andExpect(status().isNotFound());
         }
