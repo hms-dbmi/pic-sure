@@ -9,6 +9,26 @@ updates:
     labels:
       - 'dependencies'
 
+  # The workbench sandbox image: hash-locked Python wheels and the digest-pinned base image.
+  # Neither is covered by the Maven updates. Always human-reviewed (not a pom.xml patch bump).
+  - package-ecosystem: 'pip'
+    directory: '/services/pic-sure-ai-service/sandbox-image'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: '[sandbox-image] '
+    labels:
+      - 'dependencies'
+
+  - package-ecosystem: 'docker'
+    directory: '/services/pic-sure-ai-service/sandbox-image'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: '[sandbox-image] '
+    labels:
+      - 'dependencies'
+
   # Keeps the SHA-pinned actions current. These PRs edit .github/, so the risk classifier
   # always sends them to a human; that is intended.
   # One label only: label-checker.yml requires exactly one of its release labels.

@@ -1,0 +1,7 @@
+.venv
+.pylibs
+.pytest_cache
+**/__pycache__
+*.tar
+tests
+test-output.txt

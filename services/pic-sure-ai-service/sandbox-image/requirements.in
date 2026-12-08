@@ -1,0 +1,13 @@
+# The Python packages model code can import. Nothing else is installed.
+# Lock with:  scripts/lock-requirements.sh   (writes requirements.txt with hashes)
+pandas
+numpy
+scipy
+statsmodels
+lifelines
+scikit-learn
+matplotlib
+# kernel stack the bridge drives
+ipykernel
+jupyter_client
+matplotlib-inline
