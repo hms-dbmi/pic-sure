@@ -73,10 +73,8 @@ public class SignUrlService {
         try (S3Presigner presigner = S3Presigner.builder().region(region).build()) {
             GetObjectRequest objectRequest = GetObjectRequest.builder().bucket(bucketName).key(keyName).build();
 
-            GetObjectPresignRequest presignRequest =
-                GetObjectPresignRequest.builder().signatureDuration(Duration.ofMinutes(signedUrlExpiryMinutes)) // The URL will expire in 10
-                                                                                                                // minutes.
-                    .getObjectRequest(objectRequest).build();
+            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofMinutes(signedUrlExpiryMinutes)).getObjectRequest(objectRequest).build();
 
             presignedRequest = presigner.presignGetObject(presignRequest);
         }

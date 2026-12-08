@@ -57,6 +57,7 @@ class AuditBytesContainerTest {
     private Tomcat tomcat;
     private LoggingClient loggingClient;
     private String baseUrl;
+    private HttpClient httpClient;
 
     private static byte[] randomBytes(int size) {
         byte[] bytes = new byte[size];
@@ -95,17 +96,21 @@ class AuditBytesContainerTest {
 
         tomcat.start();
         baseUrl = "http://localhost:" + tomcat.getConnector().getLocalPort();
+        httpClient = HttpClient.newHttpClient();
     }
 
     @AfterEach
     void stopContainer() throws Exception {
+        if (httpClient != null) {
+            httpClient.close();
+        }
         tomcat.stop();
         tomcat.destroy();
     }
 
     private HttpResponse<byte[]> get(String path) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path)).GET().build();
-        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private LoggingEvent sentEvent() {
@@ -187,7 +192,7 @@ class AuditBytesContainerTest {
     void headRequestSendsNoBodyAndReportsZero() throws Exception {
         HttpRequest request =
             HttpRequest.newBuilder(URI.create(baseUrl + "/json")).method("HEAD", HttpRequest.BodyPublishers.noBody()).build();
-        HttpResponse<byte[]> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
 
         assertEquals(200, response.statusCode());
         assertEquals(0, response.body().length);
