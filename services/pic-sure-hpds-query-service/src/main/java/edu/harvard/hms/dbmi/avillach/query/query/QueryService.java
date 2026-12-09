@@ -342,6 +342,9 @@ public class QueryService {
      * HPDS and saves the row. The caller of this method holds the lock of the row, so the consents, the stored row, the query HPDS receives
      * and the saved row all belong to one request at a time.
      *
+     * <p>An answer to a submit that sent the query carries the trigger of the run and the submit time of the row's latest run before it,
+     * read from the row loaded here. An answer from the stored row carries neither.
+     *
      * @param unscoped the query with no authorization filters, which is what the id was derived from
      * @param owner the caller's UUID
      * @param id the id {@link QueryIdentity} derived for the owner and the query
@@ -364,7 +367,10 @@ public class QueryService {
         if (trigger.isEmpty()) {
             return storedStatus(stored.get(), req.getResourceUUID());
         }
-        return runAndSave(target, req, owner, id, consents, trigger.get());
+        QueryStatus started = runAndSave(target, req, owner, id, consents, trigger.get());
+        started.setLastRunTrigger(trigger.get());
+        started.setPreviousRunAt(stored.map(StoredQuery::lastRunAt).orElse(null));
+        return started;
     }
 
     /**
