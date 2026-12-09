@@ -1,5 +1,6 @@
 package edu.harvard.dbmi.avillach.dump;
 
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditInterceptor;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingClientFactory;
 import org.springframework.beans.factory.annotation.Value;
