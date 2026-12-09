@@ -1,6 +1,8 @@
 package edu.harvard.dbmi.avillach.logging.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -115,6 +117,13 @@ class LoggingPropertiesTest {
     void reservedLoggedInOutputFieldNameFailsFast() {
         assertThatThrownBy(() -> withJwtClaimMapping(Map.of("sub", "logged_in"))).isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("JWT_CLAIM_MAPPING").hasMessageContaining("logged_in");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"identity_status", "claimed_identity", "invalid_fields", "invalid_values"})
+    void identityAndValidationOutputFieldNamesAreReserved(String field) {
+        assertThatThrownBy(() -> withJwtClaimMapping(Map.of("sub", field))).isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("JWT_CLAIM_MAPPING").hasMessageContaining(field);
     }
 
     @Test

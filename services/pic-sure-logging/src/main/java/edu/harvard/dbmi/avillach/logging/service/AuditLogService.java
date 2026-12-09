@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static net.logstash.logback.argument.StructuredArguments.entries;
 
@@ -18,7 +20,14 @@ public class AuditLogService {
 
     private static final Logger auditLog = LoggerFactory.getLogger("AUDIT");
     private static final Logger appLog = LoggerFactory.getLogger(AuditLogService.class);
-    private static final int MAX_STRING_LENGTH = 2000;
+    private static final int MAX_METADATA_KEYS = 50;
+    private static final int MAX_ERROR_KEYS = 20;
+    private static final String FRONTEND_CLIENT_TYPE = "frontend";
+    private static final String CLIENT_TYPE_CLAIMED = "client_type_claimed";
+    private static final String VERIFIED = "verified";
+    private static final String EXPIRED = "expired";
+    private static final String UNVERIFIED = "unverified";
+    private static final Set<String> IDENTITY_STATUSES = Set.of(VERIFIED, EXPIRED, "rejected", UNVERIFIED, "anonymous");
 
     private final LoggingProperties config;
     private final JwtDecodeService jwtDecodeService;
@@ -32,64 +41,41 @@ public class AuditLogService {
         this.submissionFailedCounter = meterRegistry.counter("picsure.audit.submission.failed");
     }
 
-    public void logEvent(AuditEvent event, String authorizationHeader, String requestIdHeader) {
+    /**
+     * Assembles and writes one audit line.
+     *
+     * @param auditIdentityHeader the sender's verdict on the token ({@code X-Audit-Identity}), which decides where its claims are written
+     */
+    public void logEvent(AuditEvent event, String authorizationHeader, String requestIdHeader, String auditIdentityHeader) {
         if (event == null) {
             appLog.warn("logEvent called with null event, ignoring");
             return;
         }
         try {
+            EventSanitizer sanitizer = new EventSanitizer();
             LinkedHashMap<String, Object> fields = new LinkedHashMap<>();
 
-            // 1. Timestamp
             fields.put("_time", Instant.now().toString());
 
-            // 2. Event fields
-            putIfNotNull(fields, "event_type", event.eventType());
-            putIfNotNull(fields, "action", event.action());
-            putIfNotNull(fields, "client_type", event.clientType());
+            fields.put("event_type", sanitizer.eventType(event.eventType()));
+            putIfNotNull(fields, "action", sanitizer.matching("action", event.action(), EventSanitizer.ACTION));
+            putIfNotNull(fields, "client_type", sanitizer.matching("client_type", event.clientType(), EventSanitizer.CLIENT_TYPE));
+            putIfNotNull(fields, "caller", sanitizer.matching("caller", event.caller(), EventSanitizer.CALLER));
+            putIfNotNull(fields, "session_id", sanitizer.matching("session_id", event.sessionId(), EventSanitizer.SESSION_ID));
 
-            String caller = event.caller();
-            if (caller != null && !caller.isBlank()) {
-                fields.put("caller", truncate(caller));
-            }
+            putIdentity(fields, sanitizer, authorizationHeader, auditIdentityHeader, event.clientType());
 
-            // 2b. Session ID: prefer top-level field, fall back to metadata for old clients
-            String sessionId = event.sessionId();
-            if ((sessionId == null || sessionId.isBlank()) && event.metadata() != null) {
-                Object metaSessionId = event.metadata().get("session_id");
-                if (metaSessionId != null) {
-                    sessionId = metaSessionId.toString();
-                }
-            }
-            if (sessionId != null && !sessionId.isBlank()) {
-                fields.put("session_id", truncate(sessionId));
-            }
-
-            // 3. User fields from JWT
-            Map<String, Object> userClaims = jwtDecodeService.extractClaims(authorizationHeader);
-            fields.putAll(userClaims);
-
-            // 4. Platform fields
             putIfNotNull(fields, "app", config.app());
             putIfNotNull(fields, "platform", config.platform());
             putIfNotNull(fields, "environment", config.environment());
             putIfNotNull(fields, "hostname", config.hostname());
 
-            // 5. Request fields
-            flattenRequest(fields, event.request(), requestIdHeader);
+            putRequest(fields, sanitizer, event.request(), requestIdHeader);
 
-            // 6. Metadata and error (nested, only if non-empty)
-            if (event.metadata() != null && !event.metadata().isEmpty()) {
-                // Strip session_id from metadata since it is now a top-level field
-                LinkedHashMap<String, Object> filteredMetadata = new LinkedHashMap<>(event.metadata());
-                filteredMetadata.remove("session_id");
-                if (!filteredMetadata.isEmpty()) {
-                    fields.put("metadata", filteredMetadata);
-                }
-            }
-            if (event.error() != null && !event.error().isEmpty()) {
-                fields.put("error", event.error());
-            }
+            putIfNotNull(fields, "metadata", metadata(sanitizer, event.metadata()));
+            putIfNotNull(fields, "error", sanitizer.nested("error", event.error(), MAX_ERROR_KEYS));
+
+            sanitizer.putFindings(fields);
 
             auditLog.info("{}", entries(fields));
             submittedCounter.increment();
@@ -100,50 +86,80 @@ public class AuditLogService {
         }
     }
 
-    private void flattenRequest(LinkedHashMap<String, Object> fields, RequestInfo request, String requestIdHeader) {
-        if (request != null) {
-            // request_id from body takes priority
-            if (request.requestId() != null && !request.requestId().isBlank()) {
-                fields.put("request_id", truncate(request.requestId()));
-            } else if (requestIdHeader != null && !requestIdHeader.isBlank()) {
-                fields.put("request_id", truncate(requestIdHeader));
-            }
+    /**
+     * Decides how much of the token to trust from the sender's verdict. {@code verified} and {@code expired} write the claims as user
+     * fields; {@code unverified} nests them under {@code claimed_identity} so they never look like a real identity; {@code rejected} and
+     * {@code anonymous} skip decoding. With no verdict, frontend events count as {@code unverified} and other senders, which hold the
+     * logging key, keep the claims as user fields with no {@code identity_status}. An unrecognised verdict counts as {@code unverified} and
+     * is flagged.
+     */
+    private void putIdentity(
+        Map<String, Object> fields, EventSanitizer sanitizer, String authorizationHeader, String auditIdentityHeader, String clientType
+    ) {
+        String status;
+        if (auditIdentityHeader == null || auditIdentityHeader.isBlank()) {
+            status = FRONTEND_CLIENT_TYPE.equals(clientType) ? UNVERIFIED : null;
+        } else if (IDENTITY_STATUSES.contains(auditIdentityHeader)) {
+            status = auditIdentityHeader;
+        } else {
+            sanitizer.flag("identity_status", auditIdentityHeader);
+            status = UNVERIFIED;
+        }
 
-            putIfNotNull(fields, "method", request.method());
-            putIfNotNull(fields, "url", request.url());
-            putIfNotNull(fields, "query_string", request.queryString());
-            putIfNotNull(fields, "src_ip", request.srcIp());
-            putIfNotNull(fields, "dest_ip", request.destIp());
-            if (request.destPort() != null) {
-                fields.put("dest_port", request.destPort());
-            }
-            putIfNotNull(fields, "http_user_agent", request.httpUserAgent());
-            putIfNotNull(fields, "http_content_type", request.httpContentType());
-            if (request.status() != null) {
-                fields.put("status", request.status());
-            }
-            if (request.bytes() != null) {
-                fields.put("bytes", request.bytes());
-            }
-            if (request.duration() != null) {
-                fields.put("duration", request.duration());
-            }
-            putIfNotNull(fields, "referrer", request.referrer());
-        } else if (requestIdHeader != null && !requestIdHeader.isBlank()) {
-            fields.put("request_id", truncate(requestIdHeader));
+        boolean userFields = status == null || status.equals(VERIFIED) || status.equals(EXPIRED);
+        boolean decode = userFields || status.equals(UNVERIFIED);
+        Optional<Map<String, Object>> claims = decode ? jwtDecodeService.decodeClaims(authorizationHeader) : Optional.empty();
+
+        if (userFields) {
+            claims.ifPresent(fields::putAll);
+        }
+        fields.put("logged_in", userFields && claims.isPresent());
+        if (status != null) {
+            fields.put("identity_status", status);
+        }
+        if (UNVERIFIED.equals(status)) {
+            claims.filter(c -> !c.isEmpty()).ifPresent(c -> fields.put("claimed_identity", c));
         }
     }
 
-    private void putIfNotNull(Map<String, Object> map, String key, String value) {
+    private void putRequest(Map<String, Object> fields, EventSanitizer sanitizer, RequestInfo request, String requestIdHeader) {
+        String requestId =
+            request != null && request.requestId() != null && !request.requestId().isBlank() ? request.requestId() : requestIdHeader;
+        putIfNotNull(fields, "request_id", sanitizer.freeText("request_id", requestId));
+        if (request == null) {
+            return;
+        }
+        putIfNotNull(fields, "method", sanitizer.matching("method", request.method(), EventSanitizer.METHOD));
+        putIfNotNull(fields, "url", sanitizer.freeText("url", request.url()));
+        putIfNotNull(fields, "query_string", sanitizer.freeText("query_string", request.queryString()));
+        putIfNotNull(fields, "src_ip", sanitizer.ipLiteral("src_ip", request.srcIp()));
+        putIfNotNull(fields, "dest_ip", sanitizer.ipLiteral("dest_ip", request.destIp()));
+        putIfNotNull(fields, "dest_port", sanitizer.inRange("dest_port", request.destPort(), 0, 65_535));
+        putIfNotNull(fields, "http_user_agent", sanitizer.freeText("http_user_agent", request.httpUserAgent()));
+        putIfNotNull(fields, "http_content_type", sanitizer.freeText("http_content_type", request.httpContentType()));
+        putIfNotNull(fields, "status", sanitizer.inRange("status", request.status(), 100, 599));
+        putIfNotNull(fields, "bytes", sanitizer.inRange("bytes", request.bytes(), 0, Long.MAX_VALUE));
+        putIfNotNull(fields, "duration", sanitizer.inRange("duration", request.duration(), 0, Long.MAX_VALUE));
+        putIfNotNull(fields, "referrer", sanitizer.freeText("referrer", request.referrer()));
+    }
+
+    /** Backends copy the raw {@code X-Client-Type} header into {@code client_type_claimed}, so it gets the free-text cleaning. */
+    private static Map<String, Object> metadata(EventSanitizer sanitizer, Map<String, Object> metadata) {
+        Map<String, Object> result = sanitizer.nested("metadata", metadata, MAX_METADATA_KEYS);
+        if (result != null && result.get(CLIENT_TYPE_CLAIMED) instanceof String claimed) {
+            String cleaned = sanitizer.freeText("metadata." + CLIENT_TYPE_CLAIMED, claimed);
+            if (cleaned == null) {
+                result.remove(CLIENT_TYPE_CLAIMED);
+            } else {
+                result.put(CLIENT_TYPE_CLAIMED, cleaned);
+            }
+        }
+        return result;
+    }
+
+    private static void putIfNotNull(Map<String, Object> map, String key, Object value) {
         if (value != null) {
-            map.put(key, truncate(value));
+            map.put(key, value);
         }
-    }
-
-    private static String truncate(String value) {
-        if (value != null && value.length() > MAX_STRING_LENGTH) {
-            return value.substring(0, MAX_STRING_LENGTH);
-        }
-        return value;
     }
 }
