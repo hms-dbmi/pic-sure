@@ -73,18 +73,19 @@ public class InternalQueryModelsTest {
         assertEquals(
             "{\"picsureId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\",\"query\":\"{}\",\"resourceResultId\":\"rr-1\","
                 + "\"status\":\"AVAILABLE\",\"version\":\"3\",\"metadata\":null,\"startTime\":1790777100000,\"readyTime\":null,"
-                + "\"userUuid\":null,\"consents\":null,\"runId\":null}",
+                + "\"userUuid\":null,\"consents\":null,\"runId\":null,\"lastRunAt\":null}",
             mapper.writeValueAsString(stored)
         );
     }
 
     @Test
     public void storedQueryCarriesOwnerConsentsAndLatestRun() throws JsonProcessingException {
-        StoredQuery stored = new StoredQuery(ID, "{}", "rr-1", "AVAILABLE", "3", null, 1790777100000L, null, OWNER, CONSENTS, RUN);
+        StoredQuery stored =
+            new StoredQuery(ID, "{}", "rr-1", "AVAILABLE", "3", null, 1790777100000L, null, OWNER, CONSENTS, RUN, 1790777160000L);
         String json = "{\"picsureId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\",\"query\":\"{}\",\"resourceResultId\":\"rr-1\","
             + "\"status\":\"AVAILABLE\",\"version\":\"3\",\"metadata\":null,\"startTime\":1790777100000,\"readyTime\":null,"
             + "\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\",\"consents\":" + CONSENTS_JSON
-            + ",\"runId\":\"0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77\"}";
+            + ",\"runId\":\"0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77\",\"lastRunAt\":1790777160000}";
 
         assertEquals(json, mapper.writeValueAsString(stored));
         assertEquals(stored, mapper.readValue(json, StoredQuery.class));
@@ -97,6 +98,7 @@ public class InternalQueryModelsTest {
         assertNull(stored.userUuid());
         assertNull(stored.consents());
         assertNull(stored.runId());
+        assertNull(stored.lastRunAt());
     }
 
     @Test

@@ -441,6 +441,7 @@ class QueryPersistenceServiceTest {
         StoredQuery stored = service.get(picsureId);
         assertThat(stored.consents()).containsExactlyEntriesOf(Map.of(CONSENTS, List.of("phs1.c1")));
         assertThat(stored.runId()).isEqualTo(runs.get(1).getRunId());
+        assertThat(stored.lastRunAt()).isEqualTo(runs.get(1).getSubmittedAt().toEpochMilli());
     }
 
     @Test
