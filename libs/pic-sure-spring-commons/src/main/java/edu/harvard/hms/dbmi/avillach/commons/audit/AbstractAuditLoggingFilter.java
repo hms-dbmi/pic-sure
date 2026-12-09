@@ -94,10 +94,12 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
             failure = e;
             throw e;
         } finally {
-            try {
-                send(request, countedResponse, System.currentTimeMillis() - startTime, chainReturned, failure);
-            } catch (Exception e) {
-                logger.warn("{} failed to log request", getClass().getSimpleName(), e);
+            if (emitsEvent(request)) {
+                try {
+                    send(request, countedResponse, System.currentTimeMillis() - startTime, chainReturned, failure);
+                } catch (Exception e) {
+                    logger.warn("{} failed to log request", getClass().getSimpleName(), e);
+                }
             }
             afterChain(request, response);
         }
@@ -111,6 +113,17 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
      */
     protected boolean skip(HttpServletRequest request) {
         return request.getRequestURI().startsWith("/actuator");
+    }
+
+    /**
+     * Tells whether a request that ran through the filter gets an event. Called after the chain, so a decision the chain recorded on the
+     * request can be read. Unlike {@link #skip(HttpServletRequest)}, a request this rejects still runs inside the filter.
+     *
+     * @param request the request that was served
+     * @return true by default
+     */
+    protected boolean emitsEvent(HttpServletRequest request) {
+        return true;
     }
 
     /**
@@ -184,6 +197,16 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
     }
 
     /**
+     * Returns the {@code Authorization} value passed to the client with the event, which the logging service reads user claims from.
+     *
+     * @param request the request being served
+     * @return the {@code Authorization} header by default, or null when none was sent, so the event is sent without one
+     */
+    protected String authorization(HttpServletRequest request) {
+        return request.getHeader("Authorization");
+    }
+
+    /**
      * Adds details to the error map of an event whose status is 400 or above. Does nothing by default.
      *
      * @param error the error map, already holding {@code status} and {@code error_type}
@@ -242,7 +265,7 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
         }
         LoggingEvent event = eventBuilder.build();
 
-        String authHeader = request.getHeader("Authorization");
+        String authHeader = authorization(request);
         if (authHeader != null || requestId != null) {
             client.send(event, authHeader, requestId);
         } else {
@@ -282,33 +305,16 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
 
     /**
      * Returns the address reported as {@code src_ip}: the leftmost {@code X-Forwarded-For} entry, else the remote address. The leftmost
-     * entry is the address the first proxy saw, which a client can also set by sending its own header. A filter behind a proxy that appends
-     * to the header can report the rightmost entry with {@link #rightmostSourceIp(HttpServletRequest)} instead.
+     * entry is the address the first proxy saw, which a client can also set by sending its own header.
      *
      * @param request the request being served
      * @return the source address to report
      */
     protected String sourceIp(HttpServletRequest request) {
-        return forwardedForEntry(request, false);
-    }
-
-    /**
-     * Returns the rightmost {@code X-Forwarded-For} entry, the address the nearest proxy appended, else the remote address. A client cannot
-     * forge it, but behind more than one appending proxy it is the address of the proxy in front of the nearest one, not the user.
-     *
-     * @param request the request being served
-     * @return the rightmost forwarded address, or the remote address when the header is absent or blank
-     */
-    protected static String rightmostSourceIp(HttpServletRequest request) {
-        return forwardedForEntry(request, true);
-    }
-
-    private static String forwardedForEntry(HttpServletRequest request, boolean rightmost) {
         String forwardedFor = request.getHeader("X-Forwarded-For");
         if (forwardedFor == null || forwardedFor.isBlank()) {
             return request.getRemoteAddr();
         }
-        String[] hops = forwardedFor.split(",");
-        return hops[rightmost ? hops.length - 1 : 0].trim();
+        return forwardedFor.split(",")[0].trim();
     }
 }
