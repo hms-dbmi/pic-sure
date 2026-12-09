@@ -136,7 +136,7 @@ class InternalQueryWireTest {
             .contains(
                 ",\"readyTime\":null,\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\","
                     + "\"consents\":{\"\\\\_consents\\\\\":[\"phs1.c1\",\"phs2.c1\"]},\"runId\":\""
-            ).matches(".*,\"runId\":\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\"}$");
+            ).matches(".*,\"runId\":\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\",\"lastRunAt\":\\d+}$");
     }
 
     @Test
@@ -147,7 +147,8 @@ class InternalQueryWireTest {
             .andExpect(status().isOk()).andExpect(
                 content().string(
                     "{\"picsureId\":\"" + saved.getUuid() + "\",\"query\":\"\",\"resourceResultId\":null,\"status\":null,\"version\":null,"
-                        + "\"metadata\":null,\"startTime\":null,\"readyTime\":null,\"userUuid\":null,\"consents\":null,\"runId\":null}"
+                        + "\"metadata\":null,\"startTime\":null,\"readyTime\":null,\"userUuid\":null,\"consents\":null,\"runId\":null,"
+                        + "\"lastRunAt\":null}"
                 )
             );
     }

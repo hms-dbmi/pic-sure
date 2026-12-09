@@ -554,12 +554,12 @@ public class QueryPersistenceService {
     }
 
     private StoredQuery toDto(Query entity) {
-        UUID latestRunId = runs.findFirstByQueryUuidOrderBySubmittedAtDesc(entity.getUuid()).map(QueryRun::getRunId).orElse(null);
+        Optional<QueryRun> latestRun = runs.findFirstByQueryUuidOrderBySubmittedAtDesc(entity.getUuid());
         return new StoredQuery(
             entity.getUuid(), stripResourceCredentials(entity.getQuery()), entity.getResourceResultId(),
             entity.getStatus() == null ? null : entity.getStatus().name(), entity.getVersion(), encodeMetadata(entity.getMetadata()),
             toEpochMillis(entity.getStartTime()), toEpochMillis(entity.getReadyTime()), entity.getUserUuid(), entity.getConsents(),
-            latestRunId
+            latestRun.map(QueryRun::getRunId).orElse(null), latestRun.map(run -> toEpochMillis(run.getSubmittedAt())).orElse(null)
         );
     }
 

@@ -48,8 +48,34 @@ public record StoredQuery(
     @Schema(
         description = "The id of the latest recorded run of the query, or null when no run was recorded.",
         example = "0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77"
-    ) UUID runId
+    ) UUID runId,
+    @Schema(
+        description = "When the latest recorded run of the query was submitted, in epoch milliseconds, or null when no run was recorded.",
+        example = "1790777100000"
+    ) Long lastRunAt
 ) {
+
+    /**
+     * Builds a stored query that does not say when its latest run was submitted.
+     *
+     * @param picsureId the PIC-SURE id of the query
+     * @param query the stored query request as a JSON string
+     * @param resourceResultId the id HPDS assigned to the result
+     * @param status the status as a {@link PicSureStatus} constant name
+     * @param version the query format version
+     * @param metadata result metadata as base64 text
+     * @param startTime when the query was saved, in epoch milliseconds
+     * @param readyTime when the query first became AVAILABLE, in epoch milliseconds
+     * @param userUuid the UUID of the user who owns the row
+     * @param consents the consents of the latest run
+     * @param runId the id of the latest recorded run
+     */
+    public StoredQuery(
+        UUID picsureId, String query, String resourceResultId, String status, String version, String metadata, Long startTime,
+        Long readyTime, UUID userUuid, Map<String, List<String>> consents, UUID runId
+    ) {
+        this(picsureId, query, resourceResultId, status, version, metadata, startTime, readyTime, userUuid, consents, runId, null);
+    }
 
     /**
      * Builds a stored query with timing and no owner, consents or run, the shape of a row stored without an owner.
