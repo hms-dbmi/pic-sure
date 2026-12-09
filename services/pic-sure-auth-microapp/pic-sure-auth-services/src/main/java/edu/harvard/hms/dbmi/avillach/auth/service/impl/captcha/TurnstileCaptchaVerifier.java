@@ -103,17 +103,18 @@ public class TurnstileCaptchaVerifier implements CaptchaVerifier {
         try {
             ResponseEntity<String> response = restTemplate.postForEntity(siteVerifyUrl, new HttpEntity<>(form, headers), String.class);
             if (!response.getStatusCode().is2xxSuccessful()) {
-                logger.warn("Turnstile verification returned non-success status: {}", response.getStatusCode());
+                int statusCode = response.getStatusCode().value();
+                logger.warn("Turnstile verification returned non-success status: {}", statusCode);
                 return false;
             }
             JsonNode body = objectMapper.readTree(response.getBody());
             if (!body.path("success").asBoolean(false)) {
-                logger.warn("Turnstile rejected the token: error-codes={}", body.path("error-codes"));
+                logger.warn("Turnstile rejected the token: error-codes={}", TurnstileErrorCode.loggableValues(body.path("error-codes")));
                 return false;
             }
             String action = body.path("action").asText("");
             if (!action.isEmpty() && !EXPECTED_ACTION.equals(action)) {
-                logger.warn("Turnstile token was minted for a different action: {}", action);
+                logger.warn("Turnstile token was minted for an unexpected action, expected {}", EXPECTED_ACTION);
                 return false;
             }
             return true;
