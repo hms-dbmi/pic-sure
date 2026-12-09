@@ -4,12 +4,14 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
 import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomApplicationDetails;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
+import edu.harvard.hms.dbmi.avillach.auth.service.impl.ApiKeyService;
 import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -166,12 +168,24 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
 
             LoggingEvent event = eventBuilder.build();
 
-            // Send the event with bearer token passthrough
+            AuditIdentity identity = authentication != null && authentication.isAuthenticated()
+                && (authentication.getPrincipal() instanceof CustomUserDetails
+                    || authentication.getPrincipal() instanceof CustomApplicationDetails) ? AuditIdentity.VERIFIED
+                        : AuditIdentity.UNVERIFIED;
             String authHeader = request.getHeader("Authorization");
+            if (identity == AuditIdentity.UNVERIFIED && authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                String token = authHeader.substring(7).trim();
+                if (
+                    token.startsWith(ApiKeyService.USER_KEY_PREFIX) || token.startsWith(ApiKeyService.PLATFORM_KEY_PREFIX)
+                        || token.startsWith(ApiKeyService.OPEN_SESSION_KEY_PREFIX)
+                ) {
+                    identity = AuditIdentity.WITHHELD;
+                }
+            }
             String requestId = request.getHeader("X-Request-Id");
 
             if (authHeader != null || requestId != null) {
-                loggingClient.send(event, authHeader, requestId);
+                loggingClient.send(event, authHeader, requestId, identity);
             } else {
                 loggingClient.send(event);
             }

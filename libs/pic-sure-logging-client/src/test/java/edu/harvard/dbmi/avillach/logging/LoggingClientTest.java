@@ -1,5 +1,8 @@
 package edu.harvard.dbmi.avillach.logging;
 
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,14 +31,18 @@ class LoggingClientTest {
         final String contentType;
         final String apiKey;
         final String authorization;
+        final String auditIdentity;
         final String requestId;
         final int responseCode;
 
-        ReceivedRequest(String body, String contentType, String apiKey, String authorization, String requestId, int responseCode) {
+        ReceivedRequest(
+            String body, String contentType, String apiKey, String authorization, String requestId, String auditIdentity, int responseCode
+        ) {
             this.body = body;
             this.contentType = contentType;
             this.apiKey = apiKey;
             this.authorization = authorization;
+            this.auditIdentity = auditIdentity;
             this.requestId = requestId;
             this.responseCode = responseCode;
         }
@@ -57,7 +64,11 @@ class LoggingClientTest {
             String authorization = exchange.getRequestHeaders().getFirst("Authorization");
             String requestId = exchange.getRequestHeaders().getFirst("X-Request-Id");
 
-            received.add(new ReceivedRequest(body, contentType, apiKey, authorization, requestId, 202));
+            received.add(
+                new ReceivedRequest(
+                    body, contentType, apiKey, authorization, requestId, exchange.getRequestHeaders().getFirst("X-Audit-Identity"), 202
+                )
+            );
             exchange.sendResponseHeaders(202, -1);
             exchange.close();
             latch.countDown();
@@ -108,6 +119,7 @@ class LoggingClientTest {
         ReceivedRequest req = received.get(0);
         assertEquals("Bearer jwt-token-123", req.authorization);
         assertEquals("req-abc-456", req.requestId);
+        assertEquals("unverified", req.auditIdentity);
     }
 
     @Test
@@ -145,6 +157,7 @@ class LoggingClientTest {
 
         assertDoesNotThrow(() -> client.send(LoggingEvent.builder("TEST").build()));
         assertDoesNotThrow(() -> client.send(LoggingEvent.builder("TEST").build(), "Bearer token", "req-id"));
+        assertDoesNotThrow(() -> client.send(LoggingEvent.builder("TEST").build(), "Bearer token", "req-id", AuditIdentity.VERIFIED));
         assertDoesNotThrow(() -> client.send(null));
         assertFalse(client.isEnabled());
     }
@@ -207,4 +220,40 @@ class LoggingClientTest {
         assertDoesNotThrow(() -> client.send(LoggingEvent.builder("TEST").build()));
         assertTrue(latch.await(5, TimeUnit.SECONDS), "Server should receive request");
     }
+
+    @ParameterizedTest
+    @EnumSource(AuditIdentity.class)
+    void explicitVerdictControlsIdentityHeaders(AuditIdentity identity) throws Exception {
+        createClient().send(LoggingEvent.builder("ACCESS").build(), "Bearer test-token", "request-identity", identity);
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        ReceivedRequest req = received.get(0);
+        assertEquals("request-identity", req.requestId);
+        assertEquals(identity == AuditIdentity.WITHHELD ? null : "Bearer test-token", req.authorization);
+        assertEquals(switch (identity) {
+            case VERIFIED -> "verified";
+            case UNVERIFIED -> "unverified";
+            case WITHHELD -> null;
+        }, req.auditIdentity);
+    }
+
+    @ParameterizedTest
+    @EnumSource(AuditIdentity.class)
+    void absentTokenOmitsBothIdentityHeaders(AuditIdentity identity) throws Exception {
+        createClient().send(LoggingEvent.builder("ACCESS").build(), null, "request-identity", identity);
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertNull(received.get(0).authorization);
+        assertNull(received.get(0).auditIdentity);
+    }
+
+    @Test
+    void nullVerdictDoesNotAttestAuthentication() throws Exception {
+        createClient().send(LoggingEvent.builder("ACCESS").build(), "Bearer test-token", null, null);
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertEquals("Bearer test-token", received.get(0).authorization);
+        assertEquals("unverified", received.get(0).auditIdentity);
+    }
+
 }

@@ -87,16 +87,16 @@ class RateLimitAuditEventTest {
         return request;
     }
 
-    /** What the audit filter handed the {@link LoggingClient}: the event and both headers it forwards to the logging service. */
+    /** What the audit filter handed the {@link LoggingClient}: the event and correlation headers passed to the logging client. */
     private record Sent(LoggingEvent event, String authorization, String requestId) {
     }
 
-    /** The one send. A request id is always present (RequestIdFilter), so the three-argument overload is the one called. */
+    /** The one send. A request id is always present (RequestIdFilter), so the explicit-verdict overload is the one called. */
     private Sent sent() {
         ArgumentCaptor<LoggingEvent> event = ArgumentCaptor.forClass(LoggingEvent.class);
         ArgumentCaptor<String> authorization = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> requestId = ArgumentCaptor.forClass(String.class);
-        verify(logging).send(event.capture(), authorization.capture(), requestId.capture());
+        verify(logging).send(event.capture(), authorization.capture(), requestId.capture(), any());
         return new Sent(event.getValue(), authorization.getValue(), requestId.getValue());
     }
 

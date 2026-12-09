@@ -88,7 +88,7 @@ class AuditDestinationOverrideTest {
 
         assertThat(response.getBody()).isEqualTo("hpds-ok");
         ArgumentCaptor<LoggingEvent> emitted = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient, timeout(5000)).send(emitted.capture(), any(), any());
+        verify(loggingClient, timeout(5000)).send(emitted.capture(), any(), any(), any());
         assertThat(emitted.getValue().getRequest().getDestIp()).isEqualTo("198.51.100.20");
         assertThat(emitted.getValue().getRequest().getDestPort()).isEqualTo(443);
         assertThat(emitted.getValue().getRequest().getBytes()).isEqualTo(7);

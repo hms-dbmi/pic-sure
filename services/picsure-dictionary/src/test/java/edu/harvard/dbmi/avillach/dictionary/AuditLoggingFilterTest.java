@@ -1,5 +1,10 @@
 package edu.harvard.dbmi.avillach.dictionary;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -99,4 +104,26 @@ class AuditLoggingFilterTest {
 
         assertThrows(ServletException.class, () -> filter.doFilter(mockRequest(), new MockHttpServletResponse(), failing));
     }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"authorized", "open", "unknown", "AUTHORIZED"})
+    void onlyAuthorizedAccessVerifiesTheToken(String accessType) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/concepts");
+        request.addHeader("Authorization", "Bearer user-token");
+        request.addHeader("X-Request-Id", "request-identity");
+        request.addHeader("X-User-Id", "OPEN_ACCESS:host");
+        request.addHeader("X-Audit-Identity", "verified");
+        if (accessType != null) request.addHeader("X-Picsure-Access-Type", accessType);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(403);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        verify(loggingClient).send(
+            any(LoggingEvent.class), eq("Bearer user-token"), eq("request-identity"),
+            eq("authorized".equals(accessType) ? AuditIdentity.VERIFIED : AuditIdentity.UNVERIFIED)
+        );
+    }
+
 }

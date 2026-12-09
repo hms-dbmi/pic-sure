@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
@@ -98,7 +99,9 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
             String authHeader = request.getHeader("Authorization");
             String requestId = request.getHeader("X-Request-Id");
             if (authHeader != null || requestId != null) {
-                loggingClient.send(event, authHeader, requestId);
+                AuditIdentity identity =
+                    "authorized".equals(request.getHeader("X-Picsure-Access-Type")) ? AuditIdentity.VERIFIED : AuditIdentity.UNVERIFIED;
+                loggingClient.send(event, authHeader, requestId, identity);
             } else {
                 loggingClient.send(event);
             }

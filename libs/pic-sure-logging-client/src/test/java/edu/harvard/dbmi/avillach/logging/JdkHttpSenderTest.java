@@ -27,9 +27,9 @@ class JdkHttpSenderTest {
             URI endpoint = URI.create(config.getBaseUrl() + "/audit");
             LoggingEvent event = LoggingEvent.builder("TEST").build();
 
-            sender.send(BODY, endpoint, config, event, null, null); // occupies the single permit
-            sender.send(BODY, endpoint, config, event, null, null);
-            sender.send(BODY, endpoint, config, event, null, null);
+            sender.send(BODY, endpoint, config, event, null, null, AuditIdentity.WITHHELD); // occupies the single permit
+            sender.send(BODY, endpoint, config, event, null, null, AuditIdentity.WITHHELD);
+            sender.send(BODY, endpoint, config, event, null, null, AuditIdentity.WITHHELD);
 
             assertEquals(2, sender.droppedCount(), "sends past the in-flight cap should be dropped, not queued");
             assertEquals(0, sender.availablePermits());
@@ -47,7 +47,7 @@ class JdkHttpSenderTest {
         JdkHttpSender sender = new JdkHttpSender(config, 1);
         URI endpoint = URI.create(config.getBaseUrl() + "/audit");
 
-        sender.send(BODY, endpoint, config, LoggingEvent.builder("TEST").build(), null, null);
+        sender.send(BODY, endpoint, config, LoggingEvent.builder("TEST").build(), null, null, AuditIdentity.WITHHELD);
 
         long deadline = System.currentTimeMillis() + 5000;
         while (sender.availablePermits() < 1 && System.currentTimeMillis() < deadline) {

@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
@@ -120,12 +121,10 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
 
                 LoggingEvent event = eventBuilder.build();
 
-                // Send with bearer token passthrough
-                String authHeader = request.getHeader("Authorization");
                 String requestId = request.getHeader("X-Request-Id");
 
-                if (authHeader != null || requestId != null) {
-                    loggingClient.send(event, authHeader, requestId);
+                if (requestId != null) {
+                    loggingClient.send(event, null, requestId, AuditIdentity.WITHHELD);
                 } else {
                     loggingClient.send(event);
                 }
