@@ -1,9 +1,13 @@
 package edu.harvard.hms.dbmi.avillach.commons.audit;
 
 import java.io.IOException;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +18,7 @@ import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
 import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
+import edu.harvard.hms.dbmi.avillach.commons.net.ClientIpResolver;
 import edu.harvard.hms.dbmi.avillach.commons.request.RoutedRequestPath;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -22,19 +27,23 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Base {@link OncePerRequestFilter} that maps each non-skipped request to an {@link AuditRoute} and emits an audit event through the
- * {@link LoggingClient}. Both the skip check and route matching use {@link RoutedRequestPath}, the decoded path a path-pattern router
+ * {@link LoggingClient}. Both the event-skip check and route matching use {@link RoutedRequestPath}, the decoded path a path-pattern router
  * matches, so an encoded spelling of a path is skipped or gets the same event type and action exactly as its plain spelling does; the
- * event's {@code url} stays the raw request URI. {@code shouldNotFilter} is deliberately {@code protected} and non-final so gateway
- * subclasses can widen the skip set for pass-through paths. <p> Each event reports {@code dest_ip} and {@code dest_port}, the configured
- * values when present and otherwise the request's local address and port. <p> {@code bytes} is the number of response body bytes written to
- * the response's output stream while the rest of the chain ran, before compression or chunk framing, counted by a
- * {@link ByteCountingResponseWrapper}. It is left unset when that count is not what the client received: after {@code sendError}, where the
- * container renders the body later, when the response's writer was used, since characters written to it are not counted, when the chain
- * exits by throwing, and when asynchronous processing has started and the body may still be being written. It is 0 for a {@code HEAD}
- * request, for a status that cannot carry a body (1xx, 204 and 304) and after a redirect, where the client receives no body whatever was
- * written, and 0 for a response with no body.
+ * event's {@code url} stays the raw request URI. Requests {@link #skipsEvent} matches still run inside the filter and emit nothing, unless
+ * the chain marks them with {@link #AUDIT_REQUIRED_ATTRIBUTE}; subclasses widen that skip set by overriding {@code skipsEvent}. Overriding
+ * the protected, non-final {@code shouldNotFilter} bypasses the filter outright, so such requests are never audited, marked or not. <p>
+ * Each event reports {@code dest_ip} and {@code dest_port}, the configured values when present and otherwise the request's local address
+ * and port. <p> {@code bytes} is the number of response body bytes written to the response's output stream while the rest of the chain ran,
+ * before compression or chunk framing, counted by a {@link ByteCountingResponseWrapper}. It is left unset when that count is not what the
+ * client received: after {@code sendError}, where the container renders the body later, when the response's writer was used, since
+ * characters written to it are not counted, when the chain exits by throwing, and when asynchronous processing has started and the body may
+ * still be being written. It is 0 for a {@code HEAD} request, for a status that cannot carry a body (1xx, 204 and 304) and after a
+ * redirect, where the client receives no body whatever was written, and 0 for a response with no body.
  */
 public class AuditLoggingFilter extends OncePerRequestFilter {
+
+    /** Request attribute that, when {@link Boolean#TRUE}, forces an event for a path or method this filter otherwise skips. */
+    public static final String AUDIT_REQUIRED_ATTRIBUTE = AuditLoggingFilter.class.getName() + ".required";
 
     private static final Logger logger = LoggerFactory.getLogger(AuditLoggingFilter.class);
 
@@ -45,6 +54,8 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
     private final ClientTypeAllowlist clientTypes;
     private final String destIp;
     private final Integer destPort;
+    private final Predicate<String> forwardAuthorization;
+    private final Function<HttpServletRequest, String> sourceIp;
 
     /**
      * Creates a filter that records the client-supplied {@code X-Client-Type} header as the audit event's {@code caller}.
@@ -92,6 +103,30 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
         String destIp, Integer destPort
     ) {
+        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, authorization -> true);
+    }
+
+    /**
+     * @param destIp as for the seven-argument constructor
+     * @param destPort as for the seven-argument constructor
+     * @param forwardAuthorization whether a request's {@code Authorization} value is passed on to the logging service, which reads user
+     *        claims from it; a rejected value is dropped and the event is sent without one
+     */
+    public AuditLoggingFilter(
+        LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
+        String destIp, Integer destPort, Predicate<String> forwardAuthorization
+    ) {
+        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, forwardAuthorization, AuditLoggingFilter::resolveSourceIp);
+    }
+
+    /**
+     * @param forwardAuthorization as for the eight-argument constructor
+     * @param sourceIp the client address recorded as the event's {@code srcIp}, which also seeds the fallback session id
+     */
+    public AuditLoggingFilter(
+        LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
+        String destIp, Integer destPort, Predicate<String> forwardAuthorization, Function<HttpServletRequest, String> sourceIp
+    ) {
         this.client = client;
         this.routes = routes;
         this.audit = audit;
@@ -99,13 +134,17 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         this.clientTypes = clientTypes;
         this.destIp = destIp == null || destIp.isBlank() ? null : destIp;
         this.destPort = destPort;
+        this.forwardAuthorization = Objects.requireNonNull(forwardAuthorization, "forwardAuthorization");
+        this.sourceIp = Objects.requireNonNull(sourceIp, "sourceIp");
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        if (client == null || !client.isEnabled()) {
-            return true;
-        }
+        return client == null || !client.isEnabled();
+    }
+
+    /** Whether the request's event is dropped unless {@link #AUDIT_REQUIRED_ATTRIBUTE} is set. */
+    protected boolean skipsEvent(HttpServletRequest request) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
@@ -135,10 +174,12 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, countedResponse);
             chainReturned = true;
         } finally {
-            try {
-                emit(request, countedResponse, System.currentTimeMillis() - startTime, chainReturned);
-            } catch (Exception e) {
-                logger.warn("AuditLoggingFilter failed to log request", e);
+            if (!skipsEvent(request) || Boolean.TRUE.equals(request.getAttribute(AUDIT_REQUIRED_ATTRIBUTE))) {
+                try {
+                    emit(request, countedResponse, System.currentTimeMillis() - startTime, chainReturned);
+                } catch (Exception e) {
+                    logger.warn("AuditLoggingFilter failed to log request", e);
+                }
             }
         }
     }
@@ -156,7 +197,7 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
             requestId = MDC.get("requestId");
         }
 
-        String srcIp = resolveSourceIp(request);
+        String srcIp = sourceIp.apply(request);
         String userAgent = request.getHeader("User-Agent");
         String sessionId = SessionIdResolver.resolve(request.getHeader("X-Session-Id"), srcIp, userAgent);
 
@@ -201,6 +242,9 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         LoggingEvent event = eventBuilder.build();
 
         String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && !forwardAuthorization.test(authHeader)) {
+            authHeader = null;
+        }
         if (authHeader != null || requestId != null) {
             client.send(event, authHeader, requestId);
         } else {
@@ -240,13 +284,21 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
     /**
      * Takes the RIGHTMOST X-Forwarded-For entry, not the leftmost: clients can send an arbitrary XFF header of their own, and the trusted
      * front proxy (AIO httpd) APPENDS the address it saw -- so the rightmost entry is the nearest trusted hop and cannot be client-forged,
-     * while the leftmost is whatever the client chose to send.
+     * while the leftmost is whatever the client chose to send. A repeated header is read from its last line, which holds that entry. A
+     * blank rightmost entry, or a header of only commas, falls back to the connection peer, so a malformed header never drops the event.
+     * The default {@code srcIp} source.
      */
-    private String resolveSourceIp(HttpServletRequest request) {
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.isBlank()) {
-            String[] hops = forwardedFor.split(",");
-            return hops[hops.length - 1].trim();
+    public static String resolveSourceIp(HttpServletRequest request) {
+        String forwardedFor = null;
+        Enumeration<String> lines = request.getHeaders(ClientIpResolver.HEADER_X_FORWARDED_FOR);
+        while (lines != null && lines.hasMoreElements()) {
+            forwardedFor = lines.nextElement();
+        }
+        if (forwardedFor != null) {
+            String[] hops = forwardedFor.split(",", -1);
+            if (hops.length > 0 && !hops[hops.length - 1].isBlank()) {
+                return hops[hops.length - 1].trim();
+            }
         }
         return request.getRemoteAddr();
     }
