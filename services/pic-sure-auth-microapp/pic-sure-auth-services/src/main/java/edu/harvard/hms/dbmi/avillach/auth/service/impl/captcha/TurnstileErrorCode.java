@@ -2,11 +2,7 @@ package edu.harvard.hms.dbmi.avillach.auth.service.impl.captcha;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
 /**
@@ -21,9 +17,6 @@ enum TurnstileErrorCode {
     ), INTERNAL_ERROR(
         "internal-error"
     ), INVALID_WIDGET_ID("invalid-widget-id"), INVALID_PARSED_SECRET("invalid-parsed-secret"), UNKNOWN("unknown");
-
-    private static final Map<String, TurnstileErrorCode> BY_WIRE_VALUE = Arrays.stream(values()).filter(code -> code != UNKNOWN)
-        .collect(Collectors.toUnmodifiableMap(code -> code.wireValue, Function.identity()));
 
     private final String wireValue;
 
@@ -45,7 +38,12 @@ enum TurnstileErrorCode {
      * @return the matching code, or {@link #UNKNOWN} when the value is not a documented code
      */
     static TurnstileErrorCode fromWireValue(String value) {
-        return value == null ? UNKNOWN : BY_WIRE_VALUE.getOrDefault(value, UNKNOWN);
+        for (TurnstileErrorCode code : values()) {
+            if (code != UNKNOWN && code.wireValue.equals(value)) {
+                return code;
+            }
+        }
+        return UNKNOWN;
     }
 
     /**

@@ -42,6 +42,16 @@ public class TurnstileErrorCodeTest {
     }
 
     @Test
+    public void testStatusClassNamesOnlyFixedValues() {
+        assertEquals("1xx", TurnstileCaptchaVerifier.statusClass(101));
+        assertEquals("3xx", TurnstileCaptchaVerifier.statusClass(302));
+        assertEquals("4xx", TurnstileCaptchaVerifier.statusClass(429));
+        assertEquals("5xx", TurnstileCaptchaVerifier.statusClass(503));
+        assertEquals("other", TurnstileCaptchaVerifier.statusClass(99));
+        assertEquals("other", TurnstileCaptchaVerifier.statusClass(600));
+    }
+
+    @Test
     public void testLoggableValuesIsEmptyWhenErrorCodesAreMissingOrNotAnArray() throws Exception {
         assertEquals(List.of(), TurnstileErrorCode.loggableValues(MissingNode.getInstance()));
         assertEquals(List.of(), TurnstileErrorCode.loggableValues(objectMapper.readTree("\"invalid-input-response\"")));

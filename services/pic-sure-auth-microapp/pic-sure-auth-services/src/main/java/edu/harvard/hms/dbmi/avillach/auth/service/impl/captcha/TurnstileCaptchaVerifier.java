@@ -103,8 +103,7 @@ public class TurnstileCaptchaVerifier implements CaptchaVerifier {
         try {
             ResponseEntity<String> response = restTemplate.postForEntity(siteVerifyUrl, new HttpEntity<>(form, headers), String.class);
             if (!response.getStatusCode().is2xxSuccessful()) {
-                int statusCode = response.getStatusCode().value();
-                logger.warn("Turnstile verification returned non-success status: {}", statusCode);
+                logger.warn("Turnstile verification returned non-success status class: {}", statusClass(response.getStatusCode().value()));
                 return false;
             }
             JsonNode body = objectMapper.readTree(response.getBody());
@@ -122,5 +121,22 @@ public class TurnstileCaptchaVerifier implements CaptchaVerifier {
             logger.warn("Turnstile verification errored, rejecting key generation: {}", e.toString());
             return false;
         }
+    }
+
+    /**
+     * Names the class of an HTTP status for logging, so the log line holds one of a fixed set of values.
+     *
+     * @param statusCode the HTTP status code of the siteverify response
+     * @return {@code 1xx}, {@code 2xx}, {@code 3xx}, {@code 4xx} or {@code 5xx}, or {@code other} for a code outside 100 to 599
+     */
+    static String statusClass(int statusCode) {
+        return switch (statusCode / 100) {
+            case 1 -> "1xx";
+            case 2 -> "2xx";
+            case 3 -> "3xx";
+            case 4 -> "4xx";
+            case 5 -> "5xx";
+            default -> "other";
+        };
     }
 }
