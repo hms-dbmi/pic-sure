@@ -80,6 +80,11 @@ public class HpdsQueryController {
         **Result types**: PATIENTS, DATAFRAME, DATAFRAME_TIMESERIES and DATAFRAME_PFB. Counts, cross counts and the genomic \
         result types run on `POST /hpds/auth/query/sync`.
 
+        Submitting a query you already ran returns its stored status, without running it again, when your consents are \
+        unchanged and the earlier run is queued, running or finished. When this submit sends the query to run, \
+        `lastRunTrigger` says why and `previousRunAt` says when the query last ran before it. A `lastRunTrigger` of \
+        `CONSENT_CHANGE` means your data access changed after `previousRunAt`, so the result can differ from the earlier one.
+
         Pick a request body under **Examples** to fill the body, then **Execute**. From a shell with `jq` installed, paste an \
         example in place of `<example>`:
 

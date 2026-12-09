@@ -56,6 +56,23 @@ public class QueryStatus {
     @Schema(description = "When the result expires, in epoch milliseconds. No current resource sets it, so it is 0.", example = "0")
     private long expiration;
 
+    @Schema(
+        description = "Why this submit sent the query to run. FIRST_SUBMIT is the caller's first submit of the query, RESUBMIT a submit of a "
+            + "query whose earlier run failed or never ran, CONSENT_CHANGE a submit that found the caller's consents changed since the query "
+            + "last ran, and LOST_RESULT a submit that found the earlier result lost. Null on a submit that returned the stored result "
+            + "without running the query, on a query stored without an owner, and on every response other than a submit.",
+        example = "CONSENT_CHANGE"
+    )
+    private String lastRunTrigger;
+
+    @Schema(
+        description = "When the query last ran before this submit, in epoch milliseconds: the time its latest earlier run was submitted, "
+            + "whether or not that run finished. For a CONSENT_CHANGE submit it is the last time the query ran under the caller's earlier "
+            + "consents. Null whenever lastRunTrigger is null, and when the query has no earlier recorded run.",
+        example = "1790690700000"
+    )
+    private Long previousRunAt;
+
     public PicSureStatus getStatus() {
         return status;
     }
@@ -134,5 +151,21 @@ public class QueryStatus {
 
     public void setResultMetadata(Map<String, Object> resultMetadata) {
         this.resultMetadata = resultMetadata;
+    }
+
+    public String getLastRunTrigger() {
+        return lastRunTrigger;
+    }
+
+    public void setLastRunTrigger(String lastRunTrigger) {
+        this.lastRunTrigger = lastRunTrigger;
+    }
+
+    public Long getPreviousRunAt() {
+        return previousRunAt;
+    }
+
+    public void setPreviousRunAt(Long previousRunAt) {
+        this.previousRunAt = previousRunAt;
     }
 }

@@ -118,6 +118,8 @@ class QueryServiceTest {
 
         assertThat(out.getPicsureResultId()).isEqualTo(picsureId);
         assertThat(out.getResourceResultId()).isEqualTo("rr-1");
+        assertThat(out.getLastRunTrigger()).isNull();
+        assertThat(out.getPreviousRunAt()).isNull();
         verify(operationsClient).save(argThat((SaveQueryRequest r) -> "rr-1".equals(r.resourceResultId()) && "3".equals(r.version())));
         verify(hpds).query(argThat((HpdsTarget t) -> "http://hpds/PIC-SURE/v3".equals(t.baseUrl())), any());
     }
@@ -214,6 +216,7 @@ class QueryServiceTest {
     private static final String CONSENT_PATH = "\\_consents\\";
     private static final UUID ALICE = UUID.fromString("5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11");
     private static final UUID BOB = UUID.fromString("0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77");
+    private static final long LAST_RUN_AT = 1790690700000L;
 
     PsamaConsentClient psama = mock(PsamaConsentClient.class);
     QueryService ownedService = new QueryService(
@@ -235,7 +238,7 @@ class QueryServiceTest {
     }
 
     private static StoredQuery ownedRow(UUID id, UUID owner, String status, Map<String, List<String>> consents) {
-        return new StoredQuery(id, "{}", id.toString(), status, "3", null, 1L, null, owner, consents, UUID.randomUUID());
+        return new StoredQuery(id, "{}", id.toString(), status, "3", null, 1L, null, owner, consents, UUID.randomUUID(), LAST_RUN_AT);
     }
 
     private void callerHoldsConsents(String... values) {
@@ -275,6 +278,8 @@ class QueryServiceTest {
         assertThat(saved.version()).isEqualTo("3");
         assertThat(saved.status()).isEqualTo("PENDING");
         assertThat(out.getPicsureResultId()).isEqualTo(id);
+        assertThat(out.getLastRunTrigger()).isEqualTo("FIRST_SUBMIT");
+        assertThat(out.getPreviousRunAt()).isNull();
         verify(psama, times(1)).fetch(TOKEN);
         verify(operationsClient, never()).update(any(), any());
     }
@@ -307,6 +312,8 @@ class QueryServiceTest {
         assertThat(out.getResourceResultId()).isEqualTo(id.toString());
         assertThat(out.getStatus()).isEqualTo(PicSureStatus.AVAILABLE);
         assertThat(out.getResourceID()).isEqualTo(request.getResourceUUID());
+        assertThat(out.getLastRunTrigger()).isNull();
+        assertThat(out.getPreviousRunAt()).isNull();
         verifyNoInteractions(hpds);
         verify(operationsClient).find(id);
         verifyNoMoreInteractions(operationsClient);
@@ -332,6 +339,8 @@ class QueryServiceTest {
         assertThat(saved.trigger()).isEqualTo("CONSENT_CHANGE");
         assertThat(out.getPicsureResultId()).isEqualTo(id);
         assertThat(out.getStatus()).isEqualTo(PicSureStatus.PENDING);
+        assertThat(out.getLastRunTrigger()).isEqualTo("CONSENT_CHANGE");
+        assertThat(out.getPreviousRunAt()).isEqualTo(LAST_RUN_AT);
     }
 
     @Test
