@@ -1,17 +1,17 @@
 package edu.harvard.hms.dbmi.avillach.gateway.config;
 
+import java.util.List;
+
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 
-import java.util.List;
-
-import org.springframework.beans.factory.annotation.Value;
-
 import edu.harvard.hms.dbmi.avillach.commons.audit.ClientTypeAllowlist;
+import edu.harvard.hms.dbmi.avillach.commons.request.AccessLogFilter;
+import edu.harvard.hms.dbmi.avillach.commons.request.RequestFilterRegistrations;
 import edu.harvard.hms.dbmi.avillach.commons.request.RequestIdFilter;
-import edu.harvard.hms.dbmi.avillach.gateway.request.AccessLogFilter;
 import edu.harvard.hms.dbmi.avillach.gateway.request.InboundIdentityHeaderSanitizingFilter;
 import edu.harvard.hms.dbmi.avillach.gateway.request.InternalEndpointGuardFilter;
 
@@ -38,26 +38,20 @@ public class ObservabilityConfig {
 
     @Bean
     public FilterRegistrationBean<RequestIdFilter> requestIdFilter() {
-        FilterRegistrationBean<RequestIdFilter> registration = new FilterRegistrationBean<>(new RequestIdFilter());
-        registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
-        return registration;
+        return RequestFilterRegistrations.requestId();
     }
 
     @Bean
     public FilterRegistrationBean<AccessLogFilter> accessLogFilter() {
-        // One order below RequestIdFilter so every access line carries MDC[requestId].
-        FilterRegistrationBean<AccessLogFilter> registration = new FilterRegistrationBean<>(new AccessLogFilter());
-        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
-        return registration;
+        return RequestFilterRegistrations.accessLog("gateway.access", true);
     }
 
     /**
      * Registered UNCONDITIONALLY, as an independent trust boundary alongside the always-on DB-free auth chain in {@code SecurityConfig}: a
      * client must never be able to inject the gateway-owned {@code X-User-*} identity headers. An {@code Authorization} header carrying a
-     * PSAMA API key is removed from every request except one to the MCP endpoint, {@code /mcp}, where it is kept because
-     * {@code pic-sure-mcp} forwards it on its loop-back calls. It runs after {@code OpenAccessFilter} so that filter can consume the key
-     * for PSAMA before it is removed from the downstream-facing request. See {@link InboundIdentityHeaderSanitizingFilter}'s Javadoc for
-     * the trust-boundary rationale.
+     * PSAMA API key is removed from every request. It runs after {@code OpenAccessFilter} so that filter can consume the key for PSAMA
+     * before it is removed from the downstream-facing request. See {@link InboundIdentityHeaderSanitizingFilter}'s Javadoc for the
+     * trust-boundary rationale.
      */
     @Bean
     public FilterRegistrationBean<InboundIdentityHeaderSanitizingFilter> inboundIdentityHeaderSanitizingFilter(
