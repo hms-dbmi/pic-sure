@@ -24,6 +24,7 @@ public class ConceptRowWithMetaMapper implements RowMapper<Concept> {
         return switch (ConceptType.toConcept(rs.getString("concept_type"))) {
             case Categorical -> conceptResultSetUtil.mapCategoricalWithMetadata(rs);
             case Continuous -> conceptResultSetUtil.mapContinuousWithMetadata(rs);
+            case Table -> conceptResultSetUtil.mapTableWithMetadata(rs);
         };
     }
 

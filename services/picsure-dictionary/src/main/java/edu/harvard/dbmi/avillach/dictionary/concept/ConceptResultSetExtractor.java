@@ -27,6 +27,7 @@ public class ConceptResultSetExtractor implements ResultSetExtractor<Concept> {
             Concept c = switch (ConceptType.toConcept(rs.getString("concept_type"))) {
                 case Categorical -> conceptResultSetUtil.mapCategorical(rs);
                 case Continuous -> conceptResultSetUtil.mapContinuous(rs);
+                case Table -> conceptResultSetUtil.mapTable(rs);
             };
             ConceptWithId conceptWithId = new ConceptWithId(c, rs.getInt("concept_node_id"), rs.getBoolean("hasChildren"));
             if (root == null) {

@@ -29,6 +29,7 @@ public class SearchResultRowMapper implements RowMapper<SearchResult> {
         Result result = switch (ConceptType.toConcept(rs.getString("conceptType"))) {
             case Categorical -> this.metadataResultSetUtil.mapCategoricalMetadata(rs);
             case Continuous -> this.metadataResultSetUtil.mapContinuousMetadata(rs);
+            case Table -> throw new IllegalStateException("Legacy search excludes tables, but returned " + rs.getString("conceptPath"));
         };
 
         return new SearchResult(result);

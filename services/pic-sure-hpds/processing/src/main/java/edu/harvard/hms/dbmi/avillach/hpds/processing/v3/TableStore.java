@@ -20,6 +20,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -46,8 +49,17 @@ public class TableStore {
     public static final String CONSENT_COLUMN = "consent";
 
     enum ColumnType {
-        STRING, NUMERIC, BOOLEAN
+        STRING, NUMERIC, BOOLEAN,
+        /** A timestamp without a time zone, read as UTC. */
+        TIMESTAMP,
+        /** A timestamp with a time zone: an instant. */
+        TIMESTAMP_TZ;
+
+        boolean isTimestamp() {
+            return this == TIMESTAMP || this == TIMESTAMP_TZ;
+        }
     }
+
 
     record Table(String view, String patientIdColumn, Map<String, ColumnType> columns) {
     }
@@ -163,6 +175,13 @@ public class TableStore {
         if (INTEGER_TYPES.contains(type) || NUMERIC_TYPES.contains(type) || type.startsWith("DECIMAL")) {
             return ColumnType.NUMERIC;
         }
+        if (type.equals("TIMESTAMP WITH TIME ZONE")) {
+            return ColumnType.TIMESTAMP_TZ;
+        }
+        // TIMESTAMP and the TIMESTAMP_S/MS/NS precisions
+        if (type.startsWith("TIMESTAMP")) {
+            return ColumnType.TIMESTAMP;
+        }
         throw new IllegalStateException("Column " + column + " of table file " + file + " has unsupported type " + type);
     }
 
@@ -249,11 +268,12 @@ public class TableStore {
         }
         boolean hasValues = clause.values() != null && !clause.values().isEmpty();
         boolean hasRange = clause.min() != null || clause.max() != null;
+        boolean hasDateRange = clause.minDate() != null || clause.maxDate() != null;
         boolean hasNullCheck = clause.isNull() != null;
-        if ((hasValues ? 1 : 0) + (hasRange ? 1 : 0) + (hasNullCheck ? 1 : 0) != 1) {
+        if ((hasValues ? 1 : 0) + (hasRange ? 1 : 0) + (hasDateRange ? 1 : 0) + (hasNullCheck ? 1 : 0) != 1) {
             throw new IllegalArgumentException(
                 "Where clause on column " + clause.column() + " of table " + conceptPath
-                    + " must set exactly one of values, min/max or isNull"
+                    + " must set exactly one of values, min/max, minDate/maxDate or isNull"
             );
         }
         String column = identifier(clause.column());
@@ -261,22 +281,27 @@ public class TableStore {
         if (hasNullCheck) {
             return column + (clause.isNull() ? " IS NULL" : " IS NOT NULL");
         }
+        if (hasDateRange != type.isTimestamp()) {
+            throw new IllegalArgumentException(
+                "Column " + clause.column() + " of table " + conceptPath
+                    + (type.isTimestamp() ? " is a timestamp, so it can only use minDate/maxDate or isNull"
+                        : " is not a timestamp, so it cannot use minDate/maxDate")
+            );
+        }
+        if (hasDateRange) {
+            boolean zoned = type == ColumnType.TIMESTAMP_TZ;
+            return range(
+                column, utc(clause.minDate(), zoned, clause.column(), conceptPath),
+                utc(clause.maxDate(), zoned, clause.column(), conceptPath), parameters
+            );
+        }
         if (hasRange) {
             if (type != ColumnType.NUMERIC) {
                 throw new IllegalArgumentException(
                     "Column " + clause.column() + " of table " + conceptPath + " is not numeric, so it cannot use min/max"
                 );
             }
-            List<String> bounds = new ArrayList<>();
-            if (clause.min() != null) {
-                bounds.add(column + " >= ?");
-                parameters.add(clause.min());
-            }
-            if (clause.max() != null) {
-                bounds.add(column + " <= ?");
-                parameters.add(clause.max());
-            }
-            return "(" + String.join(" AND ", bounds) + ")";
+            return range(column, clause.min(), clause.max(), parameters);
         }
         for (String value : clause.values()) {
             parameters.add(parse(value, type, clause.column(), conceptPath));
@@ -294,6 +319,7 @@ public class TableStore {
                     throw new IllegalArgumentException("Column " + column + " of table " + conceptPath + " is numeric, but got " + value);
                 }
             }
+            case TIMESTAMP, TIMESTAMP_TZ -> throw new IllegalStateException("Timestamp columns take no values");
             case BOOLEAN -> {
                 String lower = value == null ? "" : value.toLowerCase(Locale.ROOT);
                 if (!lower.equals("true") && !lower.equals("false")) {
@@ -304,6 +330,39 @@ public class TableStore {
                 yield Boolean.parseBoolean(lower);
             }
         };
+    }
+
+    /** Inclusive bounds; a null bound is left open. Binding typed bounds keeps the column bare, so DuckDB can skip row groups. */
+    private static String range(String column, Object min, Object max, List<Object> parameters) {
+        List<String> bounds = new ArrayList<>();
+        if (min != null) {
+            bounds.add(column + " >= ?");
+            parameters.add(min);
+        }
+        if (max != null) {
+            bounds.add(column + " <= ?");
+            parameters.add(max);
+        }
+        return "(" + String.join(" AND ", bounds) + ")";
+    }
+
+    /**
+     * An ISO 8601 timestamp with an offset, such as 2020-01-01T00:00:00Z, in UTC: an OffsetDateTime for a zoned column, or a LocalDateTime
+     * for a column without a time zone, which is read as UTC.
+     */
+    private static Object utc(String timestamp, boolean zoned, String column, String conceptPath) {
+        if (timestamp == null) {
+            return null;
+        }
+        try {
+            OffsetDateTime instant = OffsetDateTime.parse(timestamp).withOffsetSameInstant(ZoneOffset.UTC);
+            return zoned ? instant : instant.toLocalDateTime();
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException(
+                "Column " + column + " of table " + conceptPath + " needs an ISO 8601 timestamp with an offset, such as "
+                    + "2020-01-01T00:00:00Z, but got " + timestamp
+            );
+        }
     }
 
     private static String placeholders(int count) {

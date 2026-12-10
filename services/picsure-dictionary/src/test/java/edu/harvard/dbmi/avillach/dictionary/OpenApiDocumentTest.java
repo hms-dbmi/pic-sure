@@ -79,7 +79,7 @@ class OpenApiDocumentTest {
     }
 
     @Test
-    void conceptIsOneOfTwoShapesDiscriminatedByType() throws Exception {
+    void conceptIsOneOfThreeShapesDiscriminatedByType() throws Exception {
         JsonNode document = document();
         JsonNode concept = schema(document, "Concept");
 
@@ -90,11 +90,12 @@ class OpenApiDocumentTest {
             .isEqualTo(SCHEMA_PREFIX + "CategoricalConcept");
         assertThat(concept.path("discriminator").path("mapping").path("Continuous").asText())
             .isEqualTo(SCHEMA_PREFIX + "ContinuousConcept");
-        for (String subtype : List.of("CategoricalConcept", "ContinuousConcept")) {
+        assertThat(concept.path("discriminator").path("mapping").path("Table").asText()).isEqualTo(SCHEMA_PREFIX + "TableConcept");
+        for (String subtype : List.of("CategoricalConcept", "ContinuousConcept", "TableConcept")) {
             assertThat(schema(document, subtype).path("allOf").path(0).path("$ref").asText()).isEqualTo(SCHEMA_PREFIX + "Concept");
             JsonNode type = properties(document, subtype).path("type");
-            assertThat(enumValues(type)).containsExactly("Categorical", "Continuous");
-            assertThat(type.path("x-enum-descriptions")).hasSize(2);
+            assertThat(enumValues(type)).containsExactly("Categorical", "Continuous", "Table");
+            assertThat(type.path("x-enum-descriptions")).hasSize(3);
             OpenApiDocumentAssertions.assertSchemaHasFields(
                 document, subtype, "conceptPath", "name", "display", "dataset", "description", "allowFiltering", "studyAcronym", "meta",
                 "children", "table", "study", "type"
@@ -102,17 +103,33 @@ class OpenApiDocumentTest {
         }
         OpenApiDocumentAssertions.assertSchemaHasFields(document, "CategoricalConcept", "values");
         OpenApiDocumentAssertions.assertSchemaHasFields(document, "ContinuousConcept", "min", "max");
+        OpenApiDocumentAssertions.assertSchemaHasFields(document, "TableConcept", "matchedColumns");
         OpenApiDocumentAssertions.assertSchemaHasFields(document, "Dataset", "ref", "fullName", "abbreviation", "description", "meta");
-        OpenApiDocumentAssertions.assertSchemaDocumented(document, "CategoricalConcept", "ContinuousConcept", "Dataset");
+        OpenApiDocumentAssertions.assertSchemaDocumented(document, "CategoricalConcept", "ContinuousConcept", "TableConcept", "Dataset");
 
-        assertIsEitherConcept(responseSchema(document, "post", "/concepts/detail/{dataset}"));
-        assertIsEitherConcept(responseSchema(document, "post", "/concepts/tree/{dataset}"));
-        assertIsBareArrayOfEitherConcept(responseSchema(document, "post", "/concepts/detail"));
-        assertIsBareArrayOfEitherConcept(responseSchema(document, "post", "/concepts/hierarchy/{dataset}"));
-        assertIsBareArrayOfEitherConcept(responseSchema(document, "get", "/concepts/tree"));
-        assertIsBareArrayOfEitherConcept(schema(document, "ConceptPage").path("properties").path("content"));
-        assertIsBareArrayOfEitherConcept(properties(document, "CategoricalConcept").path("children"));
-        assertIsEitherConcept(properties(document, "ContinuousConcept").path("table"));
+        assertIsAnyConcept(responseSchema(document, "post", "/concepts/detail/{dataset}"));
+        assertIsAnyConcept(responseSchema(document, "post", "/concepts/tree/{dataset}"));
+        assertIsBareArrayOfAnyConcept(responseSchema(document, "post", "/concepts/detail"));
+        assertIsBareArrayOfAnyConcept(responseSchema(document, "post", "/concepts/hierarchy/{dataset}"));
+        assertIsBareArrayOfAnyConcept(responseSchema(document, "get", "/concepts/tree"));
+        assertIsBareArrayOfAnyConcept(schema(document, "ConceptPage").path("properties").path("content"));
+        assertIsBareArrayOfAnyConcept(properties(document, "CategoricalConcept").path("children"));
+        assertIsAnyConcept(properties(document, "ContinuousConcept").path("table"));
+    }
+
+    @Test
+    void tableDetailReturnsTheTableWithItsColumns() throws Exception {
+        JsonNode document = document();
+
+        OpenApiDocumentAssertions.assertResponseSchema(document, "post", "/tables/detail/{dataset}", "200", "TableDetail");
+        OpenApiDocumentAssertions.assertSchemaHasFields(
+            document, "TableDetail", "conceptPath", "name", "display", "dataset", "description", "studyAcronym", "allowFiltering", "meta",
+            "columns"
+        );
+        OpenApiDocumentAssertions
+            .assertSchemaHasFields(document, "TableColumn", "name", "display", "description", "type", "nullable", "values", "min", "max");
+        assertThat(enumValues(properties(document, "TableColumn").path("type")))
+            .containsExactly("string", "numeric", "boolean", "timestamp");
     }
 
     @Test
@@ -206,7 +223,7 @@ class OpenApiDocumentTest {
         assertThat(names).containsExactlyInAnyOrder(
             "CategoricalConcept", "CategoricalMetadata", "Concept", "ConceptPage", "ConceptPageable", "ConceptSort", "ContinuousConcept",
             "ContinuousMetadata", "Dataset", "Facet", "FacetCategory", "Filter", "LegacyResponse", "LegacySearchCriteria",
-            "LegacySearchQuery", "Metadata", "Result", "Results", "SearchResult"
+            "LegacySearchQuery", "Metadata", "Result", "Results", "SearchResult", "TableColumn", "TableConcept", "TableDetail"
         );
         assertThat(schema(document, "Metadata").path("description").asText()).isNotBlank();
         OpenApiDocumentAssertions.assertSchemaHasFields(document, "LegacyResponse", "results");
@@ -261,15 +278,16 @@ class OpenApiDocumentTest {
         return values;
     }
 
-    private static void assertIsEitherConcept(JsonNode schema) {
+    private static void assertIsAnyConcept(JsonNode schema) {
         List<String> refs = new ArrayList<>();
         schema.path("oneOf").forEach(option -> refs.add(option.path("$ref").asText()));
-        assertThat(refs).containsExactly(SCHEMA_PREFIX + "CategoricalConcept", SCHEMA_PREFIX + "ContinuousConcept");
+        assertThat(refs)
+            .containsExactly(SCHEMA_PREFIX + "CategoricalConcept", SCHEMA_PREFIX + "ContinuousConcept", SCHEMA_PREFIX + "TableConcept");
     }
 
-    private static void assertIsBareArrayOfEitherConcept(JsonNode schema) {
+    private static void assertIsBareArrayOfAnyConcept(JsonNode schema) {
         JsonNode type = schema.path("type");
         assertThat(type.isArray() ? type.path(0).asText() : type.asText()).isEqualTo("array");
-        assertIsEitherConcept(schema.path("items"));
+        assertIsAnyConcept(schema.path("items"));
     }
 }

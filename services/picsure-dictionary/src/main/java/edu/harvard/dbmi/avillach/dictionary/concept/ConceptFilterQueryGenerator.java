@@ -286,6 +286,8 @@ public class ConceptFilterQueryGenerator {
             WHERE
                 %s
                 AND %s
+                -- The legacy response has no shape for a table
+                AND concept_node.concept_type <> 'Table'
             """.formatted(rankQuery, schemaDetector.conceptNodeQueryableClause("concept_node"), whereClause);
     }
 

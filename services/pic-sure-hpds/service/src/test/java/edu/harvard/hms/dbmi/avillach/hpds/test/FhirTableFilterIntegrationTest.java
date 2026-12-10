@@ -33,7 +33,7 @@ public class FhirTableFilterIntegrationTest {
 
     private static final String SEX = "\\open_access-1000Genomes\\data\\SEX\\";
     private static final String AGE = "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\";
-    private static final String FHIR_CONDITION = "\\fhir\\condition";
+    private static final String FHIR_CONDITION = "\\fhir\\condition\\";
     private static final String CKD_STAGE_2 = "431856006";
     private static final String CKD_STAGE_3 = "433144002";
     private static final String[] ALL_CONSENTS = {"fhir", "partition1", "partition2", "partition3", "partition4"};
@@ -67,6 +67,32 @@ public class FhirTableFilterIntegrationTest {
         assertEquals(
             Set.of(197770, 198959, 200105, 200854, 201250, 201779, 201867, 202131),
             patients(table(FHIR_CONDITION, Operator.AND, values("codeCode", CKD_STAGE_2, CKD_STAGE_3)))
+        );
+    }
+
+    @Test
+    public void fhirConditionsByOnsetDate() {
+        assertEquals(
+            Set.of(197770, 200105, 201779, 201867),
+            patients(table(FHIR_CONDITION, Operator.AND, values("codeCode", CKD_STAGE_2, CKD_STAGE_3), onset("2010-01-01T00:00:00Z", null)))
+        );
+        assertEquals(
+            Set.of(200105, 200854),
+            patients(
+                table(
+                    FHIR_CONDITION, Operator.AND, values("codeCode", CKD_STAGE_2, CKD_STAGE_3),
+                    onset("1990-01-01T00:00:00Z", "1999-12-31T23:59:59Z")
+                )
+            )
+        );
+    }
+
+    @Test
+    public void onsetBoundsAreInclusiveAndTakeAnyOffset() {
+        // 200105's stage 3 onset is 2012-11-20T04:35:01-05:00; 201779's, in 2013, is the only later one.
+        assertEquals(
+            Set.of(198959, 200105, 200854, 201250, 202131),
+            patients(table(FHIR_CONDITION, Operator.AND, values("codeCode", CKD_STAGE_3), onset(null, "2012-11-20T04:35:01-05:00")))
         );
     }
 
@@ -130,6 +156,10 @@ public class FhirTableFilterIntegrationTest {
 
     private static TableClause values(String column, String... values) {
         return new TableClause(column, Set.of(values), null, null, null);
+    }
+
+    private static TableClause onset(String minDate, String maxDate) {
+        return new TableClause("onsetDateTime", null, null, null, null, minDate, maxDate);
     }
 
     private static PhenotypicSubquery and(PhenotypicClause... clauses) {

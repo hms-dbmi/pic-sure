@@ -2,6 +2,7 @@ package edu.harvard.dbmi.avillach.dictionary.concept;
 
 import edu.harvard.dbmi.avillach.dictionary.concept.model.CategoricalConcept;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ContinuousConcept;
+import edu.harvard.dbmi.avillach.dictionary.concept.model.TableConcept;
 import edu.harvard.dbmi.avillach.dictionary.util.JsonBlobParser;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -60,6 +61,17 @@ public class ConceptResultSetUtil {
 
     public CategoricalConcept mapCategorical(ResultSet rs) throws SQLException {
         return getCategoricalConcept(rs);
+    }
+
+    public TableConcept mapTable(ResultSet rs) throws SQLException {
+        return new TableConcept(
+            rs.getString("concept_path"), rs.getString("name"), rs.getString("display"), rs.getString("dataset"),
+            rs.getString("description"), rs.getBoolean("allowFiltering"), rs.getString("studyAcronym"), null
+        );
+    }
+
+    public TableConcept mapTableWithMetadata(ResultSet rs) throws SQLException {
+        return new TableConcept(mapTable(rs), jsonBlobParser.parseMetaData(rs.getString("metadata")));
     }
 
 }

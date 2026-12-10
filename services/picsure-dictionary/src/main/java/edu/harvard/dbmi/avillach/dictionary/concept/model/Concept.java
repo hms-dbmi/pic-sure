@@ -21,15 +21,17 @@ import java.util.Objects;
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
 @JsonSubTypes(
     {@JsonSubTypes.Type(value = ContinuousConcept.class, name = "Continuous"),
-        @JsonSubTypes.Type(value = CategoricalConcept.class, name = "Categorical"),}
+        @JsonSubTypes.Type(value = CategoricalConcept.class, name = "Categorical"),
+        @JsonSubTypes.Type(value = TableConcept.class, name = "Table"),}
 )
 @Schema(
-    description = "A variable in the data dictionary. Every concept is categorical or continuous. The type property says which, and the other properties differ between the two.",
+    description = "A variable or table in the data dictionary. Every concept is categorical, continuous or a table. The type property says which, and the other properties differ between them.",
     discriminatorProperty = "type",
     discriminatorMapping = {@DiscriminatorMapping(value = "Categorical", schema = CategoricalConcept.class),
-        @DiscriminatorMapping(value = "Continuous", schema = ContinuousConcept.class)}
+        @DiscriminatorMapping(value = "Continuous", schema = ContinuousConcept.class),
+        @DiscriminatorMapping(value = "Table", schema = TableConcept.class)}
 )
-public sealed interface Concept permits CategoricalConcept, ConceptShell, ContinuousConcept {
+public sealed interface Concept permits CategoricalConcept, ConceptShell, ContinuousConcept, TableConcept {
 
     /**
      * @return The complete concept path for this concept (// delimited)

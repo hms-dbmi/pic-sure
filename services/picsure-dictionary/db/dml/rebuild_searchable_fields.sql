@@ -13,10 +13,10 @@
 --   (or run block-by-block in a SQL client)
 --
 -- Weight tiers (A = highest priority, D = lowest):
---   A: concept_node.DISPLAY, concept_node.CONCEPT_PATH
+--   A: concept_node.DISPLAY, concept_node.CONCEPT_PATH, table_column_str.names (a table's column names and displays)
 --   B: dataset.FULL_NAME, dataset.DESCRIPTION
 --   C: parent.DISPLAY, grandparent.DISPLAY
---   D: concept_node_meta_str.values (whitelisted keys, values capped at 60K)
+--   D: concept_node_meta_str.values (whitelisted keys, values capped at 60K), table_column_str.descriptions
 --
 -- Uses 'english' language config to match query-layer
 -- to_tsquery('english', ...) stemming behavior.
@@ -33,7 +33,9 @@ FROM
         setweight(to_tsvector('english', replace(coalesce(dataset.DESCRIPTION, ''), '_', ' ')), 'B') ||
         setweight(to_tsvector('english', replace(coalesce(parent.DISPLAY, ''), '_', ' ')), 'C') ||
         setweight(to_tsvector('english', replace(coalesce(grandparent.DISPLAY, ''), '_', ' ')), 'C') ||
-        setweight(to_tsvector('english', replace(coalesce(concept_node_meta_str.values, ''), '_', ' ')), 'D')
+        setweight(to_tsvector('english', replace(coalesce(concept_node_meta_str.values, ''), '_', ' ')), 'D') ||
+        setweight(to_tsvector('english', replace(coalesce(table_column_str.names, ''), '_', ' ')), 'A') ||
+        setweight(to_tsvector('english', replace(coalesce(table_column_str.descriptions, ''), '_', ' ')), 'D')
         AS search_vector,
         concept_node.concept_node_id AS search_key
     FROM
@@ -56,6 +58,15 @@ FROM
             GROUP BY
                 concept_node_id
         ) AS concept_node_meta_str ON concept_node_meta_str.id = concept_node.concept_node_id
+        LEFT JOIN
+        (
+            SELECT
+                concept_node_id AS id,
+                string_agg(name || ' ' || display, ' ') AS names,
+                string_agg(description, ' ') AS descriptions
+            FROM table_column
+            GROUP BY concept_node_id
+        ) AS table_column_str ON table_column_str.id = concept_node.concept_node_id
         LEFT JOIN dataset AS study ON concept_node.dataset_id = study.dataset_id
         LEFT JOIN concept_node AS parent ON concept_node.parent_id = parent.concept_node_id
         LEFT JOIN concept_node AS grandparent ON parent.parent_id = grandparent.concept_node_id

@@ -26,7 +26,7 @@ public class QueryUtility {
      * reaching SQL — only contains Unicode letters, digits, and single spaces. Splits on whitespace, appends :* to each word, and ANDs them
      * together. e.g. "ear infection" becomes to_tsquery('english', 'ear:* & infection:*')
      */
-    private static final String TSQUERY_EXPR = "to_tsquery('english', regexp_replace(trim(:search), '\\s+', ':* & ', 'g') || ':*')";
+    private static final String TSQUERY_EXPR = tsquery("&");
 
     public static final String SEARCH_QUERY = "ts_rank_cd(searchable_fields, " + TSQUERY_EXPR + ")";
 
@@ -35,4 +35,15 @@ public class QueryUtility {
      * Expects a :search named parameter that has been pre-sanitized by FilterProcessor.
      */
     public static final String SEARCH_WHERE = "concept_node.searchable_fields @@ " + TSQUERY_EXPR;
+
+    /**
+     * Like {@link #SEARCH_WHERE}'s tsquery, but ORs the words, so a part of a match (one table column) is found by any word of the search.
+     * e.g. "dose metformin" becomes to_tsquery('english', 'dose:* | metformin:*')
+     */
+    public static final String ANY_WORD_TSQUERY_EXPR = tsquery("|");
+
+    /** Joins the words of :search, each a prefix match, with a tsquery operator. */
+    private static String tsquery(String operator) {
+        return "to_tsquery('english', regexp_replace(trim(:search), '\\s+', ':* " + operator + " ', 'g') || ':*')";
+    }
 }

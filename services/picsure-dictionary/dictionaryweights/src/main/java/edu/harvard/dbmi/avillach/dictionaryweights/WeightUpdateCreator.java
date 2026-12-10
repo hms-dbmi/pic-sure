@@ -12,8 +12,8 @@ import java.util.stream.Collectors;
  * Generates the SQL UPDATE statement that populates the searchable_fields tsvector column on concept_node. Each field is wrapped in
  * {@code setweight(to_tsvector(...), tier)} and concatenated with {@code ||} to produce a single weighted tsvector per concept.
  *
- * <p>Weight tiers (A/B/C/D) control ranking via {@code ts_rank}/{@code ts_rank_cd}: A = highest priority (display name, path), D = lowest
- * (meta values).</p>
+ * <p>Weight tiers (A/B/C/D) control ranking via {@code ts_rank}/{@code ts_rank_cd}: A = highest priority (display name, path, a table's
+ * column names), D = lowest (meta values).</p>
  *
  * <p>Underscores in field values are replaced with spaces before tsvector conversion so that terms like {@code pasc_pg2023} are tokenized
  * as two independent terms ({@code pasc}, {@code pg2023}) rather than a single file-path token.</p>
@@ -74,6 +74,15 @@ public class WeightUpdateCreator {
                         GROUP BY
                             concept_node_id
                     ) AS concept_node_meta_str ON concept_node_meta_str.id = concept_node.concept_node_id
+                    LEFT JOIN
+                    (
+                        SELECT
+                            concept_node_id AS id,
+                            string_agg(name || ' ' || display, ' ') AS names,
+                            string_agg(description, ' ') AS descriptions
+                        FROM table_column
+                        GROUP BY concept_node_id
+                    ) AS table_column_str ON table_column_str.id = concept_node.concept_node_id
                     LEFT JOIN dataset AS study ON concept_node.dataset_id = study.dataset_id
                     LEFT JOIN concept_node AS parent ON concept_node.parent_id = parent.concept_node_id
                     LEFT JOIN concept_node AS grandparent ON parent.parent_id = grandparent.concept_node_id

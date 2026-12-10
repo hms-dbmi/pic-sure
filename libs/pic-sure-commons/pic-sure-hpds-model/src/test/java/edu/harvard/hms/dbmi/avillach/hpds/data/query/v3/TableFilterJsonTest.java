@@ -31,7 +31,8 @@ public class TableFilterJsonTest {
               "where": {"operator": "OR", "clauses": [
                 {"column": "drug", "values": ["metformin"]},
                 {"column": "dose_mg", "min": 10, "max": 50},
-                {"column": "active", "isNull": true}]}},
+                {"column": "active", "isNull": true},
+                {"column": "recorded", "minDate": "2020-01-01T00:00:00Z"}]}},
              "expectedResultType": "COUNT"}""";
 
         Query query = STRICT.readValue(json, Query.class);
@@ -43,7 +44,8 @@ public class TableFilterJsonTest {
                 Operator.OR,
                 List.of(
                     new TableClause("drug", Set.of("metformin"), null, null, null), new TableClause("dose_mg", null, 10.0, 50.0, null),
-                    new TableClause("active", null, null, null, true)
+                    new TableClause("active", null, null, null, true),
+                    new TableClause("recorded", null, null, null, null, "2020-01-01T00:00:00Z", null)
                 )
             ), filter.where()
         );

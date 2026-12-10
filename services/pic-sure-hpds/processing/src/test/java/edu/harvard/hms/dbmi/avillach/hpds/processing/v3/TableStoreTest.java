@@ -81,14 +81,61 @@ class TableStoreTest {
 
     @Test
     void unsupportedColumnTypesAreRejected() throws Exception {
+        write("t.parquet", "SELECT 1::INTEGER AS patient_id, 'c1' AS consent, [10, 20] AS doses", PATH);
+        assertThrows(IllegalStateException.class, () -> new TableStore(directory.toString(), false));
+    }
+
+    @Test
+    void dateColumnsAreRejected() throws Exception {
         write("t.parquet", "SELECT 1::INTEGER AS patient_id, 'c1' AS consent, DATE '2020-01-01' AS started", PATH);
         assertThrows(IllegalStateException.class, () -> new TableStore(directory.toString(), false));
+    }
+
+    @Test
+    void timestampColumnsFilterByIsoBounds() throws Exception {
+        write("t.parquet", """
+            SELECT * FROM (VALUES
+                (1, 'c1', TIMESTAMPTZ '2019-12-31 23:00:00+00', TIMESTAMP '2019-12-31 23:00:00'),
+                (2, 'c1', TIMESTAMPTZ '2020-06-01 00:00:00+00', TIMESTAMP '2020-06-01 00:00:00'),
+                (3, 'c1', NULL, NULL)
+            ) AS t(patient_id, consent, recorded, local_recorded)
+            """, PATH);
+        TableStore store = new TableStore(directory.toString(), false);
+
+        for (String column : List.of("recorded", "local_recorded")) {
+            assertEquals(Set.of(2), store.getPatientIds(filter(dates(column, "2020-01-01T00:00:00Z", null)), Set.of("c1")), column);
+            assertEquals(Set.of(1), store.getPatientIds(filter(dates(column, null, "2019-12-31T23:00:00Z")), Set.of("c1")), column);
+            // An offset is converted to UTC: 2020-01-01T01:00+02:00 is 2019-12-31T23:00Z
+            assertEquals(Set.of(1, 2), store.getPatientIds(filter(dates(column, "2020-01-01T01:00:00+02:00", null)), Set.of("c1")), column);
+            assertEquals(Set.of(3), store.getPatientIds(filter(new TableClause(column, null, null, null, true)), Set.of("c1")), column);
+        }
+        List<TableClause> invalid = List.of(
+            dates("recorded", "2020-01-01", null), dates("recorded", "2020-01-01T00:00:00", null), dates("recorded", "yesterday", null),
+            new TableClause("recorded", Set.of("2020-06-01T00:00:00Z"), null, null, null),
+            new TableClause("recorded", null, 1.0, null, null)
+        );
+        for (TableClause clause : invalid) {
+            assertThrows(IllegalArgumentException.class, () -> store.validate(filter(clause)), clause.toString());
+        }
+    }
+
+    @Test
+    void minDateAndMaxDateOnlyApplyToTimestamps() throws Exception {
+        write("t.parquet", "SELECT 1::INTEGER AS patient_id, 'c1' AS consent, 'x' AS drug, 5.0 AS dose", PATH);
+        TableStore store = new TableStore(directory.toString(), false);
+
+        assertThrows(IllegalArgumentException.class, () -> store.validate(filter(dates("drug", "2020-01-01T00:00:00Z", null))));
+        assertThrows(IllegalArgumentException.class, () -> store.validate(filter(dates("dose", null, "2020-01-01T00:00:00Z"))));
     }
 
     @Test
     void theConsentColumnMustBeAString() throws Exception {
         write("t.parquet", "SELECT 1::INTEGER AS patient_id, 1 AS consent", PATH);
         assertThrows(IllegalStateException.class, () -> new TableStore(directory.toString(), false));
+    }
+
+    private static TableClause dates(String column, String minDate, String maxDate) {
+        return new TableClause(column, null, null, null, null, minDate, maxDate);
     }
 
     private static PhenotypicFilter filter(TableClause... clauses) {
