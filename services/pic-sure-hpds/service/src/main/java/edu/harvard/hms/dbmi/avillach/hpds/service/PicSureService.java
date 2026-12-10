@@ -8,7 +8,7 @@ import java.util.stream.Collectors;
 
 import edu.harvard.hms.dbmi.avillach.hpds.data.genotype.InfoColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.QueryDecorator;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.upload.SignUrlService;

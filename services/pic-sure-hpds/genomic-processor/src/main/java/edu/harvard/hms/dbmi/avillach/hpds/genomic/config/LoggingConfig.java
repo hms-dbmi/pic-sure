@@ -2,7 +2,7 @@ package edu.harvard.hms.dbmi.avillach.hpds.genomic.config;
 
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingClientFactory;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditInterceptor;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditInterceptor;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditLoggingFilter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
