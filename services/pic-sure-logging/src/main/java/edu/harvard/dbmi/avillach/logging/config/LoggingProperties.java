@@ -15,14 +15,30 @@ import java.util.Set;
  *
  * <p>Validation lives in the compact constructor rather than in JSR-380 annotations, matching the gateway's GatewaySecurityProperties
  * style.
+ *
+ * @param apiKey key callers present in {@code X-API-Key}
+ * @param app application name written to every audit record
+ * @param platform platform identifier written to every audit record
+ * @param environment deployment environment written to every audit record
+ * @param hostname host name written to every audit record
+ * @param nihIco NIH institute or center that owns the deployment, written to every audit record as {@code nih_ico}, or null when
+ *        {@code NIH_ICO} is unset or blank
+ * @param cadrName name of the controlled-access data repository, written to every audit record as {@code cadr_name}, or null when
+ *        {@code CADR_NAME} is unset or blank
+ * @param allowedOrigin CORS allowed origin, {@code *} for any
+ * @param jwtClaimMapping token claim name to audit record field name
  */
 @ConfigurationProperties(prefix = "picsure.logging")
 public record LoggingProperties(
-    String apiKey, String app, String platform, String environment, String hostname, String allowedOrigin,
+    String apiKey, String app, String platform, String environment, String hostname, String nihIco, String cadrName, String allowedOrigin,
     Map<String, String> jwtClaimMapping
 ) {
 
-    private static final Set<String> RESERVED_AUDIT_OUTPUT_FIELDS = Set.of(
+    /**
+     * Record fields the audit service fills from the event, the request, or its own settings. A token claim mapped onto one of them would
+     * replace the real value, or stand in for it when the event leaves it empty, so a claim mapping may not target them.
+     */
+    public static final Set<String> RESERVED_AUDIT_OUTPUT_FIELDS = Set.of(
         "_time", "event_type", "action", "client_type", "caller", "session_id", "logged_in", "app", "platform", "environment", "hostname",
         "request_id", "method", "url", "query_string", "src_ip", "dest_ip", "dest_port", "http_user_agent", "http_content_type", "status",
         "bytes", "duration", "referrer", "metadata", "error"
@@ -36,6 +52,8 @@ public record LoggingProperties(
         platform = defaultIfBlank(platform, "unknown");
         environment = defaultIfBlank(environment, "unknown");
         hostname = defaultIfBlank(hostname, systemHostname());
+        nihIco = defaultIfBlank(nihIco, null);
+        cadrName = defaultIfBlank(cadrName, null);
         allowedOrigin = defaultIfBlank(allowedOrigin, "*");
         jwtClaimMapping = (jwtClaimMapping == null) ? JwtClaimMappingConverter.DEFAULT_MAPPING : validatedJwtClaimMapping(jwtClaimMapping);
     }

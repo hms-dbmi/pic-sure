@@ -11,11 +11,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class LoggingPropertiesTest {
 
     private static LoggingProperties withApiKey(String apiKey) {
-        return new LoggingProperties(apiKey, null, null, null, null, null, null);
+        return new LoggingProperties(apiKey, null, null, null, null, null, null, null, null);
     }
 
     private static LoggingProperties withJwtClaimMapping(Map<String, String> jwtClaimMapping) {
-        return new LoggingProperties("k", null, null, null, null, null, jwtClaimMapping);
+        return new LoggingProperties("k", null, null, null, null, null, null, null, jwtClaimMapping);
     }
 
     @Test
@@ -37,23 +37,68 @@ class LoggingPropertiesTest {
         assertThat(props.environment()).isEqualTo("unknown");
         assertThat(props.allowedOrigin()).isEqualTo("*");
         assertThat(props.hostname()).isNotBlank();
+        assertThat(props.nihIco()).isNull();
+        assertThat(props.cadrName()).isNull();
         assertThat(props.jwtClaimMapping()).isEqualTo(JwtClaimMappingConverter.DEFAULT_MAPPING);
     }
 
     @Test
+    void blankCadrSettingsAreUnset() {
+        LoggingProperties props = new LoggingProperties("k", null, null, null, null, "   ", "", null, null);
+
+        assertThat(props.nihIco()).isNull();
+        assertThat(props.cadrName()).isNull();
+    }
+
+    @Test
+    void defaultJwtClaimMappingHasExactlyTheExpectedEntries() {
+        Map<String, String> expected = Map.ofEntries(
+            Map.entry("sub", "subject"), Map.entry("email", "user_email"), Map.entry("name", "user_name"), Map.entry("userid", "user_id"),
+            Map.entry("preferred_username", "preferred_username"), Map.entry("org", "user_org"),
+            Map.entry("country_name", "user_country_name"), Map.entry("nih_ico", "nih_ico"), Map.entry("eRA_commons_id", "eRA_commons_id"),
+            Map.entry("user_permission_group", "user_permission_group"), Map.entry("uuid", "uuid"), Map.entry("roles", "roles"),
+            Map.entry("idp", "user_id_provider"), Map.entry("cadr_name", "cadr_name")
+        );
+
+        assertThat(withApiKey("k").jwtClaimMapping()).isEqualTo(expected);
+    }
+
+    @Test
+    void everyReservedFieldIsRejectedAsAClaimTarget() {
+        for (String field : LoggingProperties.RESERVED_AUDIT_OUTPUT_FIELDS) {
+            assertThatThrownBy(() -> withJwtClaimMapping(Map.of("claim", field))).as(field).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_CLAIM_MAPPING");
+        }
+    }
+
+    @Test
+    void defaultJwtClaimMappingTargetsNoReservedField() {
+        assertThat(JwtClaimMappingConverter.DEFAULT_MAPPING.values())
+            .doesNotContainAnyElementsOf(LoggingProperties.RESERVED_AUDIT_OUTPUT_FIELDS);
+    }
+
+    @Test
+    void cadrFieldsAreNotReservedSoATokenClaimCanSupplyThem() {
+        assertThat(LoggingProperties.RESERVED_AUDIT_OUTPUT_FIELDS).doesNotContain("nih_ico", "cadr_name");
+    }
+
+    @Test
     void explicitValuesWin() {
-        LoggingProperties props =
-            new LoggingProperties("k", "myapp", "myplatform", "staging", "myhost", "https://example.com", Map.of("a", "b"));
+        LoggingProperties props = new LoggingProperties(
+            "k", "myapp", "myplatform", "staging", "myhost", "NHLBI", "BDC - BioData Catalyst", "https://example.com", Map.of("a", "b")
+        );
 
         assertThat(props.app()).isEqualTo("myapp");
         assertThat(props.hostname()).isEqualTo("myhost");
+        assertThat(props.nihIco()).isEqualTo("NHLBI");
+        assertThat(props.cadrName()).isEqualTo("BDC - BioData Catalyst");
         assertThat(props.allowedOrigin()).isEqualTo("https://example.com");
         assertThat(props.jwtClaimMapping()).isEqualTo(Map.of("a", "b"));
     }
 
     @Test
     void explicitlyEmptyMappingIsHonoured() {
-        LoggingProperties props = new LoggingProperties("k", null, null, null, null, null, Map.of());
+        LoggingProperties props = new LoggingProperties("k", null, null, null, null, null, null, null, Map.of());
 
         assertThat(props.jwtClaimMapping()).isEmpty();
         assertThat(props.jwtClaimMapping()).isNotEqualTo(JwtClaimMappingConverter.DEFAULT_MAPPING);
