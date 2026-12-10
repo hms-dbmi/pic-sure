@@ -31,14 +31,13 @@ import edu.harvard.hms.dbmi.avillach.commons.security.InternalTokenFilter;
 
 /**
  * Full-context coverage of {@code POST /internal/concepts/export-metadata} over the seeded PostgreSQL container, with the shared token
- * filter registered and a no-show list that hides {@code drs_uri}. The right token returns the raw {@code drs_uri} value, a missing or
- * wrong token is answered 403 before any query, and the public {@code POST /concepts/detail} stays open and keeps hiding {@code drs_uri}
- * for the same concept while agreeing on display, dataset and description.
+ * filter registered and a no-show list that hides {@code drs_uri}. The right token returns the raw {@code drs_uri} value and reports no
+ * unserved key, a missing or wrong token is answered 403 before any query, and the public {@code POST /concepts/detail} stays open and
+ * keeps hiding {@code drs_uri} for the same concept while agreeing on display, dataset and description.
  */
 @Testcontainers
 @SpringBootTest(
-    properties = {"picsure.internal.token=" + InternalConceptExportHttpTest.TOKEN, "metadata.no_show_list=values,stigmatized,drs_uri",
-        "metadata.internal_export_keys=drs_uri"}
+    properties = {"picsure.internal.token=" + InternalConceptExportHttpTest.TOKEN, "metadata.no_show_list=values,stigmatized,drs_uri"}
 )
 @AutoConfigureMockMvc
 class InternalConceptExportHttpTest {
@@ -101,14 +100,16 @@ class InternalConceptExportHttpTest {
         mockMvc
             .perform(
                 post(EXPORT_URL).header(InternalTokenFilter.HEADER, TOKEN).contentType(MediaType.APPLICATION_JSON).content(EXPORT_BODY)
-            ).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].conceptPath").value(COLA_PATH))
-            .andExpect(jsonPath("$[0].meta.drs_uri").value(DRS_URI_JSON)).andExpect(jsonPath("$[0].meta.length()").value(1));
+            ).andExpect(status().isOk()).andExpect(jsonPath("$.concepts.length()").value(1))
+            .andExpect(jsonPath("$.concepts[0].conceptPath").value(COLA_PATH))
+            .andExpect(jsonPath("$.concepts[0].meta.drs_uri").value(DRS_URI_JSON))
+            .andExpect(jsonPath("$.concepts[0].meta.length()").value(1)).andExpect(jsonPath("$.unservedMetaKeys.length()").value(0));
     }
 
     @Test
     void missingTokenIsForbidden() throws Exception {
         mockMvc.perform(post(EXPORT_URL).contentType(MediaType.APPLICATION_JSON).content(EXPORT_BODY)).andExpect(status().isForbidden())
-            .andExpect(jsonPath("$.errorType").value("FORBIDDEN")).andExpect(jsonPath("$[0]").doesNotExist());
+            .andExpect(jsonPath("$.errorType").value("FORBIDDEN")).andExpect(jsonPath("$.concepts").doesNotExist());
     }
 
     @Test
@@ -136,7 +137,7 @@ class InternalConceptExportHttpTest {
         String body = mockMvc.perform(
             post(EXPORT_URL).header(InternalTokenFilter.HEADER, TOKEN).contentType(MediaType.APPLICATION_JSON).content(EXPORT_BODY)
         ).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        JsonNode exported = objectMapper.readTree(body).get(0);
+        JsonNode exported = objectMapper.readTree(body).path("concepts").get(0);
 
         assertThat(exported.path("dataset").asText()).isEqualTo("phs000007");
         for (String field : List.of("conceptPath", "display", "dataset", "description")) {

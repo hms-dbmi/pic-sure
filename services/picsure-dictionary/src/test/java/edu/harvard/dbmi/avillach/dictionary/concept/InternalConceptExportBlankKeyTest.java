@@ -1,9 +1,9 @@
 package edu.harvard.dbmi.avillach.dictionary.concept;
 
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
@@ -21,8 +21,8 @@ import edu.harvard.hms.dbmi.avillach.commons.security.InternalTokenFilter;
 
 /**
  * Pins that a trailing comma in {@code metadata.internal_export_keys} does not put the empty string on the allowlist of
- * {@code POST /internal/concepts/export-metadata}. A request for the empty key answers 400 like any other key outside the list and never
- * reaches the repository, and the key that is listed still passes.
+ * {@code POST /internal/concepts/export-metadata}. A request for the empty key is treated like any other key outside the list: it never
+ * reaches the repository and the response names it as unserved. The key that is listed is still served.
  */
 @SpringBootTest(
     properties = {"picsure.internal.token=" + InternalConceptExportBlankKeyTest.TOKEN, "metadata.internal_export_keys=drs_uri,"}
@@ -45,17 +45,21 @@ class InternalConceptExportBlankKeyTest {
     }
 
     @Test
-    void rejectsTheEmptyMetaKey() throws Exception {
-        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"\"]}")).andExpect(status().isBadRequest());
+    void leavesOutTheEmptyMetaKeyAndReportsIt() throws Exception {
+        when(conceptRepository.getExportMetadata(List.of("a"), List.of())).thenReturn(List.of());
 
-        verifyNoInteractions(conceptRepository);
+        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"\"]}")).andExpect(status().isOk())
+            .andExpect(content().json("{\"concepts\":[],\"unservedMetaKeys\":[\"\"]}", true));
+
+        verify(conceptRepository).getExportMetadata(List.of("a"), List.of());
     }
 
     @Test
     void acceptsTheListedMetaKey() throws Exception {
         when(conceptRepository.getExportMetadata(List.of("a"), List.of("drs_uri"))).thenReturn(List.of());
 
-        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"drs_uri\"]}")).andExpect(status().isOk());
+        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"drs_uri\"]}")).andExpect(status().isOk())
+            .andExpect(content().json("{\"concepts\":[],\"unservedMetaKeys\":[]}", true));
 
         verify(conceptRepository).getExportMetadata(List.of("a"), List.of("drs_uri"));
     }

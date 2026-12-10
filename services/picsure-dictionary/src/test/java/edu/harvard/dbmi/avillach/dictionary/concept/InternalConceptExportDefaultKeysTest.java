@@ -1,9 +1,9 @@
 package edu.harvard.dbmi.avillach.dictionary.concept;
 
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
@@ -21,8 +21,8 @@ import edu.harvard.hms.dbmi.avillach.commons.security.InternalTokenFilter;
 
 /**
  * Pins what {@code POST /internal/concepts/export-metadata} allows when a deployment leaves {@code metadata.internal_export_keys} at its
- * default. The default allowlist is empty, so a request for {@code drs_uri} answers 400 without reaching the repository and a request for
- * no metadata keys succeeds.
+ * default. The default allowlist holds only {@code drs_uri}, so a request for it is served in full, and any other key, such as {@code dcc},
+ * never reaches the repository and is named in the response as unserved.
  */
 @SpringBootTest(properties = "picsure.internal.token=" + InternalConceptExportDefaultKeysTest.TOKEN)
 @AutoConfigureMockMvc
@@ -43,17 +43,21 @@ class InternalConceptExportDefaultKeysTest {
     }
 
     @Test
-    void rejectsDrsUri() throws Exception {
-        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"drs_uri\"]}")).andExpect(status().isBadRequest());
+    void acceptsDrsUri() throws Exception {
+        when(conceptRepository.getExportMetadata(List.of("a"), List.of("drs_uri"))).thenReturn(List.of());
 
-        verifyNoInteractions(conceptRepository);
+        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"drs_uri\"]}")).andExpect(status().isOk())
+            .andExpect(content().json("{\"concepts\":[],\"unservedMetaKeys\":[]}", true));
+
+        verify(conceptRepository).getExportMetadata(List.of("a"), List.of("drs_uri"));
     }
 
     @Test
-    void acceptsARequestForNoMetaKeys() throws Exception {
+    void leavesOutAKeyOutsideTheDefaultAndReportsIt() throws Exception {
         when(conceptRepository.getExportMetadata(List.of("a"), List.of())).thenReturn(List.of());
 
-        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[]}")).andExpect(status().isOk());
+        mockMvc.perform(export("{\"conceptPaths\":[\"a\"],\"metaKeys\":[\"dcc\"]}")).andExpect(status().isOk())
+            .andExpect(content().json("{\"concepts\":[],\"unservedMetaKeys\":[\"dcc\"]}", true));
 
         verify(conceptRepository).getExportMetadata(List.of("a"), List.of());
     }
