@@ -30,7 +30,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import edu.harvard.dbmi.avillach.dictionary.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportMetadata;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportRequest;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportResponse;

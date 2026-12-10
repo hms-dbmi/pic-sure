@@ -5,7 +5,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
-import edu.harvard.dbmi.avillach.dictionary.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportRequest;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportResponse;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
