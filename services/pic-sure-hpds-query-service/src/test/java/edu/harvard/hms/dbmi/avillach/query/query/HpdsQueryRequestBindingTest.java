@@ -254,12 +254,12 @@ class HpdsQueryRequestBindingTest {
     }
 
     @Test
-    void openSyncBodyWithSampleIs400() throws Exception {
+    void openSyncBodyWithSampleIsRefusedByTheSampleRule() throws Exception {
         String withSample = "{\"query\":{\"expectedResultType\":\"COUNT\",\"sample\":true}}";
 
         mockMvc.perform(identified(post("/hpds/open/query/sync")).content(withSample)).andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.errorType").value("bad_request"))
-            .andExpect(jsonPath("$.message").value(PicsureExceptionAdvice.BODY_UNREADABLE));
+            .andExpect(jsonPath("$.message").value(SampleRules.WRONG_BACKEND_MESSAGE));
 
         hpds.verify(0, anyRequestedFor(anyUrl()));
     }
