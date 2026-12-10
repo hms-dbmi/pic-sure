@@ -87,6 +87,7 @@ class McpProtocolIT {
 
     @DynamicPropertySource
     static void gateway(DynamicPropertyRegistry registry) {
+        registry.add("picsure.mcp.enabled", () -> "true");
         registry.add("picsure.mcp.gateway-url", () -> "http://127.0.0.1:" + GATEWAY.port());
         registry.add("picsure.mcp.service-token", () -> MCP_TOKEN);
         registry.add("picsure.mcp.adapter.base-url", () -> "https://picsure.test");
