@@ -4,13 +4,16 @@ import edu.harvard.dbmi.avillach.dictionary.concept.model.CategoricalConcept;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.Concept;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptShell;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ContinuousConcept;
+import edu.harvard.dbmi.avillach.dictionary.concept.model.TableConcept;
 import edu.harvard.dbmi.avillach.dictionary.dataset.Dataset;
 import edu.harvard.dbmi.avillach.dictionary.dataset.DatasetService;
 import edu.harvard.dbmi.avillach.dictionary.filter.Filter;
+import edu.harvard.dbmi.avillach.dictionary.table.TableRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -22,19 +25,30 @@ public class ConceptService {
     private final ConceptRepository conceptRepository;
     private final DatasetService datasetService;
     private final ConceptDecoratorService conceptDecoratorService;
+    private final TableRepository tableRepository;
 
     @Autowired
     public ConceptService(
-        ConceptRepository conceptRepository, DatasetService datasetService, ConceptDecoratorService conceptDecoratorService
+        ConceptRepository conceptRepository, DatasetService datasetService, ConceptDecoratorService conceptDecoratorService,
+        TableRepository tableRepository
     ) {
         this.conceptRepository = conceptRepository;
         this.datasetService = datasetService;
         this.conceptDecoratorService = conceptDecoratorService;
+        this.tableRepository = tableRepository;
     }
 
     @Cacheable("concepts")
     public List<Concept> listConcepts(Filter filter, Pageable page) {
-        return conceptRepository.getConcepts(filter, page);
+        List<Concept> concepts = conceptRepository.getConcepts(filter, page);
+        if (!StringUtils.hasLength(filter.search())) {
+            return concepts;
+        }
+        List<TableConcept> tables = concepts.stream().filter(TableConcept.class::isInstance).map(TableConcept.class::cast).toList();
+        Map<Concept, List<String>> matched = tableRepository.getMatchedColumns(tables, filter.search());
+        return concepts.stream().map(
+            concept -> concept instanceof TableConcept table ? table.withMatchedColumns(matched.getOrDefault(table, List.of())) : concept
+        ).toList();
     }
 
     public List<Concept> listDetailedConcepts(Filter filter, Pageable page) {
@@ -43,6 +57,7 @@ public class ConceptService {
         return concepts.stream().map(concept -> (Concept) switch (concept) {
             case ContinuousConcept cont -> new ContinuousConcept(cont, metas.getOrDefault(cont, Map.of()));
             case CategoricalConcept cat -> new CategoricalConcept(cat, metas.getOrDefault(cat, Map.of()));
+            case TableConcept table -> new TableConcept(table, metas.getOrDefault(table, Map.of()));
             case ConceptShell ignored -> throw new RuntimeException("Concept shell escaped to API");
         }).toList();
     }
@@ -62,6 +77,7 @@ public class ConceptService {
             return switch (core) {
                 case ContinuousConcept cont -> new ContinuousConcept(cont, meta);
                 case CategoricalConcept cat -> new CategoricalConcept(cat, meta);
+                case TableConcept table -> new TableConcept(table, meta);
                 case ConceptShell ignored -> throw new RuntimeException("Concept shell escaped to API");
             };
         });

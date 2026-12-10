@@ -31,5 +31,8 @@ class WeightUpdateCreatorTest {
         // Verify output is a search_vector, not search_str
         Assertions.assertTrue(actual.contains("AS search_vector"), "Should output as search_vector");
         Assertions.assertFalse(actual.contains("concat("), "Should not use concat (old pattern)");
+        // Verify a table's column names and descriptions are available as table_column_str weights
+        Assertions.assertTrue(actual.contains("FROM table_column"), "Should join table columns");
+        Assertions.assertTrue(actual.contains("AS table_column_str"), "Should expose table columns as table_column_str");
     }
 }

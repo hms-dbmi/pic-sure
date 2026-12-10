@@ -19,7 +19,7 @@ class PhenotypicFilterValidatorTest {
 
     @BeforeEach
     public void setup() {
-        phenotypicFilterValidator = new PhenotypicFilterValidator();
+        phenotypicFilterValidator = new PhenotypicFilterValidator(new TableStore("", false));
         metaStore = Map.of(
             "\\study123\\demographics\\sex\\", new SummaryColumnMeta().setCategorical(true), "\\study123\\demographics\\age\\",
             new SummaryColumnMeta().setCategorical(false).setMin(0.0).setMax(130.0)

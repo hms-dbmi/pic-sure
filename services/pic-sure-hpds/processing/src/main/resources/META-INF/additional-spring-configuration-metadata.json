@@ -25,6 +25,12 @@
       "defaultValue": "/opt/local/hpds/"
     },
     {
+      "name": "HPDS_TABLE_DIRECTORY",
+      "type": "java.lang.String",
+      "description": "Filesystem directory of the parquet tables that v3 TABLE_FILTER queries through TableStore. Each file's concept_path metadata names its table, its first column is the HPDS patient id, and its consent column holds each row's partition consent. Empty (the default) loads no tables.",
+      "defaultValue": ""
+    },
+    {
       "name": "HPDS_GENOMIC_DATA_DIRECTORY",
       "type": "java.lang.String",
       "description": "Filesystem directory containing the genomic variant data that GenomicProcessorConfig loads, for the local, localDistributed, localPatientDistributed, and localPatientOnlyDistributed genomic processor implementations.",

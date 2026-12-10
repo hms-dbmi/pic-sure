@@ -9,6 +9,7 @@ import edu.harvard.dbmi.avillach.dictionary.facet.FacetController;
 import edu.harvard.dbmi.avillach.dictionary.filter.Filter;
 import edu.harvard.dbmi.avillach.dictionary.legacysearch.LegacySearchController;
 import edu.harvard.dbmi.avillach.dictionary.legacysearch.model.LegacySearchQuery;
+import edu.harvard.dbmi.avillach.dictionary.table.TableController;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import org.junit.jupiter.api.Test;
 
@@ -36,6 +37,11 @@ class ControllerAuditEventTest {
         assertAuditEvent(c, "conceptTree", new Class[] {String.class, String.class, Integer.class}, "SEARCH", "concept.tree");
         assertAuditEvent(c, "conceptHierarchy", new Class[] {String.class, String.class}, "SEARCH", "concept.hierarchy");
         assertAuditEvent(c, "allConceptTrees", new Class[] {Integer.class}, "SEARCH", "concept.tree");
+    }
+
+    @Test
+    void tableController() throws Exception {
+        assertAuditEvent(TableController.class, "tableDetail", new Class[] {String.class, String.class}, "SEARCH", "table.detail");
     }
 
     @Test

@@ -5,3 +5,5 @@ dataset.DESCRIPTION,B
 parent.DISPLAY,C
 grandparent.DISPLAY,C
 concept_node_meta_str.values,D
+table_column_str.names,A
+table_column_str.descriptions,D

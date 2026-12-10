@@ -22,6 +22,7 @@ public class ConceptRowMapper implements RowMapper<Concept> {
         return switch (ConceptType.toConcept(rs.getString("concept_type"))) {
             case Categorical -> conceptResultSetUtil.mapCategorical(rs);
             case Continuous -> conceptResultSetUtil.mapContinuous(rs);
+            case Table -> conceptResultSetUtil.mapTable(rs);
         };
     }
 }
