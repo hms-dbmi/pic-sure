@@ -22,6 +22,9 @@ import org.springframework.stereotype.Component;
 @Order(2)
 public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
 
+    /** Request attribute holding the PIC-SURE token a successful login issued, so the login event carries that token's claims. */
+    public static final String ISSUED_TOKEN = "audit.issued_token";
+
     /**
      * Creates the filter.
      *
@@ -88,6 +91,19 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
             }
         }
         super.addMetadata(request, metadata);
+    }
+
+    /**
+     * Returns the token a login issued on this request as a bearer value. A login request arrives without a PIC-SURE token, so this is how
+     * its event gets the user's claims, the RAS transaction id among them. Any other request keeps its own {@code Authorization} header.
+     *
+     * @param request the request being served
+     * @return the issued token as a bearer value, or the {@code Authorization} header when the request issued none
+     */
+    @Override
+    protected String authorization(HttpServletRequest request) {
+        return request.getAttribute(ISSUED_TOKEN) instanceof String token && !token.isBlank() ? "Bearer " + token
+            : super.authorization(request);
     }
 
     private static String pathWithinContext(HttpServletRequest request) {

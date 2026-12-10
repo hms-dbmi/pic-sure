@@ -89,6 +89,26 @@ class AuditLoggingFilterTest {
     }
 
     @Test
+    void shouldSendTheLoginEventWithTheTokenTheLoginIssued() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/authentication/ras");
+        FilterChain login = (req, res) -> req.setAttribute(AuditLoggingFilter.ISSUED_TOKEN, "issued-token");
+
+        filter.doFilter(request, new MockHttpServletResponse(), login);
+
+        verify(loggingClient).send(any(LoggingEvent.class), eq("Bearer issued-token"), any());
+    }
+
+    @Test
+    void shouldSendTheRequestsOwnTokenWhenNoLoginIssuedOne() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/user/me");
+        request.addHeader("Authorization", "Bearer own-token");
+
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+
+        verify(loggingClient).send(any(LoggingEvent.class), eq("Bearer own-token"), any());
+    }
+
+    @Test
     void shouldCategorizeLoginEvent() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/authentication/ras");
         request.setAttribute(AuditAttributes.EVENT_TYPE, "AUTH");
