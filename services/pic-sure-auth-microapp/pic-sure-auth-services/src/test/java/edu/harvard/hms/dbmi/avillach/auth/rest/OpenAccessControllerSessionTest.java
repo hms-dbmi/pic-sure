@@ -10,7 +10,7 @@ import edu.harvard.hms.dbmi.avillach.auth.service.impl.OpenSessionFixtures.Mutab
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.OpenSessionService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.OpenSessionService.VerifiedSession;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authorization.AuthorizationService;
-import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;

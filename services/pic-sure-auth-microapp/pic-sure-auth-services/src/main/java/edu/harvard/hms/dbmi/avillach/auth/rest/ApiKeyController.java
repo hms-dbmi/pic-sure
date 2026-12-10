@@ -14,7 +14,7 @@ import edu.harvard.hms.dbmi.avillach.auth.model.response.ApiKeyPage;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.PICSUREResponse;
 import edu.harvard.hms.dbmi.avillach.auth.service.CaptchaVerifier;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.ApiKeyService;
-import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -87,7 +87,7 @@ public class ApiKeyController {
         String name = normalize(keyRequest.name());
         String email = normalize(keyRequest.email());
         requireAcceptableMetadata(name, email);
-        if (!captchaVerifier.verify(keyRequest.captchaToken(), AuditAttributes.extractClientIp(request))) {
+        if (!captchaVerifier.verify(keyRequest.captchaToken(), clientIp(request))) {
             AuditAttributes.putMetadata(request, "captcha_result", "failure");
             throw rejected("CAPTCHA verification failed.");
         }
@@ -205,5 +205,19 @@ public class ApiKeyController {
 
     private static boolean tooLong(String value) {
         return value != null && value.length() > MAX_METADATA_FIELD_LENGTH;
+    }
+
+    /**
+     * Returns the client address passed to CAPTCHA verification: the leftmost {@code X-Forwarded-For} entry, else the remote address.
+     *
+     * @param request the request being served
+     * @return the client address
+     */
+    private static String clientIp(HttpServletRequest request) {
+        String forwardedFor = request.getHeader("X-Forwarded-For");
+        if (forwardedFor != null && !forwardedFor.isBlank()) {
+            return forwardedFor.split(",")[0].trim();
+        }
+        return request.getRemoteAddr();
     }
 }
