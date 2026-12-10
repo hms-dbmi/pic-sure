@@ -1,6 +1,6 @@
 package edu.harvard.dbmi.avillach.visualization.config;
 
-import edu.harvard.dbmi.avillach.visualization.logging.AuditInterceptor;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditInterceptor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;

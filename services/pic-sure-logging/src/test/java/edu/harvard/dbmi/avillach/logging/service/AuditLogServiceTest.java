@@ -6,20 +6,23 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.harvard.dbmi.avillach.logging.TestJwtBuilder;
-import edu.harvard.dbmi.avillach.logging.config.AppConfig;
+import edu.harvard.dbmi.avillach.logging.config.LoggingProperties;
 import edu.harvard.dbmi.avillach.logging.model.AuditEvent;
 import edu.harvard.dbmi.avillach.logging.model.RequestInfo;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import net.logstash.logback.encoder.LogstashEncoder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -28,15 +31,17 @@ class AuditLogServiceTest {
     private AuditLogService service;
     private ListAppender<ILoggingEvent> listAppender;
     private Logger auditLogger;
+    private SimpleMeterRegistry registry;
 
     @BeforeEach
     void setUp() {
-        AppConfig config = new AppConfig(
-            "test-key", "myapp", "myplatform", "staging", "myhost", null, null, 8080, "*",
-            Map.of("sub", "subject", "email", "user_email", "roles", "roles", "logged_in", "logged_in")
+        LoggingProperties config = new LoggingProperties(
+            "test-key", "myapp", "myplatform", "staging", "myhost", null, null, "*",
+            Map.of("sub", "subject", "email", "user_email", "roles", "roles")
         );
         JwtDecodeService jwtService = new JwtDecodeService(config.jwtClaimMapping());
-        service = new AuditLogService(config, jwtService);
+        registry = new SimpleMeterRegistry();
+        service = new AuditLogService(config, jwtService, registry);
 
         auditLogger = (Logger) LoggerFactory.getLogger("AUDIT");
         listAppender = new ListAppender<>();
@@ -69,6 +74,34 @@ class AuditLogServiceTest {
         assertTrue(message.contains("action=execute"));
         assertTrue(message.contains("request_id=req-123"));
         assertTrue(message.contains("app=myapp"));
+    }
+
+    @Test
+    void successfulSubmissionIncrementsSubmittedCounter() {
+        AuditEvent event = new AuditEvent("LOGIN", null, null, null, null, null, null, null);
+
+        service.logEvent(event, null, null);
+
+        assertEquals(1.0, registry.get("picsure.audit.submitted").counter().count());
+        assertEquals(0.0, registry.get("picsure.audit.submission.failed").counter().count());
+    }
+
+    @Test
+    void assemblyFailureIncrementsFailureCounterAndPropagates() {
+        Map<String, Object> failingMetadata = new AbstractMap<>() {
+            @Override
+            public Set<Entry<String, Object>> entrySet() {
+                throw new IllegalStateException("synthetic assembly failure");
+            }
+        };
+        AuditEvent event = new AuditEvent("LOGIN", null, null, null, null, null, failingMetadata, null);
+
+        AuditLogException exception = assertThrows(AuditLogException.class, () -> service.logEvent(event, null, null));
+
+        assertEquals("synthetic assembly failure", exception.getCause().getMessage());
+        assertTrue(exception.getMessage().contains("synthetic assembly failure"));
+        assertEquals(0.0, registry.get("picsure.audit.submitted").counter().count());
+        assertEquals(1.0, registry.get("picsure.audit.submission.failed").counter().count());
     }
 
     @Test
@@ -171,6 +204,7 @@ class AuditLogServiceTest {
     void exceptionSafety() {
         // Service should never throw, even with a null event
         assertDoesNotThrow(() -> service.logEvent(null, null, null));
+        assertEquals(0.0, registry.get("picsure.audit.submitted").counter().count());
     }
 
     // --- String truncation tests (Change 3) ---
@@ -393,7 +427,6 @@ class AuditLogServiceTest {
         claimMapping.put("sub", "subject");
         claimMapping.put("ico", "nih_ico");
         claimMapping.put("email", "user_email");
-        claimMapping.put("logged_in", "logged_in");
         String token = "Bearer " + TestJwtBuilder.buildToken(Map.of("sub", "user123", "email", "user@example.com", "ico", "NCI"));
 
         serviceWith(NIH_ICO, null, claimMapping).logEvent(fullEvent(), token, null);
@@ -418,9 +451,7 @@ class AuditLogServiceTest {
     void everyFieldTheServiceSetsIsReservedFromClaims() throws Exception {
         serviceWith(null, null).logEvent(fullEvent(), null, null);
 
-        List<String> serviceFields = new ArrayList<>(lastRecord().keySet());
-        serviceFields.remove("logged_in");
-        assertEquals(new HashSet<>(serviceFields), AppConfig.RESERVED_FIELDS);
+        assertEquals(new HashSet<>(lastRecord().keySet()), LoggingProperties.RESERVED_AUDIT_OUTPUT_FIELDS);
     }
 
     private static final String NIH_ICO = "NHLBI";
@@ -448,7 +479,6 @@ class AuditLogServiceTest {
         claimMapping.put("email", "user_email");
         claimMapping.put("nih_ico", "nih_ico");
         claimMapping.put("cadr_name", "cadr_name");
-        claimMapping.put("logged_in", "logged_in");
         return serviceWith(nihIco, cadrName, claimMapping);
     }
 
@@ -461,8 +491,9 @@ class AuditLogServiceTest {
      * @return a service that writes to the AUDIT logger
      */
     private static AuditLogService serviceWith(String nihIco, String cadrName, Map<String, String> claimMapping) {
-        AppConfig config = new AppConfig("test-key", "myapp", "myplatform", "staging", "myhost", nihIco, cadrName, 8080, "*", claimMapping);
-        return new AuditLogService(config, new JwtDecodeService(claimMapping));
+        LoggingProperties config =
+            new LoggingProperties("test-key", "myapp", "myplatform", "staging", "myhost", nihIco, cadrName, "*", claimMapping);
+        return new AuditLogService(config, new JwtDecodeService(config.jwtClaimMapping()), new SimpleMeterRegistry());
     }
 
     private static AuditEvent fullEvent() {

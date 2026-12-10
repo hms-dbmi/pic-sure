@@ -1,157 +1,45 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing.audit;
 
-import java.io.IOException;
-import java.util.HashMap;
 import java.util.Map;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.web.filter.OncePerRequestFilter;
-
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
-import edu.harvard.dbmi.avillach.logging.LoggingEvent;
-import edu.harvard.dbmi.avillach.logging.RequestInfo;
-import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AbstractAuditLoggingFilter;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Generic audit logging filter shared by both the HPDS service and the genomic processor. <p> Event categorization is NOT done here — it is
- * set by {@link AuditInterceptor} (reading {@link AuditEvent} annotations) as request attributes. This filter reads those attributes and
- * falls back to OTHER / HTTP method if none are set. <p> Domain-specific metadata (query_id, result_type, etc.) is set by controllers via
- * {@link AuditAttributes#putMetadata}. <p> Not annotated {@code @Component} — each application registers it via its own
- * {@code LoggingConfig} to allow sharing across separately-scanned Spring Boot apps.
+ * Audit filter shared by the HPDS service and the genomic processor. It builds and sends events through {@link AbstractAuditLoggingFilter}
+ * and adds only what is particular to HPDS: a request whose path contains {@code /v3/} carries {@code api_version=v3} in its metadata. The
+ * event type and action come from {@link AuditInterceptor}, and controllers add domain metadata such as {@code query_id} through
+ * {@link AuditAttributes#putMetadata}. <p> Not annotated {@code @Component}: each application registers it through its own
+ * {@code LoggingConfig}, so the two separately scanned Spring Boot applications can share it.
  */
-public class AuditLoggingFilter extends OncePerRequestFilter {
+public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
 
-    private static final Logger log = LoggerFactory.getLogger(AuditLoggingFilter.class);
-
-    private final String destIpConfig;
-    private final Integer destPortConfig;
-    private final LoggingClient loggingClient;
-
+    /**
+     * Creates the filter.
+     *
+     * @param loggingClient the client audit events are sent through; when null or disabled, no request is audited
+     * @param destIp the value reported as {@code dest_ip}; when null or blank, the request's local address is reported
+     * @param destPort the value reported as {@code dest_port}; when null, the request's local port is reported
+     */
     public AuditLoggingFilter(LoggingClient loggingClient, String destIp, Integer destPort) {
-        this.loggingClient = loggingClient;
-        this.destIpConfig = destIp;
-        this.destPortConfig = destPort;
+        super(loggingClient, destIp, destPort);
     }
 
+    /**
+     * Puts {@code api_version=v3} first when the request URI contains {@code /v3/}, then merges the controller metadata, which cannot
+     * replace it.
+     *
+     * @param request the request being served
+     * @param metadata the event's metadata, in insertion order
+     */
     @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) {
-        return request.getRequestURI().startsWith("/actuator");
-    }
-
-    @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
-        throws ServletException, IOException {
-
-        long startTime = System.currentTimeMillis();
-
-        try {
-            filterChain.doFilter(request, response);
-        } finally {
-            try {
-                if (loggingClient == null || !loggingClient.isEnabled()) {
-                    return;
-                }
-
-                String fullPath = request.getRequestURI();
-                String method = request.getMethod();
-                long duration = System.currentTimeMillis() - startTime;
-
-                // Read event categorization set by AuditInterceptor (from @AuditEvent annotations)
-                String eventType = (String) request.getAttribute(AuditAttributes.EVENT_TYPE);
-                String action = (String) request.getAttribute(AuditAttributes.ACTION);
-                if (eventType == null) {
-                    eventType = "UNLABELED";
-                }
-                if (action == null) {
-                    action = method;
-                }
-
-                // Source IP
-                String srcIp = extractSourceIp(request);
-
-                // Destination IP and port
-                String destIp = destIpConfig != null ? destIpConfig : request.getLocalAddr();
-                int destPort = destPortConfig != null ? destPortConfig : request.getLocalPort();
-
-                // Response info
-                int responseStatus = response.getStatus();
-                String contentType = response.getContentType();
-                Long bytes = parseContentLength(response.getHeader("Content-Length"));
-
-                String queryString = request.getQueryString();
-                RequestInfo requestInfo = RequestInfo.builder().method(method).url(fullPath).queryString(queryString).srcIp(srcIp)
-                    .destIp(destIp).destPort(destPort).httpUserAgent(request.getHeader("User-Agent")).status(responseStatus)
-                    .duration(duration).httpContentType(contentType).bytes(bytes).build();
-
-                // Build metadata: api version + domain metadata from controllers
-                String sessionId = SessionIdResolver.resolve(request.getHeader("X-Session-Id"), srcIp, request.getHeader("User-Agent"));
-                Map<String, Object> metadata = new HashMap<>();
-                if (fullPath.contains("/v3/")) {
-                    metadata.put("api_version", "v3");
-                }
-
-                // Merge domain-specific metadata set by controllers via AuditAttributes.putMetadata()
-                AuditAttributes.getMetadata(request).forEach(metadata::putIfAbsent);
-
-                // Error map for 4xx/5xx
-                Map<String, Object> errorMap = null;
-                if (responseStatus >= 400) {
-                    errorMap = new HashMap<>();
-                    errorMap.put("status", responseStatus);
-                    errorMap.put("error_type", responseStatus >= 500 ? "server_error" : "client_error");
-                }
-
-                LoggingEvent.Builder eventBuilder =
-                    LoggingEvent.builder(eventType).action(action).sessionId(sessionId).request(requestInfo).metadata(metadata);
-
-                String caller = request.getHeader("X-Client-Type");
-                if (caller != null && !caller.isEmpty()) {
-                    eventBuilder.caller(caller);
-                }
-
-                if (errorMap != null) {
-                    eventBuilder.error(errorMap);
-                }
-
-                LoggingEvent event = eventBuilder.build();
-
-                // Send with bearer token passthrough
-                String authHeader = request.getHeader("Authorization");
-                String requestId = request.getHeader("X-Request-Id");
-
-                if (authHeader != null || requestId != null) {
-                    loggingClient.send(event, authHeader, requestId);
-                } else {
-                    loggingClient.send(event);
-                }
-
-            } catch (Exception e) {
-                log.warn("AuditLoggingFilter failed to log request", e);
-            }
+    protected void addMetadata(HttpServletRequest request, Map<String, Object> metadata) {
+        if (request.getRequestURI().contains("/v3/")) {
+            metadata.put("api_version", "v3");
         }
-    }
-
-    static String extractSourceIp(HttpServletRequest request) {
-        String xForwardedFor = request.getHeader("X-Forwarded-For");
-        if (xForwardedFor != null && !xForwardedFor.isEmpty()) {
-            return xForwardedFor.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
-    }
-
-    static Long parseContentLength(String header) {
-        if (header == null) {
-            return null;
-        }
-        try {
-            return Long.parseLong(header);
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        super.addMetadata(request, metadata);
     }
 }

@@ -9,7 +9,7 @@ import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.CustomUserDetailService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.SessionService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.TOSService;
-import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.hms.dbmi.avillach.auth.utils.AuthNaming;
 import edu.harvard.hms.dbmi.avillach.auth.utils.JWTUtil;
 import io.jsonwebtoken.Claims;
@@ -39,9 +39,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * ALS-12756: a token must stop working the moment its owner logs out. Logout ends the user's session
- * (CustomLogoutHandler -> CacheEvictionService -> SessionService.endSession), so JWTFilter — the gate in
- * front of every PSAMA endpoint, including the admin API — has to reject a token whose session is gone.
+ * ALS-12756: a token must stop working the moment its owner logs out. Logout ends the user's session (CustomLogoutHandler ->
+ * CacheEvictionService -> SessionService.endSession), so JWTFilter — the gate in front of every PSAMA endpoint, including the admin API —
+ * has to reject a token whose session is gone.
  */
 class JWTFilterSessionTest {
 
@@ -70,11 +70,8 @@ class JWTFilterSessionTest {
 
     static Stream<Arguments> rejectedSessionIds() {
         return Stream.of(
-            Arguments.of("previous-session", "session_ended"),
-            Arguments.of(null, "missing_session_id"),
-            Arguments.of("", "invalid_session_id"),
-            Arguments.of(" ", "invalid_session_id"),
-            Arguments.of(123, "invalid_session_id"),
+            Arguments.of("previous-session", "session_ended"), Arguments.of(null, "missing_session_id"),
+            Arguments.of("", "invalid_session_id"), Arguments.of(" ", "invalid_session_id"), Arguments.of(123, "invalid_session_id"),
             Arguments.of(Map.of("id", "session"), "invalid_session_id")
         );
     }
@@ -92,9 +89,7 @@ class JWTFilterSessionTest {
         filter.doFilter(request, response, filterChain);
 
         assertEquals(401, response.getStatus());
-        assertEquals(
-            reason, AuditAttributes.getMetadata(request).get("auth_failure_reason")
-        );
+        assertEquals(reason, AuditAttributes.getMetadata(request).get("auth_failure_reason"));
         assertNull(SecurityContextHolder.getContext().getAuthentication(), "A rejected token must not be authenticated");
         verify(filterChain, never()).doFilter(any(), any());
     }
@@ -146,9 +141,9 @@ class JWTFilterSessionTest {
     }
 
     /**
-     * Long-term tokens are user-issued API keys with their own lifecycle (one per user, matched against the
-     * database on introspection). They are deliberately exempt from the interactive session, exactly as they are
-     * in TokenService.refreshToken and AuthorizationService.isAuthorized.
+     * Long-term tokens are user-issued API keys with their own lifecycle (one per user, matched against the database on introspection).
+     * They are deliberately exempt from the interactive session, exactly as they are in TokenService.refreshToken and
+     * AuthorizationService.isAuthorized.
      */
     @Test
     void longTermTokenSurvivesLogout() throws Exception {
