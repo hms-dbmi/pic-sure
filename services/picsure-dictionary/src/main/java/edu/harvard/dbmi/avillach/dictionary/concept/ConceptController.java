@@ -1,6 +1,6 @@
 package edu.harvard.dbmi.avillach.dictionary.concept;
 
-import edu.harvard.dbmi.avillach.dictionary.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptPage;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.Concept;
 import edu.harvard.dbmi.avillach.dictionary.filter.Filter;

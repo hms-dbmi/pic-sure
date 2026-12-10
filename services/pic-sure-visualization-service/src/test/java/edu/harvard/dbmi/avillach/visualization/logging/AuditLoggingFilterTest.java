@@ -2,6 +2,7 @@ package edu.harvard.dbmi.avillach.visualization.logging;
 
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +16,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Map;
 
@@ -33,6 +35,7 @@ class AuditLoggingFilterTest {
     @BeforeEach
     void setUp() {
         filter = new AuditLoggingFilter(loggingClient);
+        when(loggingClient.isEnabled()).thenReturn(true);
     }
 
     @Test
@@ -134,8 +137,8 @@ class AuditLoggingFilterTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/bin/continuous");
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = (req, resp) -> {
-            req.setAttribute(AuditLoggingContext.EVENT_TYPE_ATTR, "DATA_ACCESS");
-            req.setAttribute(AuditLoggingContext.ACTION_ATTR, "handler.label");
+            req.setAttribute(AuditAttributes.EVENT_TYPE, "DATA_ACCESS");
+            req.setAttribute(AuditAttributes.ACTION, "handler.label");
         };
 
         filter.doFilter(request, response, chain);
@@ -151,14 +154,15 @@ class AuditLoggingFilterTest {
         filter.doFilter(new MockHttpServletRequest("POST", "/query/format"), new MockHttpServletResponse(), new MockFilterChain());
         filter.doFilter(new MockHttpServletRequest("GET", "/actuator/health"), new MockHttpServletResponse(), new MockFilterChain());
 
-        verifyNoInteractions(loggingClient);
+        verify(loggingClient, never()).send(any(), any(), any());
+        verify(loggingClient, never()).send(any());
     }
 
     @Test
     void doFilter_statusFailureAddsErrorMetadata() throws ServletException, IOException {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/open/distributions");
         MockHttpServletResponse response = new MockHttpServletResponse();
-        FilterChain chain = (req, resp) -> ((MockHttpServletResponse) resp).setStatus(400);
+        FilterChain chain = (req, resp) -> ((HttpServletResponse) resp).setStatus(400);
 
         filter.doFilter(request, response, chain);
 
@@ -167,6 +171,27 @@ class AuditLoggingFilterTest {
         Map<String, Object> error = eventCaptor.getValue().getError();
         assertEquals(400, error.get("status"));
         assertEquals("client_error", error.get("error_type"));
+    }
+
+    @Test
+    void doFilter_thrownChainReportsExceptionClassAndMessage() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/bin/continuous");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = (req, resp) -> {
+            throw new IllegalStateException("binning failed");
+        };
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> filter.doFilter(request, response, chain));
+
+        assertEquals("binning failed", thrown.getMessage());
+        assertNull(MDC.get("requestId"));
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString());
+        Map<String, Object> error = eventCaptor.getValue().getError();
+        assertEquals(500, error.get("status"));
+        assertEquals("server_error", error.get("error_type"));
+        assertEquals("IllegalStateException", error.get("exception"));
+        assertEquals("binning failed", error.get("message"));
     }
 
     @Test
