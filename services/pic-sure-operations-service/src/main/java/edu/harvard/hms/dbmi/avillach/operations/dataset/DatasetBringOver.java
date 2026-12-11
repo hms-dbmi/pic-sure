@@ -8,7 +8,6 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -48,8 +47,8 @@ import edu.harvard.hms.dbmi.avillach.operations.query.QueryPersistenceService;
  * first when it was stored before v3. Its query goes through the v3 query record, which drops every member the record does not have, and
  * {@link QueryIdentity#generalIdFor} gives the id for the caller. It is the id the query service derives when the caller submits the same
  * query, whatever the result type and whether or not it is a sample, so every row a later submit saves is found under the dataset. The
- * derivation reads no database and is not gated by the setting: {@link NamedDatasetService} uses it on every read to check the general
- * query of a dataset before it lists variants under it.
+ * derivation reads no database: {@link NamedDatasetService} uses it on every read to check the general query of a dataset before it lists
+ * variants under it.
  *
  * <p><b>Filing one.</b> {@link #settle} handles each dataset in a write transaction of its own. The caller calls it after its read
  * transaction has ended. The dataset row is locked first and the cases above are decided again on the locked row, so two requests that read
@@ -71,13 +70,9 @@ import edu.harvard.hms.dbmi.avillach.operations.query.QueryPersistenceService;
  * <p><b>Stored bodies that cannot be read as a query.</b> Such a dataset is left as it is. {@link NamedDatasetMapper} reads the same body
  * for the answer of the read and fails the whole read with 500, so nothing is written on that request either.
  *
- * <p><b>Off by default.</b> With {@code picsure.operations.dataset-bring-over.enabled} left at false, {@link #isNotSettled} finds work for
- * no dataset and no read writes anything.
- *
  * <p>The log lines carry dataset, query and general query ids only: no email, and nothing of a query.
  */
 @Component
-@EnableConfigurationProperties(DatasetBringOverProperties.class)
 public class DatasetBringOver {
 
     private static final Logger LOG = LoggerFactory.getLogger(DatasetBringOver.class);
@@ -88,7 +83,6 @@ public class DatasetBringOver {
     private final NamedDatasetRepository datasets;
     private final QueryPersistenceService queries;
     private final TransactionTemplate writes;
-    private final DatasetBringOverProperties properties;
 
     /**
      * Creates the step.
@@ -96,16 +90,13 @@ public class DatasetBringOver {
      * @param datasets the named datasets
      * @param queries the service that stores the general queries
      * @param transactionManager the transaction manager the write transaction of each dataset is opened on
-     * @param properties whether the step is turned on
      */
     public DatasetBringOver(
-        NamedDatasetRepository datasets, QueryPersistenceService queries, PlatformTransactionManager transactionManager,
-        DatasetBringOverProperties properties
+        NamedDatasetRepository datasets, QueryPersistenceService queries, PlatformTransactionManager transactionManager
     ) {
         this.datasets = datasets;
         this.queries = queries;
         this.writes = new TransactionTemplate(transactionManager);
-        this.properties = properties;
     }
 
     /**
@@ -117,11 +108,11 @@ public class DatasetBringOver {
      * @param dataset a dataset of the caller, with the query row it points at loaded
      * @param derivedGeneralQuery what {@link #generalQueryFor} returned for the caller and the stored query of the dataset's row; only
      *        looked at when that row has no owner
-     * @return true when the id of the dataset is to be passed to {@link #settle}; false when the step is turned off
+     * @return true when the id of the dataset is to be passed to {@link #settle}
      */
     public boolean isNotSettled(UUID caller, NamedDataset dataset, Optional<UUID> derivedGeneralQuery) {
         Query row = dataset.getQuery();
-        if (!properties.enabled() || row == null) {
+        if (row == null) {
             return false;
         }
         if (row.getUserUuid() != null) {

@@ -36,7 +36,6 @@ import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUser;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.QueryIdentity;
 import edu.harvard.hms.dbmi.avillach.operations.query.Query;
-import edu.harvard.hms.dbmi.avillach.operations.query.QueryPersistenceService;
 import edu.harvard.hms.dbmi.avillach.operations.query.QueryRepository;
 import edu.harvard.hms.dbmi.avillach.operations.query.QueryVariantRow;
 
@@ -52,9 +51,8 @@ import edu.harvard.hms.dbmi.avillach.operations.query.QueryVariantRow;
  *
  * <p>The repositories are mocks, so these tests pin what the service decides, which rows it asks the repositories to write, and which
  * general queries and owner it asks for the variants of. The transaction manager is a mock as well, so the two reads run their work with no
- * transaction around it, and the step that brings datasets over is turned off, as it is by default. {@code DatasetBringOverTest} covers
- * that step. Which query rows the database returns for them is pinned by {@code NamedDatasetControllerTest} and
- * {@code NamedDatasetMySqlTest}.
+ * transaction around it, and the step that brings datasets over is a mock that finds no work. {@code DatasetBringOverTest} covers that
+ * step. Which query rows the database returns for them is pinned by {@code NamedDatasetControllerTest} and {@code NamedDatasetMySqlTest}.
  */
 @ExtendWith(MockitoExtension.class)
 class NamedDatasetServiceTest {
@@ -81,18 +79,16 @@ class NamedDatasetServiceTest {
     private QueryRepository queryRepo;
 
     @Mock
-    private QueryPersistenceService queryPersistence;
+    private PlatformTransactionManager transactionManager;
 
     @Mock
-    private PlatformTransactionManager transactionManager;
+    private DatasetBringOver bringOver;
 
     private NamedDatasetService service;
 
     @BeforeEach
     void buildService() {
-        DatasetBringOver turnedOff =
-            new DatasetBringOver(repo, queryPersistence, transactionManager, new DatasetBringOverProperties(false));
-        service = new NamedDatasetService(repo, queryRepo, new NamedDatasetMapper(), turnedOff, transactionManager);
+        service = new NamedDatasetService(repo, queryRepo, new NamedDatasetMapper(), bringOver, transactionManager);
     }
 
     private static Query storedQuery(UUID owner, UUID generalQuery) {
