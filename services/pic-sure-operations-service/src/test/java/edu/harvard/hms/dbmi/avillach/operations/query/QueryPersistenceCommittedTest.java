@@ -149,7 +149,7 @@ class QueryPersistenceCommittedTest {
         List<SaveOutcome> outcomes =
             RacingFirstSaves.runUnderTheirOwnIds(repo, runRepo, generalQueryRepo, transactionManager, requests.get(0), requests.get(1));
 
-        ConcurrentSaveAssertions.assertOneOwnerWon(picsureId, requests, outcomes, service.get(picsureId), runsOf(picsureId));
+        ConcurrentSaveAssertions.assertOneOwnerWon(picsureId, requests, outcomes, () -> service.get(picsureId), () -> runsOf(picsureId));
         assertThat(repo.count()).isEqualTo(1);
     }
 
