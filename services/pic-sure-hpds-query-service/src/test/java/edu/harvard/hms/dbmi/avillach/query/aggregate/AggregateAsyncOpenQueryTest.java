@@ -102,22 +102,18 @@ class AggregateAsyncOpenQueryTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"DATAFRAME", "COUNT", "CROSS_COUNT"})
-    void openAsyncSampleIs400SampleDisabledWithNoBackendCallWhenSamplingIsOff(String resultType) throws Exception {
-        postOpenSample(resultType, "sample_disabled");
+    void openAsyncSampleIs400BadRequestWithNoBackendCall(String resultType) throws Exception {
+        postOpenSample(resultType, "bad_request");
     }
 
     @Test
-    void openAsyncSampleDisabledBodyCarriesTheMessage() throws Exception {
+    void openAsyncSampleBodyCarriesTheMessage() throws Exception {
         mockMvc
             .perform(
                 post("/hpds/open/query").header(GatewayUserResolver.HEADER_USER_ID, USER).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"query\":{\"expectedResultType\":\"DATAFRAME\",\"sample\":true}}")
-            ).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorType").value("sample_disabled"))
-            .andExpect(
-                jsonPath("$.message").value(
-                    "Sample datasets are not available in this PIC-SURE environment. Remove the sample option to run the full export."
-                )
-            );
+            ).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorType").value("bad_request"))
+            .andExpect(jsonPath("$.message").value("Sample datasets are only available for authorized access queries"));
     }
 
     @Test

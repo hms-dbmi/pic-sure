@@ -25,6 +25,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
@@ -67,11 +68,30 @@ class QueryV3ServiceSampleRoutingTest {
     }
 
     @Test
+    void sampleJobWithManyColumnsGoesToTheSmallExecutor() throws IOException {
+        AsyncResult result = service.runQuery(query(SMALL_JOB_LIMIT + 1, "sample", true));
+
+        assertSame(executor("smallTaskExecutor"), result.getJobQueue());
+        assertEquals("small", enqueuedQueueValue());
+    }
+
+    @Test
     void fullJobWithManyColumnsStillGoesToTheLargeExecutor() throws IOException {
         AsyncResult result = service.runQuery(query(SMALL_JOB_LIMIT + 1, "full", false));
 
         assertSame(executor("largeTaskExecutor"), result.getJobQueue());
         assertEquals("large", enqueuedQueueValue());
+    }
+
+    @Test
+    void sampleJobWithManyColumnsReportsTheSmallQueueDepth() throws Exception {
+        service.runQuery(query(1, "running", false));
+        assertTrue(workerStarted.await(30, TimeUnit.SECONDS));
+        service.runQuery(query(1, "waiting", false));
+
+        AsyncResult sample = service.runQuery(query(SMALL_JOB_LIMIT + 1, "sample", true));
+
+        assertEquals(2, service.getStatusFor(sample.getId()).getQueueDepth());
     }
 
     private String enqueuedQueueValue() {
