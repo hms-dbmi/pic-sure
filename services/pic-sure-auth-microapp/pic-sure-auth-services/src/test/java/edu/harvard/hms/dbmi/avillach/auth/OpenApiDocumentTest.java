@@ -54,6 +54,21 @@ class OpenApiDocumentTest {
     private ObjectMapper objectMapper;
 
     @Test
+    void identityCheckDocumentsAnonymousAccessAndItsRequestAndVerdict() throws Exception {
+        JsonNode document = document();
+        JsonNode operation = document.path("paths").path("/token/identity").path("post");
+        assertThat(operation.path("description").asText()).endsWith("Public, no token needed.");
+        assertThat(operation.path("security").isArray()).isTrue();
+        assertThat(operation.path("security")).isEmpty();
+        assertThat(
+            operation.path("requestBody").path("content").path(MediaType.APPLICATION_JSON_VALUE).path("schema").path("$ref").asText()
+        ).isEqualTo("#/components/schemas/TokenIdentityRequest");
+        OpenApiDocumentAssertions.assertResponseSchema(document, "post", "/token/identity", "200", "TokenIdentityResponse");
+        OpenApiDocumentAssertions.assertSchemaHasFields(document, "TokenIdentityResponse", "verified", "expired", "sub");
+        OpenApiDocumentAssertions.assertSchemaDocumented(document, "TokenIdentityRequest", "TokenIdentityResponse");
+    }
+
+    @Test
     void documentCoversEveryVisibleHandler() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
             .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)).andReturn().getResponse().getContentAsString();

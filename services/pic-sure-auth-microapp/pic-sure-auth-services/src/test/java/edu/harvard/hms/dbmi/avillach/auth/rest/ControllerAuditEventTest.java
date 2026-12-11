@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.AuthenticationRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.OpenAccessValidationRequest;
+import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenIdentityRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenInspectionRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,7 @@ class ControllerAuditEventTest {
         );
         // refreshToken(String authorizationHeader, HttpServletRequest request)
         assertAuditEvent(c, "refreshToken", new Class[] {String.class, HttpServletRequest.class}, "ACCESS", "token.refresh");
+        assertAuditEvent(c, "identity", new Class[] {TokenIdentityRequest.class}, "ACCESS", "token.verify_identity");
     }
 
     @Test
