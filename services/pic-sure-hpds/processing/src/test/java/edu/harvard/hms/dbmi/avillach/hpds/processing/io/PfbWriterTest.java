@@ -400,6 +400,48 @@ public class PfbWriterTest {
     }
 
     @Test
+    public void prepare_dictionaryFails_propagatesUnwrappedAndWritesNoAvro() {
+        PfbWriter pfbWriter = new PfbWriter(avroFile, UUID.randomUUID().toString(), dictionaryService);
+        DictionaryUnavailableException failure = new DictionaryUnavailableException("dictionary is down");
+        Mockito.when(dictionaryService.getConcepts(REQUESTED_PATHS)).thenThrow(failure);
+        pfbWriter.writeHeader(HEADER);
+
+        DictionaryUnavailableException thrown = assertThrows(DictionaryUnavailableException.class, pfbWriter::prepare);
+
+        assertSame(failure, thrown);
+        assertNoAvroContent(avroFile);
+    }
+
+    @Test
+    public void prepare_thenRowsAndClose_asksTheDictionaryOnceBeforeTheRows() throws IOException {
+        PfbWriter pfbWriter = new PfbWriter(avroFile, UUID.randomUUID().toString(), dictionaryService);
+        Mockito.when(dictionaryService.getConcepts(REQUESTED_PATHS)).thenReturn(List.of());
+        pfbWriter.writeHeader(HEADER);
+
+        pfbWriter.prepare();
+        Mockito.verify(dictionaryService).getConcepts(REQUESTED_PATHS);
+        pfbWriter.writeMultiValueEntity(List.of(patientRow("123", "80", "Y")));
+        pfbWriter.close();
+
+        Mockito.verify(dictionaryService, Mockito.times(1)).getConcepts(Mockito.any());
+        assertEquals(4, readAll(avroFile).size());
+    }
+
+    @Test
+    public void prepare_thenCloseWithNoRows_writesMetadataAndDictionaryAskingOnce() throws IOException {
+        PfbWriter pfbWriter = new PfbWriter(avroFile, UUID.randomUUID().toString(), dictionaryService);
+        Mockito.when(dictionaryService.getConcepts(REQUESTED_PATHS)).thenReturn(List.of());
+        pfbWriter.writeHeader(HEADER);
+
+        pfbWriter.prepare();
+        pfbWriter.close();
+
+        Mockito.verify(dictionaryService, Mockito.times(1)).getConcepts(Mockito.any());
+        assertEquals(3, readAll(avroFile).size());
+        assertEquals(REQUESTED_PATHS.size(), readDictionaryRows(avroFile).size());
+    }
+
+    @Test
     public void close_noRowsWritten_writesMetadataAndDictionary() throws IOException {
         PfbWriter pfbWriter = new PfbWriter(avroFile, UUID.randomUUID().toString(), dictionaryService);
         Mockito.when(dictionaryService.getConcepts(REQUESTED_PATHS)).thenReturn(List.of());
