@@ -448,6 +448,54 @@ class AuditLogServiceTest {
     }
 
     @Test
+    void rasClaimsReachTheRecordUnderTheDefaultMapping() throws Exception {
+        String token = "Bearer "
+            + TestJwtBuilder.buildToken(Map.of("sub", "user123", "txn", "TluRuQW/fVk=.fabd97d17d4c88ab", "era_commons_id", "ABC123"));
+
+        serviceWithDefaultMapping().logEvent(fullEvent(), token, null);
+
+        Map<String, Object> record = lastRecord();
+        assertEquals("TluRuQW/fVk=.fabd97d17d4c88ab", record.get("txn"));
+        assertEquals("ABC123", record.get("eRA_commons_id"));
+        assertFalse(record.containsKey("era_commons_id"));
+        List<String> keys = new ArrayList<>(record.keySet());
+        assertTrue(keys.indexOf("txn") < keys.indexOf("app"), "claims are written before the platform fields");
+        assertTrue(keys.indexOf("eRA_commons_id") < keys.indexOf("app"), "claims are written before the platform fields");
+    }
+
+    @Test
+    void eraCommonsIdIgnoresTheClaimSpelledAsTheRecordField() throws Exception {
+        String token = "Bearer " + TestJwtBuilder.buildToken(Map.of("sub", "user123", "eRA_commons_id", "ABC123"));
+
+        serviceWithDefaultMapping().logEvent(fullEvent(), token, null);
+
+        assertFalse(lastRecord().containsKey("eRA_commons_id"));
+    }
+
+    @Test
+    void eraCommonsIdComesFromTheRasClaimWhenTheTokenCarriesBothSpellings() throws Exception {
+        String token = "Bearer " + TestJwtBuilder.buildToken(Map.of("sub", "user123", "eRA_commons_id", "OLD1", "era_commons_id", "NEW1"));
+
+        serviceWithDefaultMapping().logEvent(fullEvent(), token, null);
+
+        assertEquals("NEW1", lastRecord().get("eRA_commons_id"));
+    }
+
+    @Test
+    void rasFieldsAbsentWhenTheTokenHasNoSuchClaims() throws Exception {
+        serviceWithDefaultMapping().logEvent(fullEvent(), USER_TOKEN, null);
+        Map<String, Object> withToken = lastRecord();
+        serviceWithDefaultMapping().logEvent(fullEvent(), null, null);
+        Map<String, Object> withoutToken = lastRecord();
+
+        assertEquals("user123", withToken.get("subject"));
+        assertFalse(withToken.containsKey("txn"));
+        assertFalse(withToken.containsKey("eRA_commons_id"));
+        assertFalse(withoutToken.containsKey("txn"));
+        assertFalse(withoutToken.containsKey("eRA_commons_id"));
+    }
+
+    @Test
     void everyFieldTheServiceSetsIsReservedFromClaims() throws Exception {
         serviceWith(null, null).logEvent(fullEvent(), null, null);
 
@@ -493,6 +541,16 @@ class AuditLogServiceTest {
     private static AuditLogService serviceWith(String nihIco, String cadrName, Map<String, String> claimMapping) {
         LoggingProperties config =
             new LoggingProperties("test-key", "myapp", "myplatform", "staging", "myhost", nihIco, cadrName, "*", claimMapping);
+        return new AuditLogService(config, new JwtDecodeService(config.jwtClaimMapping()), new SimpleMeterRegistry());
+    }
+
+    /**
+     * Builds a service with the claim mapping a deployment gets when {@code JWT_CLAIM_MAPPING} is unset.
+     *
+     * @return a service that writes to the AUDIT logger
+     */
+    private static AuditLogService serviceWithDefaultMapping() {
+        LoggingProperties config = new LoggingProperties("test-key", "myapp", "myplatform", "staging", "myhost", null, null, "*", null);
         return new AuditLogService(config, new JwtDecodeService(config.jwtClaimMapping()), new SimpleMeterRegistry());
     }
 

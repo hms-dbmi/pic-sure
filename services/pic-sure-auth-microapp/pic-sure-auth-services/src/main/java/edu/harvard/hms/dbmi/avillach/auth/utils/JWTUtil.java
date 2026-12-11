@@ -200,11 +200,11 @@ public class JWTUtil {
         try {
             String[] passports = ga4ghToken.split("\\.");
             String base64EncodedPayload = passports[1];
-            java.util.Base64.Decoder decoder = java.util.Base64.getDecoder();
+            java.util.Base64.Decoder decoder = java.util.Base64.getUrlDecoder();
             String payload = new String(decoder.decode(base64EncodedPayload));
             Ga4ghPassportV1 ga4ghPassportV1 = objectMapper.readValue(payload, Ga4ghPassportV1.class);
             return Optional.ofNullable(ga4ghPassportV1);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
             logger.error("parsePassport() throws: {}", e.getClass().getSimpleName());
         }
 
@@ -215,11 +215,11 @@ public class JWTUtil {
         try {
             String[] passports = passportJWTV11.split("\\.");
             String base64EncodedPayload = passports[1];
-            java.util.Base64.Decoder decoder = java.util.Base64.getDecoder();
+            java.util.Base64.Decoder decoder = java.util.Base64.getUrlDecoder();
             String payload = new String(decoder.decode(base64EncodedPayload));
             Passport passport = objectMapper.readValue(payload, Passport.class);
             return Optional.ofNullable(passport);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
             logger.error("parsePassport() throws: {}", e.getClass().getSimpleName());
         }
 
@@ -230,7 +230,7 @@ public class JWTUtil {
         try {
             String[] passports = passportJWTV11.split("\\.");
             String base64EncodedPayload = passports[1];
-            java.util.Base64.Decoder decoder = java.util.Base64.getDecoder();
+            java.util.Base64.Decoder decoder = java.util.Base64.getUrlDecoder();
             String payload = new String(decoder.decode(base64EncodedPayload));
             return Optional.of(payload);
         } catch (Exception e) {

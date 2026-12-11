@@ -51,8 +51,8 @@ class RASSessionLogoutConcurrencyTest {
     void concurrentLoginsKeepPassportAndSessionTogetherAndOldLogoutCannotClearTheReplacement() throws Exception {
         SessionService sessions = new SessionService(8 * 60 * 60 * 1000, new ConcurrentMapCacheManager("sessions"), null);
         JWTUtil jwt = new JWTUtil("a-test-client-secret-long-enough-for-hmac-sha-256", false);
-        UserService users = spy(new UserService(null, mock(TOSService.class), null, null, null, null, null,
-            60_000, 60_000, jwt, "", null, sessions));
+        UserService users =
+            spy(new UserService(null, mock(TOSService.class), null, null, null, null, null, 60_000, 60_000, jwt, "", null, sessions));
         CacheEvictionService eviction = new CacheEvictionService(sessions, mock(AccessRuleService.class));
         Connection connection = new Connection();
         connection.setLabel("RAS");
@@ -61,18 +61,23 @@ class RASSessionLogoutConcurrencyTest {
         RASPassPortService passports = mock(RASPassPortService.class);
         Passport passport = new Passport();
         passport.setIss(ISSUER);
+        passport.setTxn("TluRuQW/fVk=.fabd97d17d4c88ab");
         passport.setGa4ghPassportV1(List.of());
         when(passports.extractPassport(any())).thenReturn(Optional.of(passport));
 
-        RASAuthenticationService ras = spy(new RASAuthenticationService(users, mock(RestClientUtil.class), true,
-            "ras.example.test", "ras", "client", "secret", ISSUER, passports, connections, eviction, sessions));
+        RASAuthenticationService ras = spy(
+            new RASAuthenticationService(
+                users, mock(RestClientUtil.class), true, "ras.example.test", "ras", "client", "secret", ISSUER, passports, connections,
+                eviction, sessions
+            )
+        );
         ObjectMapper mapper = new ObjectMapper();
-        doAnswer(invocation -> mapper.createObjectNode().put("code", invocation.getArgument(1, String.class)))
-            .when(ras).handleCodeTokenExchange(anyString(), anyString());
+        doAnswer(invocation -> mapper.createObjectNode().put("code", invocation.getArgument(1, String.class))).when(ras)
+            .handleCodeTokenExchange(anyString(), anyString());
         doAnswer(invocation -> {
             String code = invocation.getArgument(0, JsonNode.class).get("code").asText();
-            return mapper.createObjectNode().put("active", true).put("userid", "researcher")
-                .put("preferred_username", "researcher").put("passport_jwt_v11", "passport-" + code);
+            return mapper.createObjectNode().put("active", true).put("userid", "researcher").put("preferred_username", "researcher")
+                .put("passport_jwt_v11", "passport-" + code);
         }).when(ras).introspectToken(any(JsonNode.class));
         doAnswer(invocation -> Optional.of(user())).when(users).createRasUser(any(), any());
         doAnswer(invocation -> invocation.getArgument(1)).when(ras).updateRasUserRoles(anyString(), any(), any());
@@ -100,14 +105,18 @@ class RASSessionLogoutConcurrencyTest {
             secondThread.start();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             ThreadInfo waiting = ManagementFactory.getThreadMXBean().getThreadInfo(secondThread.threadId());
-            while (secondThread.isAlive() && (waiting == null || waiting.getLockOwnerId() != firstThread.threadId())
-                && System.nanoTime() < deadline) {
+            while (
+                secondThread.isAlive() && (waiting == null || waiting.getLockOwnerId() != firstThread.threadId())
+                    && System.nanoTime() < deadline
+            ) {
                 Thread.sleep(1);
                 waiting = ManagementFactory.getThreadMXBean().getThreadInfo(secondThread.threadId());
             }
             assertNotNull(waiting);
-            assertEquals(firstThread.threadId(), waiting.getLockOwnerId(),
-                "The second login must wait until the first publishes the session belonging to its passport");
+            assertEquals(
+                firstThread.threadId(), waiting.getLockOwnerId(),
+                "The second login must wait until the first publishes the session belonging to its passport"
+            );
             assertEquals("\"passport-first\"", storedPassport.get());
         } finally {
             releaseFirstLogin.countDown();
@@ -149,8 +158,12 @@ class RASSessionLogoutConcurrencyTest {
         when(connections.getConnectionByLabel("RAS")).thenReturn(connection);
         RASPassPortService passports = mock(RASPassPortService.class);
         when(passports.extractPassport(any())).thenReturn(Optional.empty());
-        RASAuthenticationService ras = spy(new RASAuthenticationService(users, mock(RestClientUtil.class), true,
-            "ras.example.test", "ras", "client", "secret", ISSUER, passports, connections, eviction, sessions));
+        RASAuthenticationService ras = spy(
+            new RASAuthenticationService(
+                users, mock(RestClientUtil.class), true, "ras.example.test", "ras", "client", "secret", ISSUER, passports, connections,
+                eviction, sessions
+            )
+        );
         JsonNode providerResponse = new ObjectMapper().createObjectNode().put("active", true);
         doReturn(providerResponse).when(ras).handleCodeTokenExchange(anyString(), anyString());
         doReturn(providerResponse).when(ras).introspectToken(any(JsonNode.class));
