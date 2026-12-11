@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -119,6 +120,23 @@ class CohortSamplerTest {
     }
 
     private static final Set<Integer> PINNED_IDS = Set.of(26, 27, 28, 29, 30, 50, 51, 52, 53, 54);
+
+    @Test
+    void membersOutsideTheCohortDoNotChangeTheSample() {
+        Set<Integer> cohort = range(1, 500);
+        Query query = consentsQuery("phs000001.c1");
+        storeConsents(Map.of("phs000001.c1", range(100, 300)));
+        Set<Integer> fromCohortMembersOnly = sample(20, query, cohort);
+
+        storeConsents(Map.of("phs000001.c1", union(range(100, 300), range(-200, -1))));
+        Set<Integer> withMembersBelowTheCohort = sample(20, query, cohort);
+        storeConsents(Map.of("phs000001.c1", union(range(-200, -1), range(100, 300), range(1000, 1400))));
+        Set<Integer> withEnoughOutsideMembersToWalkTheCohort = sample(20, query, cohort);
+
+        assertEquals(20, fromCohortMembersOnly.size());
+        assertEquals(fromCohortMembersOnly, withMembersBelowTheCohort);
+        assertEquals(fromCohortMembersOnly, withEnoughOutsideMembersToWalkTheCohort);
+    }
 
     @Test
     void sampleNeverHoldsAParticipantOutsideTheCallersGroups() {
@@ -343,7 +361,7 @@ class CohortSamplerTest {
     void memberSetSmallerThanTheCohortGivesThePinnedIds() {
         storeConsents(Map.of("phs000001.c1", everyThird(399)));
 
-        assertEquals(PINNED_FROM_THE_SMALLER_MEMBER_WALK, sample(10, consentsQuery("phs000001.c1"), EVEN_IDS_TO_800));
+        assertEquals(PINNED_FROM_EVERY_WALK, sample(10, consentsQuery("phs000001.c1"), EVEN_IDS_TO_800));
     }
 
     @Test
@@ -351,20 +369,18 @@ class CohortSamplerTest {
         storeConsents(Map.of("phs000001.c1", everyThird(400)));
 
         assertEquals(400, EVEN_IDS_TO_800.size());
-        assertEquals(PINNED_FROM_THE_SAME_SIZE_MEMBER_WALK, sample(10, consentsQuery("phs000001.c1"), EVEN_IDS_TO_800));
+        assertEquals(PINNED_FROM_EVERY_WALK, sample(10, consentsQuery("phs000001.c1"), EVEN_IDS_TO_800));
     }
 
     @Test
     void memberSetLargerThanTheCohortGivesThePinnedIds() {
         storeConsents(Map.of("phs000001.c1", everyThird(401)));
 
-        assertEquals(PINNED_FROM_THE_COHORT_WALK, sample(10, consentsQuery("phs000001.c1"), EVEN_IDS_TO_800));
+        assertEquals(PINNED_FROM_EVERY_WALK, sample(10, consentsQuery("phs000001.c1"), EVEN_IDS_TO_800));
     }
 
     private static final Set<Integer> EVEN_IDS_TO_800 = IntStream.rangeClosed(1, 400).map(id -> id * 2).boxed().collect(Collectors.toSet());
-    private static final Set<Integer> PINNED_FROM_THE_SMALLER_MEMBER_WALK = Set.of(372, 378, 384, 390, 396, 402, 408, 414, 420, 426);
-    private static final Set<Integer> PINNED_FROM_THE_SAME_SIZE_MEMBER_WALK = Set.of(648, 654, 660, 666, 672, 678, 684, 690, 696, 702);
-    private static final Set<Integer> PINNED_FROM_THE_COHORT_WALK = Set.of(306, 312, 318, 324, 330, 336, 342, 348, 354, 360);
+    private static final Set<Integer> PINNED_FROM_EVERY_WALK = Set.of(540, 546, 552, 558, 564, 570, 576, 582, 588, 594);
 
     @Test
     void extremeIdsInTheWalkedCohortStayInsideTheCohort() {
@@ -463,10 +479,10 @@ class CohortSamplerTest {
         membersByValue.forEach((value, members) -> categoryMap.put(value, new TreeSet<>(members)));
         PhenoCube<String> cube = new PhenoCube<>(CONSENTS, String.class);
         cube.setCategoryMap(categoryMap);
-        when(store.getCube(anyString())).thenAnswer(invocation -> {
+        doAnswer(invocation -> {
             assertEquals(CONSENTS, invocation.getArgument(0), "only the consents concept may be read");
             return Optional.of(cube);
-        });
+        }).when(store).getCube(anyString());
         return categoryMap;
     }
 

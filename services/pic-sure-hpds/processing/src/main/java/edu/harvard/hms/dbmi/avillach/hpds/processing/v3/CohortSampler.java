@@ -38,10 +38,11 @@ import java.util.TreeSet;
  * nobody left leaves the rotation.</li> <li>The first round takes one participant from every group, even past {@code sample.min-size}.
  * After it, selection stops as soon as the sample holds {@code sample.min-size} participants or no group has anyone left.</li> </ol>
  *
- * <p>Each group visits its candidates in ascending id order, starting at an id derived from SHA-256 of a fixed seed and the group value and
- * wrapping around to the lowest id. A group walks whichever of its member set and the cohort is smaller and tests each candidate against
- * the other. The cohort is sorted at most once per call and member sets are never sorted, copied or modified. The same query and cohort
- * always give the same sample, across restarts and deployments.
+ * <p>Each group visits its candidates, the cohort members in that group, in ascending id order, starting at an id derived from SHA-256 of a
+ * fixed seed and the group value and placed between the lowest and highest candidate, and wrapping around to the lowest id. Stored members
+ * outside the cohort never move the start. A group walks whichever of its member set and the cohort is smaller and tests each candidate
+ * against the other. The cohort is sorted at most once per call and member sets are never sorted, copied or modified. The same query and
+ * cohort always give the same sample, across restarts and deployments.
  */
 @Component
 public class CohortSampler {
@@ -186,20 +187,25 @@ public class CohortSampler {
         private final Iterator<Integer> wrapped;
 
         /**
-         * @param group the group value, which fixes the start id
+         * @param group the group value, which with the lowest and highest candidate fixes the start id
          * @param walked the sorted ids this group steps through
          * @param mustAlsoBeIn the set a candidate must also belong to, or null when every walked id is a candidate
          */
         private GroupCursor(String group, NavigableSet<Integer> walked, Set<Integer> mustAlsoBeIn) {
             this.mustAlsoBeIn = mustAlsoBeIn;
-            if (walked.isEmpty()) {
+            Integer lowest = firstCandidate(walked.iterator());
+            if (lowest == null) {
                 this.fromStart = Collections.emptyIterator();
                 this.wrapped = Collections.emptyIterator();
             } else {
-                int start = startId(group, walked.first(), walked.last());
+                int start = startId(group, lowest, firstCandidate(walked.descendingIterator()));
                 this.fromStart = walked.tailSet(start, true).iterator();
                 this.wrapped = walked.headSet(start, false).iterator();
             }
+        }
+
+        private Integer firstCandidate(Iterator<Integer> ids) {
+            return nextFrom(ids, Set.of());
         }
 
         private Integer next(Set<Integer> alreadySampled) {
