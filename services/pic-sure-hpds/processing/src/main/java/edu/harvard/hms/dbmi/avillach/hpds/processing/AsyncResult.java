@@ -240,6 +240,7 @@ public class AsyncResult implements Runnable, Comparable<AsyncResult> {
         );
 
         try {
+            stream.prepareWriter();
             processor.runQuery(query, this);
             this.numColumns = this.headerRow.length;
             this.numRows = stream.getNumRows();

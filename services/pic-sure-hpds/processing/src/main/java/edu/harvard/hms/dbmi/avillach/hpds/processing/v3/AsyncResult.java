@@ -246,6 +246,7 @@ public class AsyncResult implements Runnable, Comparable<AsyncResult> {
         sendEvent("QUERY", "query.execution.started", Map.of("query_id", id, "result_type", String.valueOf(query.expectedResultType())));
 
         try {
+            stream.prepareWriter();
             processor.runQuery(query, this);
             this.numColumns = this.headerRow.length;
             this.numRows = stream.getNumRows();

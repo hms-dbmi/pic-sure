@@ -17,6 +17,7 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -504,6 +505,32 @@ class DictionaryServiceTest {
     @Test
     void autowiredConstructor_batchSizeAboveTheDictionaryRequestCap_isRejected() {
         assertThrows(IllegalArgumentException.class, () -> new DictionaryService(BASE_URL, TOKEN, 5000, 30000, 5001));
+    }
+
+    @Test
+    void autowiredConstructor_batchSizeUnset_defaultsToTheDictionaryRequestCap() throws NoSuchMethodException {
+        Value batchSize =
+            DictionaryService.class.getConstructor(String.class, String.class, int.class, int.class, int.class).getParameters()[4]
+                .getAnnotation(Value.class);
+
+        assertEquals("${dictionary.batch-size:5000}", batchSize.value());
+        assertEquals(5000, DictionaryService.DEFAULT_BATCH_SIZE);
+    }
+
+    @Test
+    void getConcepts_defaultBatchSizeAndOneMorePath_postsTwoBatches() {
+        DictionaryService dictionaryService = new DictionaryService(BASE_URL, TOKEN, DictionaryService.DEFAULT_BATCH_SIZE, restTemplate);
+        List<String> conceptPaths = paths(5001);
+        stubEchoingDictionary(EXPORT_URL);
+
+        List<Concept> concepts = dictionaryService.getConcepts(conceptPaths);
+
+        verify(restTemplate, times(2))
+            .exchange(eq(EXPORT_URL), eq(HttpMethod.POST), requestCaptor.capture(), eq(ConceptExportResponse.class));
+        assertEquals(
+            List.of(5000, 1), requestCaptor.getAllValues().stream().map(request -> request.getBody().conceptPaths().size()).toList()
+        );
+        assertEquals(conceptPaths, concepts.stream().map(Concept::conceptPath).toList());
     }
 
     @Test
