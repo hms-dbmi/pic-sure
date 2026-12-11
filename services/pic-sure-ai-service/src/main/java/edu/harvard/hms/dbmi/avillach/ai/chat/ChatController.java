@@ -1,9 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.ai.chat;
 
-import java.util.Optional;
-
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,8 +10,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
-import edu.harvard.hms.dbmi.avillach.ai.chat.TurnResultStore.TurnResult;
-import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -41,11 +36,11 @@ import jakarta.validation.Valid;
 public class ChatController {
 
     private final ChatOrchestrator orchestrator;
-    private final TurnResultStore results;
+    private final TurnGate gate;
 
     public ChatController(ChatOrchestrator orchestrator, TurnResultStore results) {
         this.orchestrator = orchestrator;
-        this.results = results;
+        this.gate = new TurnGate(results, "/chat");
     }
 
     @Operation(summary = "Send a chat message")
@@ -61,46 +56,7 @@ public class ChatController {
     @PreAuthorize("hasAuthority('ASSISTED_SEARCH')")
     @PostMapping("/chat")
     public ChatResponse chat(@Valid @RequestBody ChatRequest request, CallerContext caller) {
-        TurnResultStore.Key key = new TurnResultStore.Key(caller.owner(), request.requestId());
-        String fingerprint = RequestFingerprint.of(request);
-        switch (results.claim(key, fingerprint)) {
-            case TurnResultStore.Claim.Existing(TurnResult earlier) -> {
-                if (!fingerprint.equals(earlier.fingerprint())) {
-                    throw new PicsureException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "request_id_reused",
-                        "This requestId was already used for a different message or state. Use a new requestId for a new message."
-                    );
-                }
-                if (earlier.running()) {
-                    throw new PicsureException(
-                        HttpStatus.CONFLICT, "turn_in_progress",
-                        "This message is still being answered. Fetch the reply with GET /chat/{requestId}."
-                    );
-                }
-                return earlier.response();
-            }
-            case TurnResultStore.Claim.Duplicate(String firstRequestId) -> throw new PicsureException(
-                HttpStatus.CONFLICT, "duplicate_in_progress",
-                "This same message is already being answered as request " + firstRequestId + ". Fetch the reply with GET /chat/"
-                    + firstRequestId + "."
-            );
-            case TurnResultStore.Claim.Granted granted -> {
-            }
-        }
-        try {
-            ChatResponse response = orchestrator.handle(request, caller);
-            if (ToolUseLoopService.FALLBACK_TEXT.equals(response.response())) {
-                // A fallback is no answer to replay: the conversation does not record it, so a retry must run the turn again.
-                results.release(key, fingerprint);
-            } else {
-                results.complete(key, fingerprint, response);
-            }
-            return response;
-        } catch (Throwable e) {
-            // Not only RuntimeException: an Error would otherwise leave the claim "running" until it expires, refusing every retry.
-            results.release(key, fingerprint);
-            throw e;
-        }
+        return gate.run(request, caller, orchestrator::handle);
     }
 
     @Operation(summary = "Fetch the reply to a chat message sent earlier")
@@ -113,9 +69,6 @@ public class ChatController {
     @PreAuthorize("hasAuthority('ASSISTED_SEARCH')")
     @GetMapping("/chat/{requestId}")
     public ResponseEntity<ChatResponse> result(@PathVariable String requestId, CallerContext caller) {
-        TurnResult result = results.find(new TurnResultStore.Key(caller.owner(), requestId)).orElseThrow(
-            () -> new PicsureException(HttpStatus.NOT_FOUND, "turn_not_found", "No reply is stored for this message. Send it again.")
-        );
-        return result.running() ? ResponseEntity.accepted().build() : ResponseEntity.ok(result.response());
+        return gate.result(requestId, caller);
     }
 }

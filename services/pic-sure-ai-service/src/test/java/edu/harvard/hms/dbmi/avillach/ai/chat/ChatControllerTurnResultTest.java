@@ -101,7 +101,7 @@ class ChatControllerTurnResultTest {
 
     @Test
     void aTurnStillRunningIsReportedAsSuchRatherThanRunTwice() throws Exception {
-        results.claim(new TurnResultStore.Key(new CallerContext(TOKEN, null, null).owner(), "r1"), BODY_FINGERPRINT);
+        results.claim(TurnGate.keyFor("/chat", new CallerContext(TOKEN, null, null).owner(), "r1"), BODY_FINGERPRINT);
 
         fetch(TOKEN, "r1").andExpect(status().isAccepted());
         send(TOKEN).andExpect(status().isConflict()).andExpect(jsonPath("$.errorType").value("turn_in_progress"));
@@ -132,7 +132,7 @@ class ChatControllerTurnResultTest {
 
     @Test
     void theSameMessageUnderANewRequestIdIsRefusedWhileTheFirstIsRunning() throws Exception {
-        results.claim(new TurnResultStore.Key(new CallerContext(TOKEN, null, null).owner(), "r1"), BODY_FINGERPRINT);
+        results.claim(TurnGate.keyFor("/chat", new CallerContext(TOKEN, null, null).owner(), "r1"), BODY_FINGERPRINT);
 
         mockMvc.perform(
             post("/chat").contentType(MediaType.APPLICATION_JSON)

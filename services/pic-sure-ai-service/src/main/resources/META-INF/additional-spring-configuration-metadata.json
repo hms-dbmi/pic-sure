@@ -19,6 +19,18 @@
       "defaultValue": 100
     },
     {
+      "name": "picsure.ai.workbench.max-runs-per-turn",
+      "type": "java.lang.Integer",
+      "description": "Most run_code calls in one chat turn on the workbench endpoint. The next gets a tool error and the turn finishes. Maps from the AI_WORKBENCH_MAX_RUNS_PER_TURN environment variable.",
+      "defaultValue": 5
+    },
+    {
+      "name": "picsure.ai.workbench.cell-timeout",
+      "type": "java.time.Duration",
+      "description": "The longest one run_code cell may run. Passed to the workbench, which enforces it and reports a timeout to the model. Maps from the AI_WORKBENCH_CELL_TIMEOUT environment variable.",
+      "defaultValue": "30s"
+    },
+    {
       "name": "picsure.ai.model.http.base-url",
       "type": "java.lang.String",
       "description": "Base URL of the HTTP Converse endpoint ConverseHttpModelClient posts to ({base}/model/{modelId}/converse). Required when picsure.ai.model.provider=http; startup fails when blank.",

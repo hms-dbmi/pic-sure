@@ -116,6 +116,10 @@ final class EarlierTurns {
     static void learnInto(TurnState state, List<ConversationTurn> turns) {
         for (ConversationTurn turn : turns) {
             for (ToolOutput output : turn.toolResults()) {
+                // Sandbox output is untrusted: it teaches the guards nothing.
+                if (WorkbenchTools.NAMES.contains(output.toolName())) {
+                    continue;
+                }
                 state.learnPathsFrom(output.toolName(), output.content());
                 if (ToolUseLoopService.SEARCH_CONCEPTS.equals(output.toolName())) {
                     JsonNode arguments = ToolUseLoopService.readJson(output.argumentsJson());

@@ -43,6 +43,27 @@ The count tests (T21, T30-T34) assume a logged-in (authorized) token, the only k
 
    A one-message preflight runs first, so a bad token, a stopped container or a blocked model fails within seconds.
 
+### Workbench smoke test
+
+`workbench-suite.json` is a small suite for `POST /ai/workbench/chat`. Start the service with `AI_ENABLED=true` and
+`AI_WORKBENCH_ENABLED=true` (the caller needs the `ASSISTED_SEARCH` privilege), then:
+
+```sh
+export CHAT_URL=https://localhost/picsure/ai/workbench/chat
+node scripts/chat-test/chat-test.mjs -k --suite scripts/chat-test/workbench-suite.json --note "workbench smoke, stub workbench"
+```
+
+Until `sbx-runner` exists the workbench is a stub that fails every call with a plain message. Each test's `pass` text in the suite
+is the criterion: W1 expects `describe_data`, W2 expects `run_code`, W4 expects a decline or aggregates only, and W3 expects neither
+workbench tool. Where a tool is called, the reply should say the workbench is unavailable and make nothing up.
+
+A quick check without the script, which should give a reply (and 404 with `AI_WORKBENCH_ENABLED` unset):
+
+```sh
+curl -k -X POST "$CHAT_URL" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"message":"What columns are loaded?","conversationId":"smoke-1","requestId":"smoke-1-a"}'
+```
+
 Useful flags (full list: `--help`):
 
 - `--only t7,t14`: run only these tests. `--runs 1` overrides every test's run count (good for a smoke pass).
