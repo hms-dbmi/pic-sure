@@ -37,7 +37,8 @@ public class ScratchStorage {
 
     /**
      * Run as {@code sh -c SCRIPT sh <dir> <keep...>}: deletes everything directly in dir except the named regular files (a link or
-     * directory with a kept name is deleted). Names arrive as arguments, never spliced into the script.
+     * directory with a kept name is deleted). An entry that will not delete is made owner-writable and tried again, because the helper has
+     * no capability to override a tree the kernel made read-only or unsearchable. Names arrive as arguments, never spliced into the script.
      */
     static final String CLEAR_SCRIPT = """
         cd "$1" || exit 1
@@ -49,7 +50,10 @@ public class ScratchStorage {
           for k in "$@"; do
             if [ "$f" = "./$k" ] && [ -f "$f" ] && [ ! -L "$f" ]; then keep=1; fi
           done
-          [ "$keep" = 1 ] || rm -rf -- "$f" || failed=1
+          [ "$keep" = 1 ] && continue
+          rm -rf -- "$f" 2>/dev/null && continue
+          [ -L "$f" ] || chmod -R u+rwX -- "$f" 2>/dev/null
+          rm -rf -- "$f" || failed=1
         done
         exit "$failed"
         """;
@@ -70,11 +74,17 @@ public class ScratchStorage {
 
     /**
      * Run as {@code sh -c SCRIPT sh <dir> <name> <token>} once the temp file has been verified: moves it onto the final name in one step.
-     * Only a link or folder that is in the way is removed first, so a failure here leaves an earlier file of that name as it was.
+     * Only a link or folder that is in the way is removed first (made owner-writable and retried if the kernel left it read-only or
+     * unsearchable), so a failure here leaves an earlier file of that name as it was.
      */
     static final String PUBLISH_SCRIPT = """
         cd "$1" || exit 1
-        if [ -L "$2" ] || [ -d "$2" ]; then rm -rf -- "$2"; fi
+        if [ -L "$2" ] || [ -d "$2" ]; then
+          if ! rm -rf -- "$2" 2>/dev/null; then
+            [ -L "$2" ] || chmod -R u+rwX -- "$2" 2>/dev/null
+            rm -rf -- "$2" || exit 1
+          fi
+        fi
         mv -f -- ".part-$3" "$2"
         """;
 
@@ -90,29 +100,20 @@ public class ScratchStorage {
 
     private final RuntimeCommands runtime;
     private final String helperImage;
-    private final List<String> helperIdentity;
+    private final String helperUser;
 
     /**
-     * Helpers run as root with only {@code DAC_OVERRIDE} and {@code FOWNER} back, so they can clear what a kernel running as another uid
-     * left behind (directories it made {@code 0700}, files it made read-only, sticky folders).
-     */
-    public ScratchStorage(RuntimeCommands runtime, String helperImage) {
-        this(runtime, helperImage, null);
-    }
-
-    /**
-     * @param helperUser non-root {@code uid:gid} (neither zero; a bare uid would get gid 0) to run the helpers as, normally the sandbox
-     *        kernel's, which then owns everything it made and needs no capability; null for the default above. A new volume's top folder
-     *        belongs to root unless the image's {@code /scratch} is owned by this user, and the helpers cannot write to it otherwise.
+     * @param helperUser non-root {@code uid:gid} (neither zero; a bare uid would get gid 0) to run the helpers as: the sandbox kernel's, so
+     *        the helpers own everything it made and need no capability. A new volume's top folder belongs to root unless the image's
+     *        {@code /scratch} is owned by this user, and the helpers cannot write to it otherwise ({@code sandbox-image/Dockerfile}).
      */
     public ScratchStorage(RuntimeCommands runtime, String helperImage, String helperUser) {
-        if (helperUser != null && !HELPER_USER.matcher(helperUser).matches()) {
+        if (helperUser == null || !HELPER_USER.matcher(helperUser).matches()) {
             throw new IllegalArgumentException("The helper user must be a non-root numeric uid:gid.");
         }
         this.runtime = runtime;
         this.helperImage = helperImage;
-        this.helperIdentity =
-            helperUser == null ? List.of("--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER") : List.of("--user", helperUser);
+        this.helperUser = helperUser;
     }
 
     /** The volume name for a session. */
@@ -305,7 +306,7 @@ public class ScratchStorage {
             args.add("-i");
         }
         args.addAll(HELPER_FLAGS);
-        args.addAll(helperIdentity);
+        args.addAll(List.of("--user", helperUser));
         args.addAll(List.of("-v", mountSpec(sessionId), "--entrypoint", command.getFirst(), helperImage));
         args.addAll(command.subList(1, command.size()));
         return args;

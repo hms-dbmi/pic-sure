@@ -33,6 +33,8 @@ RUN rm -rf /usr/local/bin/pip* /usr/local/bin/wheel /usr/local/lib/python3.12/en
 
 COPY --from=build /opt/venv /opt/venv
 COPY bridge/ /opt/sandbox/
+# COPY keeps the build checkout's modes, and a hardened build host (umask 027) leaves the files unreadable to the sandbox user.
+RUN chmod -R u=rwX,go=rX /opt/sandbox
 
 # The root is read-only at run time; /tmp (small tmpfs) and /scratch (the
 # session volume) are the only writable places.

@@ -126,7 +126,9 @@ There is no formatter or linter for the Python here (Spotless is Java-only). Add
 ## Session folder ownership
 
 `/scratch` is created in the image owned by uid 10001 (`sandbox`). A new named
-volume copies that ownership, so the sandbox can write there, and the
-helper container (same image) writes the cohort file as root with mode 0644,
-which the sandbox can read. `test_image.py` checks the sandbox can write
-`/scratch`; confirm it on the real runtime, since Docker and Podman differ.
+volume copies that ownership, so the sandbox can write there. The helper
+container (same image) runs as the same uid with no capabilities, so it owns
+what the sandbox makes and can clear it. `test_image.py` checks the sandbox can
+write `/scratch`, and `SbxRuntimeChecks` (see the service README) checks the
+helper and the sandbox can read, write and clear each other's files, on Docker
+and on Podman.
