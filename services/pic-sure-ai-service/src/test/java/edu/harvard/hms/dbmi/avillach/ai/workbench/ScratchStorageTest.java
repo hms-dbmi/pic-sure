@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -72,7 +73,7 @@ class ScratchStorageTest {
     @BeforeEach
     void setUp() {
         runtime = new FakeRuntime();
-        storage = new ScratchStorage(runtime, "sbx-image@sha256:abc");
+        storage = new ScratchStorage(runtime, "sbx-image@sha256:abc", "10001:10001");
     }
 
     @Test
@@ -132,7 +133,8 @@ class ScratchStorageTest {
                 List.of("--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "no-new-privileges", "--rm")
             )
         );
-        assertTrue(command.containsAll(List.of("--cap-add", "DAC_OVERRIDE", "FOWNER")));
+        assertTrue(command.containsAll(List.of("--user", "10001:10001")));
+        assertFalse(command.contains("--cap-add"));
         assertTrue(command.contains("sbx-scratch-s1:/scratch"));
         assertTrue(command.contains("sbx-image@sha256:abc"));
         assertTrue(command.contains("q-1.csv"));
@@ -172,16 +174,9 @@ class ScratchStorageTest {
     }
 
     @Test
-    void helperCanRunAsTheKernelUserInsteadOfGettingACapability() {
-        storage = new ScratchStorage(runtime, "sbx-image@sha256:abc", "1000:1000");
-        storage.create("s1");
-        storage.clearExcept("s1", Set.of());
-
-        var command = runtime.commands.getLast();
-        assertTrue(command.containsAll(List.of("--user", "1000:1000")));
-        assertFalse(command.contains("--cap-add"));
-        for (String bad : new String[] {"root", "1000:", "1000", "-1", "0", "0:0", "1000:0", "0:1000", "0 --privileged", ""}) {
-            assertThrows(IllegalArgumentException.class, () -> new ScratchStorage(runtime, "img", bad), bad);
+    void helperUserMustBeANonRootNumericUidAndGid() {
+        for (String bad : new String[] {"root", "1000:", "1000", "-1", "0", "0:0", "1000:0", "0:1000", "0 --privileged", "", null}) {
+            assertThrows(IllegalArgumentException.class, () -> new ScratchStorage(runtime, "img", bad), String.valueOf(bad));
         }
     }
 
@@ -400,5 +395,82 @@ class ScratchStorageTest {
             assertEquals(Set.of("q-1.csv", "q-2.csv"), left.map(p -> p.getFileName().toString()).collect(Collectors.toSet()));
         }
         assertEquals("cohort", Files.readString(dir.resolve("q-1.csv")));
+    }
+
+    /** Publishing over a read-only tree the kernel left under the file's name must also work: the helper has no capability to override. */
+    @Test
+    void publishScriptReplacesAFolderThatIsNotWritable() throws Exception {
+        Files.createDirectories(dir.resolve("report.csv/inner"));
+        Files.writeString(dir.resolve("report.csv/inner/f"), "x");
+        Files.writeString(dir.resolve(".part-t1"), "new");
+        assertTrue(dir.resolve("report.csv/inner").toFile().setWritable(false));
+        assertTrue(dir.resolve("report.csv").toFile().setWritable(false));
+        Assumptions.assumeFalse(Files.isWritable(dir.resolve("report.csv")), "needs a user that modes apply to");
+
+        try {
+            List<String> command = List.of("sh", "-c", ScratchStorage.PUBLISH_SCRIPT, "sh", dir.toString(), "report.csv", "t1");
+            assertEquals(0, new ProcessBuilder(command).inheritIO().start().waitFor());
+            assertEquals("new", Files.readString(dir.resolve("report.csv")));
+        } finally {
+            new ProcessBuilder("chmod", "-R", "u+rwX", dir.toString()).inheritIO().start().waitFor();
+        }
+    }
+
+    /** Without capabilities the helper is only the owner, so a tree the kernel made read-only or unsearchable needs a chmod first. */
+    @Test
+    void clearScriptRemovesTreesThatAreNotWritableOrReadable() throws Exception {
+        Files.createDirectories(dir.resolve("ro/inner"));
+        Files.writeString(dir.resolve("ro/inner/f"), "x");
+        Files.writeString(dir.resolve("keep.csv"), "cohort");
+        Files.createDirectories(dir.resolve("closed/inner"));
+        Files.writeString(dir.resolve("closed/inner/f"), "x");
+        assertTrue(dir.resolve("ro/inner").toFile().setWritable(false));
+        assertTrue(dir.resolve("ro").toFile().setWritable(false));
+        Files.setPosixFilePermissions(dir.resolve("closed/inner"), Set.of());
+        Files.createDirectories(dir.resolve("top"));
+        Files.writeString(dir.resolve("top/f"), "x");
+        Files.setPosixFilePermissions(dir.resolve("top"), Set.of());
+        // Root ignores the modes, and the test would then pass without the script's chmod.
+        Assumptions.assumeFalse(Files.isWritable(dir.resolve("ro")), "needs a user that modes apply to");
+
+        List<String> command = new ArrayList<>(List.of("sh", "-c", ScratchStorage.CLEAR_SCRIPT, "sh", dir.toString(), "keep.csv"));
+        try {
+            assertEquals(0, new ProcessBuilder(command).inheritIO().start().waitFor());
+
+            try (var left = Files.list(dir)) {
+                assertEquals(Set.of("keep.csv"), left.map(p -> p.getFileName().toString()).collect(Collectors.toSet()));
+            }
+        } finally {
+            // A failing script leaves unremovable trees for the TempDir cleanup, which would bury the real failure.
+            new ProcessBuilder("chmod", "-R", "u+rwX", dir.toString()).start().waitFor();
+        }
+    }
+
+    /** The chmod pass must stay inside the scratch folder: a link the sandbox planted in an undeletable tree is not followed out of it. */
+    @Test
+    void clearScriptDoesNotChmodThroughLinks() throws Exception {
+        Path outside = Files.createDirectory(dir.resolveSibling("outside-" + dir.getFileName()));
+        Files.writeString(outside.resolve("secret"), "x");
+        Files.setPosixFilePermissions(outside, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE));
+        Files.createDirectories(dir.resolve("ro/inner"));
+        Files.createSymbolicLink(dir.resolve("ro/inner/link"), outside);
+        assertTrue(dir.resolve("ro/inner").toFile().setWritable(false));
+        assertTrue(dir.resolve("ro").toFile().setWritable(false));
+        Assumptions.assumeFalse(Files.isWritable(dir.resolve("ro")), "needs a user that modes apply to");
+
+        try {
+            List<String> command = List.of("sh", "-c", ScratchStorage.CLEAR_SCRIPT, "sh", dir.toString());
+            assertEquals(0, new ProcessBuilder(command).inheritIO().start().waitFor());
+
+            assertEquals(Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE), Files.getPosixFilePermissions(outside));
+            assertTrue(Files.exists(outside.resolve("secret")));
+            try (var left = Files.list(dir)) {
+                assertEquals(0, left.count());
+            }
+        } finally {
+            new ProcessBuilder("chmod", "-R", "u+rwX", dir.toString(), outside.toString()).inheritIO().start().waitFor();
+            Files.deleteIfExists(outside.resolve("secret"));
+            Files.deleteIfExists(outside);
+        }
     }
 }

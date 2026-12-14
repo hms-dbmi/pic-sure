@@ -14,6 +14,8 @@ platform="${SBX_PLATFORM:-linux/amd64}"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 "$runtime" build --platform "$platform" --no-cache --tag "$tag" .
+# Some runtimes will not overwrite an existing tarball, and loading a stale one brings the old image back.
+rm -f "$out"
 "$runtime" save --output "$out" "$tag"
 # Docker prints the ID with a sha256: prefix and Podman without; pin by the prefixed form.
 image_id="$("$runtime" image inspect --format '{{.Id}}' "$tag")"

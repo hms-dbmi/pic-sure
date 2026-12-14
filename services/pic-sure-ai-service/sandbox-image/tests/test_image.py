@@ -53,6 +53,13 @@ def test_root_is_read_only_and_only_tmp_and_the_session_folder_are_writable(volu
     assert sh(volume, "touch /scratch/x").returncode == 0
 
 
+def test_the_bridge_files_are_readable_but_not_writable_by_the_sandbox_user(volume):
+    # The modes come from the build checkout unless the Dockerfile sets them; a build host with umask 027 once made them root-only.
+    for name in ("bridge.py", "kernel_startup.py"):
+        assert sh(volume, f"cat /opt/sandbox/{name} > /dev/null").returncode == 0
+        assert sh(volume, f"test ! -w /opt/sandbox/{name}").returncode == 0
+
+
 def test_installed_packages_match_the_list_in_the_repository(volume):
     pins = {}
     for line in REQUIREMENTS.read_text().splitlines():
