@@ -205,5 +205,60 @@ The `-Dtest` pattern keeps upstream modules' tests from running. `ArchitectureTe
 `ai.model` touches Bedrock or Spring AI types. Both this module and `pic-sure-mcp` are Spotless-clean and CI runs `spotless:check` on them, so run
 `mvn -pl services/pic-sure-ai-service spotless:apply` before you push.
 
+### Real-runtime checks (`SbxRuntimeChecks`)
+
+The unit tests use a fake container runtime. `SbxRuntimeChecks` (in `src/test/java`, package `ai.workbench`) runs the real
+`ScratchStorage` against a real Docker or Podman and the real sandbox image, and prints PASS or FAIL per check. It is a manual tool: it is
+not a JUnit test, Surefire does not run it, and no CI job runs it yet. Run it on a machine that has Docker, such as the AIO host, after
+changing `ScratchStorage`, `RuntimeCommands` or the sandbox image, and before relying on a new host.
+
+What it checks:
+
+- **Scratch lifecycle**: create a volume, write a file, read it back through a second container, overwrite it, clear all but a kept name,
+  delete (twice, since a second delete must be a no-op), and confirm no volume or helper container is left.
+- **Hardening as run**: a live scratch helper has no network and a read-only root (from `inspect`), and no capabilities and
+  `no-new-privileges` (read from the helper's `/proc/1/status`, because `inspect` reports them differently on Docker and Podman); a helper
+  never pulls an image.
+- **Ownership**: the sandbox user can read a file the helper wrote and write its own, and the helper can clear what the sandbox user made,
+  including a `0700` folder, a read-only file, a read-only tree and an unreadable nested folder. The helper runs as the sandbox uid.
+
+Steps:
+
+1. Have the sandbox image loaded. Either build it (`sandbox-image/scripts/build-image.sh`, which tags `pic-sure-sandbox:local`), or load the
+   tarball: `docker load -i sbx-image.tar`. Check with `docker image inspect pic-sure-sandbox:local`.
+2. From the repository root, compile the classes:
+
+```sh
+mvn -pl services/pic-sure-ai-service -am test-compile
+```
+
+3. Run it:
+
+```sh
+java -cp services/pic-sure-ai-service/target/classes:services/pic-sure-ai-service/target/test-classes \
+  edu.harvard.hms.dbmi.avillach.ai.workbench.SbxRuntimeChecks
+```
+
+   It needs no Spring app, no model and no credentials.
+
+| Property | Default | Use |
+| -------- | ------- | --- |
+| `-Dsbx.runtime` | `docker` | The CLI to call, for example `podman`. |
+| `-Dsbx.image` | `pic-sure-sandbox:local` | Image tag or ID to run the helpers and sandbox from. Pass the pinned ID to check that exact image. |
+| `-Dsbx.uid` | `10001` | The sandbox user's uid in the image (the `useradd` line in `sandbox-image/Dockerfile`). |
+
+Pass properties before `-cp`, for example `java -Dsbx.image=sha256:abc... -cp ...`.
+
+Exit codes: `0` every check passed, `1` a check failed or could not clean up after itself, `2` no runtime or no image (nothing was
+run, and nothing is reported as passed).
+
+Each check makes its own volumes (`sbx-scratch-chk-<random>`) and removes them and any container using them when it ends, including on
+Ctrl-C. It does not touch other `sbx-*` volumes. If a run reports something it could not remove, delete it by hand with
+`docker volume rm --force <name>`.
+
+One caveat: the "never pulls an image" part tries `hello-world:latest`, which only proves something when the host has network access. It
+skips itself if that image is already local. To add a check, add an entry to `CHECKS` in the class. The runner will add its own the
+same way.
+
 Model-behavior regressions are checked with the chat-test suite in `scripts/chat-test/` (single- and multi-turn questions run against
 a locally built service); see [docs/MODEL.md](docs/MODEL.md#regression-testing-a-model-or-prompt-change). Unit tests cannot show them.
