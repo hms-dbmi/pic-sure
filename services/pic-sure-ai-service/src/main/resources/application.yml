@@ -37,6 +37,44 @@ picsure:
       max-runs-per-turn: ${AI_WORKBENCH_MAX_RUNS_PER_TURN:5}
       # The longest one cell may run. Passed to the workbench, which enforces it and reports a timeout to the model.
       cell-timeout: ${AI_WORKBENCH_CELL_TIMEOUT:30s}
+      # The container runtime that starts sandboxes: docker or podman (the same CLI arguments). Its API socket must be reachable by this service.
+      runtime: ${AI_WORKBENCH_RUNTIME:docker}
+      # Required when the workbench is on. The pinned sandbox image, by image ID (sha256:...): a tarball loaded with `docker load` has no registry digest.
+      sandbox-image: ${AI_WORKBENCH_SANDBOX_IMAGE:}
+      # uid:gid the sandbox runs as (the image's `sandbox` user). The scratch helpers run as it too.
+      sandbox-user: ${AI_WORKBENCH_SANDBOX_USER:10001:10001}
+      # How long a session or a kernel may go unused before it is closed. 0s means the conversation idle timeout; a smaller value is raised to it.
+      idle-timeout: ${AI_WORKBENCH_IDLE_TIMEOUT:0s}
+      # How long a started sandbox has to say it is ready, and a restarted kernel to say so again.
+      ready-timeout: ${AI_WORKBENCH_READY_TIMEOUT:10s}
+      restart-timeout: ${AI_WORKBENCH_RESTART_TIMEOUT:60s}
+      # After a cell's timeout the kernel is interrupted; this much later it is shut down; this much later again the whole sandbox is killed.
+      kill-grace: ${AI_WORKBENCH_KILL_GRACE:5s}
+      # How often idle sessions are looked for, and whether leftovers from a crash are swept at start-up.
+      reap-interval: ${AI_WORKBENCH_REAP_INTERVAL:30s}
+      sweep-on-start: ${AI_WORKBENCH_SWEEP_ON_START:true}
+      # Sandbox limits. Memory is also the swap limit.
+      pids-limit: ${AI_WORKBENCH_PIDS_LIMIT:256}
+      memory: ${AI_WORKBENCH_MEMORY:1g}
+      cpus: ${AI_WORKBENCH_CPUS:1.0}
+      # Blank uses the runtime's default seccomp profile.
+      seccomp-profile: ${AI_WORKBENCH_SECCOMP_PROFILE:}
+      # The longest line the sandbox may send (sized for the largest figure as base64), and the most output kept per cell.
+      max-line-bytes: ${AI_WORKBENCH_MAX_LINE_BYTES:4194304}
+      max-output-bytes: ${AI_WORKBENCH_MAX_OUTPUT_BYTES:16777216}
+      # Full views kept in memory per owner for the browser (ui-view-delivery replaces the store).
+      views-per-owner: ${AI_WORKBENCH_VIEWS_PER_OWNER:50}
+      # What the model may see of a run (gate-model-view).
+      gate:
+        table-row-limit: ${AI_WORKBENCH_GATE_TABLE_ROW_LIMIT:25}
+        table-edge-rows: ${AI_WORKBENCH_GATE_TABLE_EDGE_ROWS:5}
+        max-columns: ${AI_WORKBENCH_GATE_MAX_COLUMNS:100}
+        max-cell-chars: ${AI_WORKBENCH_GATE_MAX_CELL_CHARS:100}
+        max-output-chars: ${AI_WORKBENCH_GATE_MAX_OUTPUT_CHARS:8000}
+        max-error-chars: ${AI_WORKBENCH_GATE_MAX_ERROR_CHARS:4000}
+        max-results: ${AI_WORKBENCH_GATE_MAX_RESULTS:10}
+        max-image-bytes: ${AI_WORKBENCH_GATE_MAX_IMAGE_BYTES:2000000}
+        include-images: ${AI_WORKBENCH_GATE_INCLUDE_IMAGES:true}
     model:
       # aws-sdk (default): ConverseSdkModelClient, real AWS Bedrock Converse over SigV4/IAM.
       # http: ConverseHttpModelClient, the same Converse wire shape over a plain bearer token to a
