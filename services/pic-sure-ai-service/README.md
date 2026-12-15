@@ -122,8 +122,21 @@ dedicated privilege and require it **and** `ASSISTED_SEARCH`:
 - Restore the controller tests that a caller holding only one of the two privileges gets 403.
 
 Where the code runs is the `AnalysisWorkbench` interface: one session per caller, holding the loaded data, and one Python kernel per
-conversation inside it, so a caller's conversations share the data but not each other's variables. `sbx-runner` provides the real
-implementation.
+conversation inside it, so a caller's conversations share the data but not each other's variables. `SandboxRunner` is the real
+implementation; with the workbench on and no other `AnalysisWorkbench` bean it is the one used, and it needs `AI_WORKBENCH_SANDBOX_IMAGE`
+(startup fails without it).
+
+### The runner
+
+`SandboxRunner` starts one container per caller from the pinned sandbox image, through the container runtime's CLI (`docker` or
+`podman`, same arguments), with the caller's cohort file on a per-session runtime volume mounted at `/scratch`. It talks to the bridge in
+the container over stdin and stdout, one JSON message per line, and treats everything the bridge sends as hostile: a line that is
+malformed, over `AI_WORKBENCH_MAX_LINE_BYTES` or of an unknown type, a sandbox that is not the pinned image, or one that does not say
+`ready` within `AI_WORKBENCH_READY_TIMEOUT` ends the session. A cell that outruns its timeout is interrupted; after
+`AI_WORKBENCH_KILL_GRACE` its kernel is shut down; after that again the whole container is killed. Whenever a session ends, in any way, its
+container, volume and views are removed; a start-up sweep removes what a crash left. `run` refuses until `loadData` has put a file in
+the session. The container runtime's API socket must be reachable by the service (a mounted Docker socket is root on the host: prefer
+rootless Podman). The classes are in `ai.workbench`; the settings are in the table below.
 
 - **What is kept.** The conversation keeps each `run_code` cell's code and how it ended (`succeeded`, `errored` or `timed_out`, reported
   by the workbench in `CellResult.outcome`), never its output. A call that never ran (bad arguments, over the run cap) or that failed
@@ -166,6 +179,18 @@ implementation.
 | `AI_WORKBENCH_ENABLED` | no, default `false` | `true` (with `AI_ENABLED`) registers `/ai/workbench/chat` and the code-execution tools; see [Analysis workbench](#analysis-workbench-run_code). |
 | `AI_WORKBENCH_MAX_RUNS_PER_TURN` | no, default `5` | Most `run_code` calls in one turn; the next gets a tool error and the model is told to answer. At least 1. |
 | `AI_WORKBENCH_CELL_TIMEOUT` | no, default `30s` | The longest one cell may run. Passed to the workbench, which enforces it. Must be positive. |
+| `AI_WORKBENCH_SANDBOX_IMAGE` | yes, with the workbench on | The pinned sandbox image by image ID (`sha256:...`); a tarball loaded with `docker load` has no registry digest. Startup fails when it is blank. |
+| `AI_WORKBENCH_RUNTIME` | no, default `docker` | `docker` or `podman`. |
+| `AI_WORKBENCH_SANDBOX_USER` | no, default `10001:10001` | `uid:gid` of the image's `sandbox` user; the scratch helpers run as it. |
+| `AI_WORKBENCH_IDLE_TIMEOUT` | no, default `0s` | How long a session or kernel may go unused. `0s`, or anything below `AI_CONVERSATION_IDLE_TIMEOUT`, means that timeout. |
+| `AI_WORKBENCH_READY_TIMEOUT` / `AI_WORKBENCH_RESTART_TIMEOUT` | no, defaults `10s` / `60s` | How long a started sandbox has to say `ready`, and a restarted kernel to say so again. |
+| `AI_WORKBENCH_KILL_GRACE` | no, default `5s` | After a cell's timeout: interrupt, then this long before the kernel is shut down, then this long before the container is killed. |
+| `AI_WORKBENCH_REAP_INTERVAL` / `AI_WORKBENCH_SWEEP_ON_START` | no, defaults `30s` / `true` | How often idle sessions are looked for; whether leftovers from a crash are swept at start-up. |
+| `AI_WORKBENCH_PIDS_LIMIT` / `AI_WORKBENCH_MEMORY` / `AI_WORKBENCH_CPUS` | no, defaults `256` / `1g` / `1.0` | Sandbox limits. Memory is also the swap limit. |
+| `AI_WORKBENCH_SECCOMP_PROFILE` | no, default blank | Path of a seccomp profile for the runtime to load; blank uses the runtime's default. |
+| `AI_WORKBENCH_MAX_LINE_BYTES` / `AI_WORKBENCH_MAX_OUTPUT_BYTES` | no, defaults `4194304` / `16777216` | The longest line the sandbox may send (sized for the largest figure as base64), and the most output kept for one cell. |
+| `AI_WORKBENCH_VIEWS_PER_OWNER` | no, default `50` | Full views kept in memory per caller until `ui-view-delivery` replaces the store. |
+| `AI_WORKBENCH_GATE_*` | no | What the model may see of a run: `TABLE_ROW_LIMIT` 25, `TABLE_EDGE_ROWS` 5, `MAX_COLUMNS` 100, `MAX_CELL_CHARS` 100, `MAX_OUTPUT_CHARS` 8000, `MAX_ERROR_CHARS` 4000, `MAX_RESULTS` 10, `MAX_IMAGE_BYTES` 2000000, `INCLUDE_IMAGES` true. |
 | `AI_MCP_MODE` | no, default `gateway` | `gateway` (a real MCP client against `pic-sure-mcp`). |
 | `AI_SERVICE_TOKEN` | yes, if `AI_ENABLED=true` and `AI_MCP_MODE=gateway` | Shared secret sent as `X-PIC-SURE-AI-TOKEN` on every `/mcp` call, so the gateway admits the assistant by `ASSISTED_SEARCH` and not `PIC_SURE_MCP`. Must equal the gateway's `AI_SERVICE_TOKEN`. |
 | `PICSURE_GATEWAY_URL` | yes, if `AI_ENABLED=true` and `AI_MCP_MODE=gateway` | Base URL of the gateway's `/mcp` route. Same gateway URL `pic-sure-mcp` itself binds via `picsure.mcp.gateway-url` — one gateway URL, shared across both services' deploy config. |
@@ -205,60 +230,9 @@ The `-Dtest` pattern keeps upstream modules' tests from running. `ArchitectureTe
 `ai.model` touches Bedrock or Spring AI types. Both this module and `pic-sure-mcp` are Spotless-clean and CI runs `spotless:check` on them, so run
 `mvn -pl services/pic-sure-ai-service spotless:apply` before you push.
 
-### Real-runtime checks (`SbxRuntimeChecks`)
+### Helper Scripts
 
-The unit tests use a fake container runtime. `SbxRuntimeChecks` (in `src/test/java`, package `ai.workbench`) runs the real
-`ScratchStorage` against a real Docker or Podman and the real sandbox image, and prints PASS or FAIL per check. It is a manual tool: it is
-not a JUnit test, Surefire does not run it, and no CI job runs it yet. Run it on a machine that has Docker, such as the AIO host, after
-changing `ScratchStorage`, `RuntimeCommands` or the sandbox image, and before relying on a new host.
+**real-runtime**: `SbxRuntimeChecks` runs the real `ScratchStorage` and the runner against a real Docker or Podman and the real sandbox image. It is a manual tool, not a JUnit test: run it after changing `ScratchStorage`, `RuntimeCommands`, the runner or the sandbox image, and before relying on a new host. How to run it, what it checks and how to read the result: [scripts/real-runtime/README.md](scripts/real-runtime/README.md).
 
-What it checks:
-
-- **Scratch lifecycle**: create a volume, write a file, read it back through a second container, overwrite it, clear all but a kept name,
-  delete (twice, since a second delete must be a no-op), and confirm no volume or helper container is left.
-- **Hardening as run**: a live scratch helper has no network and a read-only root (from `inspect`), and no capabilities and
-  `no-new-privileges` (read from the helper's `/proc/1/status`, because `inspect` reports them differently on Docker and Podman); a helper
-  never pulls an image.
-- **Ownership**: the sandbox user can read a file the helper wrote and write its own, and the helper can clear what the sandbox user made,
-  including a `0700` folder, a read-only file, a read-only tree and an unreadable nested folder. The helper runs as the sandbox uid.
-
-Steps:
-
-1. Have the sandbox image loaded. Either build it (`sandbox-image/scripts/build-image.sh`, which tags `pic-sure-sandbox:local`), or load the
-   tarball: `docker load -i sbx-image.tar`. Check with `docker image inspect pic-sure-sandbox:local`.
-2. From the repository root, compile the classes:
-
-```sh
-mvn -pl services/pic-sure-ai-service -am test-compile
-```
-
-3. Run it:
-
-```sh
-java -cp services/pic-sure-ai-service/target/classes:services/pic-sure-ai-service/target/test-classes \
-  edu.harvard.hms.dbmi.avillach.ai.workbench.SbxRuntimeChecks
-```
-
-   It needs no Spring app, no model and no credentials.
-
-| Property | Default | Use |
-| -------- | ------- | --- |
-| `-Dsbx.runtime` | `docker` | The CLI to call, for example `podman`. |
-| `-Dsbx.image` | `pic-sure-sandbox:local` | Image tag or ID to run the helpers and sandbox from. Pass the pinned ID to check that exact image. |
-| `-Dsbx.uid` | `10001` | The sandbox user's uid in the image (the `useradd` line in `sandbox-image/Dockerfile`). |
-
-Pass properties before `-cp`, for example `java -Dsbx.image=sha256:abc... -cp ...`.
-
-Exit codes: `0` every check passed, `1` a check failed or could not clean up after itself, `2` no runtime or no image (nothing was
-run, and nothing is reported as passed).
-
-Each check makes its own volumes (`sbx-scratch-chk-<random>`) and removes them and any container using them when it ends, including on
-Ctrl-C. It does not touch other `sbx-*` volumes. If a run reports something it could not remove, delete it by hand with
-`docker volume rm --force <name>`.
-
-One caveat: the "never pulls an image" part tries `hello-world:latest`, which only proves something when the host has network access. It
-skips itself if that image is already local. To add a check, add an entry to `CHECKS` in the class. The runner will add its own the
-same way.
-
-Model-behavior regressions are checked with the chat-test suite in `scripts/chat-test/` (single- and multi-turn questions run against
+**chat-test**: Model-behavior regressions are checked with the chat-test suite in `scripts/chat-test/` (single- and multi-turn questions run against
 a locally built service); see [docs/MODEL.md](docs/MODEL.md#regression-testing-a-model-or-prompt-change). Unit tests cannot show them.

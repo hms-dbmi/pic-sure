@@ -2,9 +2,11 @@ package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +28,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * (default 10001, the sandbox user in the image). Exit code 0 when every check passed, 1 when one failed or left something behind, 2 when
  * there is no runtime or no image.
  *
- * <p>Checks for {@code sbx-runner} go in {@link #CHECKS} as it lands.
+ * <p>The runner checks start real sandboxes and remove whatever {@code sbx-run-*} container or {@code sbx-scratch-*} volume appeared
+ * during the check. Do not run them while an ai-service is creating sessions on the same runtime: the cleanup could remove one that
+ * started in the same moment.
  */
 public final class SbxRuntimeChecks {
 
@@ -55,12 +59,75 @@ public final class SbxRuntimeChecks {
         CHECKS.put("Scratch lifecycle", SbxRuntimeChecks::scratchLifecycle);
         CHECKS.put("Hardening as run (scratch helper)", SbxRuntimeChecks::hardeningAsRun);
         CHECKS.put("Ownership (helper and sandbox as the same user)", SbxRuntimeChecks::ownership);
+        CHECKS.put("Runner: a cell end to end, reading the cohort file by name from /scratch", SbxRuntimeChecks::runnerCellEndToEnd);
+        CHECKS.put("Runner: the sandbox as run (flags, limits, user, seccomp)", SbxRuntimeChecks::runnerSandboxAsRun);
+        CHECKS.put("Runner: conversations share data not variables; the kernel cap evicts; reset", SbxRuntimeChecks::runnerKernels);
+        CHECKS.put("Runner: an ignored interrupt is ended by the kernel shutdown, data kept, nothing left", SbxRuntimeChecks::runnerIgnoredInterrupt);
+        CHECKS.put("Runner: a frozen bridge gets its container killed, nothing left", SbxRuntimeChecks::runnerStoppedBridge);
+        CHECKS.put("Runner: a sandbox that cannot start fails cleanly, nothing left", SbxRuntimeChecks::runnerCannotStart);
+        CHECKS.put("Runner: restart keeps the folder and its files, drops variables", SbxRuntimeChecks::runnerRestart);
+        CHECKS.put("Runner: the start-up sweep removes this check's leftovers only", SbxRuntimeChecks::runnerSweep);
     }
 
     /** One check's view of the runtime. Remembers the sessions it made so they can be swept in any case. */
     private static final class Run {
         final RuntimeCommands runtime = RuntimeCommands.cli(RUNTIME);
         final List<String> sessions = new CopyOnWriteArrayList<>();
+        /** What the runtime held before this check started, so the cleanup removes only what the check made. */
+        final Set<String> volumesBefore;
+        final Set<String> containersBefore;
+
+        Run() {
+            Set<String> volumes = Set.of();
+            Set<String> containers = Set.of();
+            try {
+                volumes = volumeNames();
+                containers = containerNames();
+            } catch (IOException e) {
+                // The preflight already showed the runtime answers; a later failure surfaces in the check itself.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            volumesBefore = volumes;
+            containersBefore = containers;
+        }
+
+        Set<String> volumeNames() throws IOException, InterruptedException {
+            return Set.copyOf(docker("volume", "ls", "--quiet", "--filter", "name=sbx-scratch-").stdout().lines().map(String::strip).filter(n -> !n.isEmpty()).toList());
+        }
+
+        Set<String> containerNames() throws IOException, InterruptedException {
+            return Set.copyOf(
+                docker("ps", "-a", "--filter", "name=sbx-", "--format", "{{.Names}}").stdout().lines().map(String::strip).filter(n -> !n.isEmpty())
+                    .toList()
+            );
+        }
+
+        /** Sandbox containers and scratch volumes that appeared since this check started. */
+        List<String> newThings() throws IOException, InterruptedException {
+            List<String> found = new ArrayList<>();
+            for (String name : containerNames()) {
+                if (!containersBefore.contains(name)) {
+                    found.add("container " + name);
+                }
+            }
+            for (String name : volumeNames()) {
+                if (!volumesBefore.contains(name)) {
+                    found.add("volume " + name);
+                }
+            }
+            return found;
+        }
+
+        /** A runner on the real runtime, with timeouts short enough for the checks. */
+        SandboxRunner runner(java.util.function.UnaryOperator<RunnerConfig> tweak, String sandboxImage) {
+            RunnerConfig config = tweak.apply(RunnerConfig.defaults(sandboxImage, SANDBOX_USER));
+            // The scratch helpers always run from the real image, so a bad sandbox image fails at the sandbox and not at the first load.
+            return new SandboxRunner(
+                new ScratchStorage(runtime, IMAGE, SANDBOX_USER), runtime, SandboxLauncher.cli(RUNTIME), config,
+                new ModelViewGate(ModelViewGate.Limits.defaults()), new InMemoryViewSink(20)
+            );
+        }
 
         String newSession() {
             String id = "chk-" + UUID.randomUUID().toString().substring(0, 8);
@@ -122,6 +189,25 @@ public final class SbxRuntimeChecks {
                     Thread.currentThread().interrupt();
                     left.add("volume " + volume + " (interrupted)");
                 }
+            }
+            try {
+                for (String thing : newThings()) {
+                    String name = thing.substring(thing.indexOf(' ') + 1);
+                    if (thing.startsWith("container ")) {
+                        docker("rm", "--force", name);
+                    }
+                }
+                for (String thing : newThings()) {
+                    if (thing.startsWith("volume ")) {
+                        docker("volume", "rm", "--force", thing.substring("volume ".length()));
+                    }
+                }
+                left.addAll(newThings());
+            } catch (IOException e) {
+                left.add("(could not ask the runtime what the runner left: " + e.getMessage() + ")");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                left.add("(interrupted)");
             }
             return left;
         }
@@ -383,6 +469,236 @@ public final class SbxRuntimeChecks {
         // The kept file is still the helper's, and still readable by the sandbox user.
         var again = run.inVolume(session, SANDBOX_USER, "cat", dir + "/cohort.csv");
         require(again.exitCode() == 0 && again.stdout().equals("id\n1\n"), "the kept file is no longer readable by the sandbox user");
+    }
+
+
+    // ---- runner checks ---------------------------------------------------------------------------------------------------------------
+
+    private static final String COHORT = "patient_id,age,sex\n1,40,F\n2,52,M\n3,61,F\n";
+    private static final Duration CELL = Duration.ofSeconds(60);
+
+    private static InputStream csv() {
+        return new ByteArrayInputStream(COHORT.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String shown(CellResult result) {
+        return result.model().content().toString();
+    }
+
+    /** Nothing from the check is left in the runtime: no sandbox container, no scratch volume. */
+    private static void requireNothingLeft(Run run, String when) throws IOException, InterruptedException {
+        List<String> left = run.newThings();
+        require(left.isEmpty(), "after " + when + " the runtime still holds " + left);
+    }
+
+    private static void runnerCellEndToEnd(Run run) throws Exception {
+        try (SandboxRunner runner = run.runner(c -> c, IMAGE)) {
+            List<String> header = runner.loadData("owner", "q1.csv", csv());
+            require(header.equals(List.of("patient_id", "age", "sex")), "loadData returned " + header);
+            CellResult result = runner.run(
+                "owner", "conv", "import os, pandas\nprint(os.getcwd())\nprint(pandas.read_csv('q1.csv').shape)", CELL, 2
+            );
+            require(result.outcome() == CellOutcome.SUCCEEDED, "the cell ended " + result.outcome() + ": " + shown(result));
+            require(shown(result).contains("/scratch"), "the kernel's working directory is not /scratch: " + shown(result));
+            require(shown(result).contains("(3, 3)"), "the cell did not read the cohort file by its relative name: " + shown(result));
+            require(result.viewRef() != null, "no view reference came back");
+            DataSchema schema = runner.schema("owner");
+            require(schema.columns().size() == 3 && schema.columns().getFirst().name().equals("patient_id"), "schema() returned " + schema);
+            // A table with the patient-id column is withheld from the model.
+            CellResult table = runner.run("owner", "conv", "import pandas\npandas.read_csv('q1.csv')", CELL, 2);
+            require(shown(table).contains("withheld"), "a patient-level table was not withheld: " + shown(table));
+            runner.close("owner");
+            requireNothingLeft(run, "close");
+        }
+    }
+
+    private static void runnerSandboxAsRun(Run run) throws Exception {
+        try (SandboxRunner runner = run.runner(c -> c, IMAGE)) {
+            runner.loadData("owner", "q1.csv", csv());
+            require(runner.run("owner", "conv", "1 + 1", CELL, 2).outcome() == CellOutcome.SUCCEEDED, "the first cell did not run");
+            String name = run.containerNames().stream().filter(n -> n.startsWith(SandboxSpec.NAME_PREFIX) && !run.containersBefore.contains(n))
+                .findFirst().orElseThrow(() -> new AssertionError("no sandbox container is running"));
+            var inspect = run.docker(
+                "inspect", "--format",
+                "{{.HostConfig.NetworkMode}}|{{.HostConfig.ReadonlyRootfs}}|{{.HostConfig.Memory}}|{{.HostConfig.MemorySwap}}|{{.HostConfig.PidsLimit}}"
+                    + "|{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}|{{.HostConfig.CpuPeriod}}|{{.Image}}|{{.Config.User}}",
+                name
+            );
+            require(inspect.exitCode() == 0, "inspect of the sandbox failed");
+            String[] f = inspect.stdout().strip().split("\\|", -1);
+            require(f.length == 10, "unexpected inspect output: " + inspect.stdout());
+            require(f[0].equals("none"), "network mode is '" + f[0] + "', not none");
+            require(f[1].equals("true"), "the root filesystem is not read-only");
+            require(f[2].equals("1073741824") && f[3].equals("1073741824"), "memory/swap are " + f[2] + "/" + f[3] + ", not 1g/1g");
+            require(f[4].equals("256"), "the pids limit is " + f[4] + ", not 256");
+            boolean oneCpu = f[5].equals("1000000000") || (f[6].equals("100000") && f[7].equals("100000"));
+            require(oneCpu, "the CPU limit is not one CPU (nano " + f[5] + ", quota " + f[6] + "/" + f[7] + ")");
+            var imageId = run.docker("image", "inspect", "--format", "{{.Id}}", IMAGE).stdout().strip().replaceFirst("^sha256:", "");
+            require(f[8].replaceFirst("^sha256:", "").equals(imageId), "the container runs image " + f[8] + ", not " + imageId);
+            var mounts = run.docker("inspect", "--format", "{{range .Mounts}}{{.Name}}:{{.Destination}}:{{.RW}} {{end}}", name).stdout();
+            require(mounts.contains(":" + ScratchStorage.SANDBOX_PATH + ":true"), "the session volume is not mounted read-write: " + mounts);
+            require(mounts.strip().split(" +").length == 1, "the sandbox has more than the session volume mounted: " + mounts);
+            // From the kernel, as for the helper: capabilities, no-new-privileges, seccomp, the user.
+            var status = run.docker("exec", name, "cat", "/proc/1/status");
+            require(status.exitCode() == 0, "could not read the sandbox's /proc/1/status");
+            require(Long.parseUnsignedLong(procField(status.stdout(), "CapEff"), 16) == 0, "the sandbox has effective capabilities");
+            require(Long.parseUnsignedLong(procField(status.stdout(), "CapBnd"), 16) == 0, "the sandbox's bounding set is not empty");
+            require("1".equals(procField(status.stdout(), "NoNewPrivs")), "no-new-privileges is not set");
+            require("2".equals(procField(status.stdout(), "Seccomp")), "seccomp is not in filter mode");
+            require(status.stdout().lines().anyMatch(l -> l.startsWith("Uid:") && l.contains(SANDBOX_UID)), "the sandbox is not running as uid " + SANDBOX_UID);
+            // A cell sees no network and a small /tmp.
+            CellResult net = runner.run(
+                "owner", "conv",
+                "import socket, shutil\ntry:\n    socket.create_connection(('1.1.1.1', 53), 2)\n    print('CONNECTED')\nexcept OSError:\n    print('no network')\n"
+                    + "print(shutil.disk_usage('/tmp').total)",
+                CELL, 2
+            );
+            require(shown(net).contains("no network") && !shown(net).contains("CONNECTED"), "a cell reached the network: " + shown(net));
+            require(shown(net).contains("67108864"), "/tmp is not the 64 MiB tmpfs: " + shown(net));
+        }
+    }
+
+    private static void runnerKernels(Run run) throws Exception {
+        try (SandboxRunner runner = run.runner(c -> c, IMAGE)) {
+            runner.loadData("owner", "q1.csv", csv());
+            runner.run("owner", "a", "x = 5", CELL, 2);
+            long start = System.nanoTime();
+            CellResult b = runner.run("owner", "b", "print(x)", CELL, 2);
+            System.out.println("      (second kernel's first cell: " + (System.nanoTime() - start) / 1_000_000 + " ms)");
+            require(b.outcome() == CellOutcome.ERRORED && shown(b).contains("NameError"), "conversation b saw a's variable: " + shown(b));
+            CellResult data = runner.run("owner", "b", "print(open('q1.csv').readline().strip())", CELL, 2);
+            require(shown(data).contains("patient_id,age,sex"), "conversation b cannot read the shared data: " + shown(data));
+            require(shown(runner.run("owner", "a", "print(x)", CELL, 2)).contains("5"), "conversation a lost its variable");
+            // Past the cap, the least recently used kernel goes and its conversation starts fresh. A new owner, so the cap is met by a new
+            // kernel: lowering the cap on an owner who already has two kernels evicts only when the next new kernel arrives.
+            runner.loadData("capped", "q1.csv", csv());
+            runner.run("capped", "a", "x = 5", CELL, 1);
+            runner.run("capped", "b", "y = 1", CELL, 1);
+            CellResult fresh = runner.run("capped", "a", "print(x)", CELL, 1);
+            require(fresh.outcome() == CellOutcome.ERRORED, "an evicted conversation kept its variable: " + shown(fresh));
+            require(shown(runner.run("capped", "a", "print(open('q1.csv').readline().strip())", CELL, 1)).contains("patient_id"), "eviction lost the data");
+            runner.run("owner", "a", "z = 1", CELL, 2);
+            runner.run("owner", "b", "w = 2", CELL, 2);
+            runner.resetKernel("owner", "a");
+            require(runner.run("owner", "a", "print(z)", CELL, 2).outcome() == CellOutcome.ERRORED, "resetKernel kept a's variable");
+            require(shown(runner.run("owner", "b", "print(w)", CELL, 2)).contains("2"), "resetKernel of a cleared b's variable");
+        }
+        requireNothingLeft(run, "the runner closed");
+    }
+
+    private static void runnerIgnoredInterrupt(Run run) throws Exception {
+        try (SandboxRunner runner = run.runner(c -> c.withTimeouts(Duration.ofSeconds(10), Duration.ofSeconds(5), Duration.ofMinutes(30)), IMAGE)) {
+            runner.loadData("owner", "q1.csv", csv());
+            long start = System.nanoTime();
+            CellResult result = runner.run(
+                "owner", "conv", "import signal\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nwhile True:\n    pass", Duration.ofSeconds(3), 2
+            );
+            long seconds = (System.nanoTime() - start) / 1_000_000_000L;
+            require(result.outcome() == CellOutcome.TIMED_OUT, "the cell ended " + result.outcome());
+            require(seconds >= 3 && seconds < 20, "the cell took " + seconds + " s to be ended");
+            CellResult after = runner.run("owner", "conv", "print(open('q1.csv').readline().strip())", CELL, 2);
+            require(after.outcome() == CellOutcome.SUCCEEDED && shown(after).contains("patient_id"), "the cohort file is gone after the timeout: " + shown(after));
+            runner.close("owner");
+            requireNothingLeft(run, "close after a timeout");
+        }
+    }
+
+    /**
+     * A bridge that answers nothing: the container is paused from outside while a cell runs, so neither the interrupt nor the kernel
+     * shutdown is handled. (Model code cannot stop the bridge itself: it is PID 1, and signals from inside the container to PID 1 are
+     * ignored unless it handles them.) The runner must kill the container; a paused one is removed with {@code rm --force}.
+     */
+    private static void runnerStoppedBridge(Run run) throws Exception {
+        try (SandboxRunner runner = run.runner(c -> c.withTimeouts(Duration.ofSeconds(10), Duration.ofSeconds(2), Duration.ofMinutes(30)), IMAGE)) {
+            runner.loadData("owner", "q1.csv", csv());
+            // First show the sandbox does start, so the failure below is the freeze and not a sandbox that never ran.
+            CellResult warm = runner.run("owner", "conv", "1 + 1", CELL, 2);
+            require(warm.outcome() == CellOutcome.SUCCEEDED, "the sandbox did not run a first cell: " + shown(warm));
+            String name = run.containerNames().stream().filter(n -> n.startsWith(SandboxSpec.NAME_PREFIX) && !run.containersBefore.contains(n))
+                .findFirst().orElseThrow(() -> new AssertionError("no sandbox container is running"));
+            AtomicReference<String> pauseFailure = new AtomicReference<>();
+            Thread freezer = Thread.ofVirtual().start(() -> {
+                try {
+                    Thread.sleep(1000);
+                    var paused = run.docker("pause", name);
+                    if (paused.exitCode() != 0) {
+                        pauseFailure.set("pause exited " + paused.exitCode());
+                    }
+                } catch (Exception e) {
+                    pauseFailure.set(String.valueOf(e));
+                }
+            });
+            try {
+                runner.run("owner", "conv", "while True:\n    pass", Duration.ofSeconds(3), 2);
+                throw new AssertionError("a cell in a frozen container returned a result");
+            } catch (WorkbenchException expected) {
+                // The runner killed the container.
+            } finally {
+                freezer.join(10_000);
+            }
+            require(pauseFailure.get() == null, "could not pause the container: " + pauseFailure.get());
+            requireNothingLeft(run, "the hard kill");
+            try {
+                runner.run("owner", "conv", "1", CELL, 2);
+                throw new AssertionError("a run after the kill found a session");
+            } catch (WorkbenchException expected) {
+                // The data went with the session.
+            }
+        }
+    }
+
+    private static void runnerCannotStart(Run run) throws Exception {
+        try (SandboxRunner runner = run.runner(c -> c, "sbx-no-such-image:none")) {
+            runner.loadData("owner", "q1.csv", csv());
+            try {
+                runner.run("owner", "conv", "1", CELL, 2);
+                throw new AssertionError("a run started from an image that does not exist");
+            } catch (WorkbenchException expected) {
+                // With --pull never the runtime refuses to start it.
+            }
+            requireNothingLeft(run, "a failed start");
+        }
+    }
+
+    /** The restart verb, which the notebook-download replay uses: variables go, the folder and its files stay, ready arrives again. */
+    private static void runnerRestart(Run run) throws Exception {
+        var storage = run.storage();
+        String session = run.newSession();
+        RunnerConfig config = RunnerConfig.defaults(IMAGE, SANDBOX_USER);
+        SandboxSession sandbox = new SandboxSession(session, storage, run.runtime, SandboxLauncher.cli(RUNTIME), config);
+        try {
+            sandbox.prepareVolume();
+            storage.write(session, "q1.csv", csv());
+            sandbox.startContainer();
+            sandbox.runInKernel("conv", "c1", "x = 5", CELL, 2);
+            sandbox.runInKernel("other", "c2", "y = 7", CELL, 2);
+            sandbox.restartKernel("conv");
+            CellRun gone = sandbox.runInKernel("conv", "c3", "print(x)", CELL, 2);
+            require(gone.outcome() == CellOutcome.ERRORED, "a variable survived the restart");
+            CellRun file = sandbox.runInKernel("conv", "c4", "print(open('q1.csv').readline().strip())", CELL, 2);
+            require(file.outcome() == CellOutcome.SUCCEEDED, "the folder's file is gone after the restart");
+            CellRun other = sandbox.runInKernel("other", "c5", "print(y)", CELL, 2);
+            require(other.outcome() == CellOutcome.SUCCEEDED, "the restart cleared another kernel's variable");
+        } finally {
+            sandbox.kill("check done");
+        }
+        requireNothingLeft(run, "kill");
+    }
+
+    /** The sweep, limited to this check's own leftovers: it must not remove other sandboxes on a shared runtime. */
+    private static void runnerSweep(Run run) throws Exception {
+        var storage = run.storage();
+        String mine = run.newSession();
+        storage.create(mine);
+        var started = run.docker(
+            "run", "-d", "--name", SandboxSpec.containerName(mine), "--pull", "never", "--network", "none", "-v",
+            storage.mountSpec(mine), "--entrypoint", "sleep", IMAGE, "300"
+        );
+        require(started.exitCode() == 0, "could not start a leftover sandbox container for the sweep to find");
+        try (SandboxRunner runner = run.runner(c -> c, IMAGE)) {
+            runner.sweepOnly(id -> id.equals(mine));
+            require(run.newThings().isEmpty(), "the sweep left " + run.newThings());
+        }
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------------------------

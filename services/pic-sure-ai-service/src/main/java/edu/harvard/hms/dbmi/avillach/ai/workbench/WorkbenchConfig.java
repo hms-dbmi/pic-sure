@@ -1,41 +1,76 @@
 package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
+import java.time.Duration;
+import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Until {@code sbx-runner} provides a real {@link AnalysisWorkbench}, a workbench that is switched on says plainly that it is not there.
+ * With the workbench switched on, the real {@link SandboxRunner} is the {@link AnalysisWorkbench} unless the application supplies its own.
+ * It starts only with a sandbox image configured: a switched-on workbench with no image is a deployment mistake, so startup fails and says
+ * so.
  */
 @Configuration
+@EnableConfigurationProperties(WorkbenchProperties.class)
 @ConditionalOnProperty(name = {"picsure.ai.enabled", "picsure.ai.workbench.enabled"}, havingValue = "true")
 class WorkbenchConfig {
 
+    private static final Set<String> RUNTIMES = Set.of("docker", "podman");
+
     @Bean
+    @ConditionalOnMissingBean(ViewSink.class)
+    ViewSink viewSink(WorkbenchProperties properties) {
+        return new InMemoryViewSink(properties.viewsPerOwner());
+    }
+
+    @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(AnalysisWorkbench.class)
-    AnalysisWorkbench unavailableWorkbench() {
-        return new AnalysisWorkbench() {
-            private static final String MESSAGE = "The analysis workbench is not available in this deployment.";
+    SandboxRunner sandboxRunner(
+        WorkbenchProperties properties, ViewSink views, @Value("${picsure.ai.conversation.idle-timeout:60m}") Duration conversationIdle
+    ) {
+        if (!RUNTIMES.contains(properties.runtime())) {
+            throw new IllegalStateException("picsure.ai.workbench.runtime (AI_WORKBENCH_RUNTIME) must be docker or podman.");
+        }
+        RunnerConfig config = runnerConfig(properties, conversationIdle);
+        RuntimeCommands runtime = RuntimeCommands.cli(properties.runtime());
+        ScratchStorage scratch = new ScratchStorage(runtime, config.image(), config.helperUser());
+        ModelViewGate gate = new ModelViewGate(limits(properties.gate()));
+        SandboxRunner runner = new SandboxRunner(scratch, runtime, SandboxLauncher.cli(properties.runtime()), config, gate, views);
+        runner.startBackground(properties.reapInterval(), properties.sweepOnStart());
+        return runner;
+    }
 
-            @Override
-            public CellResult run(String owner, String conversationId, String code, java.time.Duration timeout, int maxKernelsPerOwner) {
-                throw new WorkbenchException(MESSAGE);
-            }
+    static RunnerConfig runnerConfig(WorkbenchProperties p, Duration conversationIdle) {
+        if (p.sandboxImage() == null || p.sandboxImage().isBlank()) {
+            throw new IllegalStateException(
+                "picsure.ai.workbench.sandbox-image (AI_WORKBENCH_SANDBOX_IMAGE) must be set when the workbench is enabled."
+            );
+        }
+        return new RunnerConfig(
+            p.sandboxImage().strip(), p.sandboxUser(), p.readyTimeout(), p.restartTimeout(), p.killGrace(),
+            effectiveIdle(p.idleTimeout(), conversationIdle), p.maxLineBytes(), p.pidsLimit(), p.memory(), p.cpus(),
+            p.seccompProfile() == null || p.seccompProfile().isBlank() ? null : p.seccompProfile().strip(), limits(p.gate()),
+            p.maxOutputBytes()
+        );
+    }
 
-            @Override
-            public DataSchema schema(String owner) {
-                throw new WorkbenchException(MESSAGE);
-            }
+    /** A session must outlive the conversations that use it, so the idle timeout is never shorter than the conversation one. */
+    static Duration effectiveIdle(Duration configured, Duration conversationIdle) {
+        if (configured == null || configured.compareTo(conversationIdle) < 0) {
+            return conversationIdle;
+        }
+        return configured;
+    }
 
-            @Override
-            public void close(String owner) {}
-
-            @Override
-            public void resetKernel(String owner, String conversationId) {}
-
-            @Override
-            public void closeAll() {}
-        };
+    private static ModelViewGate.Limits limits(WorkbenchProperties.Gate g) {
+        return new ModelViewGate.Limits(
+            g.tableRowLimit(), g.tableEdgeRows(), g.maxColumns(), g.maxCellChars(), g.maxOutputChars(), g.maxErrorChars(), g.maxResults(),
+            g.maxImageBytes(), g.includeImages()
+        );
     }
 }
