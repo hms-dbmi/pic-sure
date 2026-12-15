@@ -25,6 +25,7 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import jakarta.servlet.FilterChain;
@@ -39,7 +40,7 @@ class AbstractAuditLoggingFilterTest {
     private LoggingClient client;
 
     /** A subclass that overrides nothing but records when the chain hooks run. */
-    private static final class PlainFilter extends AbstractAuditLoggingFilter {
+    private static class PlainFilter extends AbstractAuditLoggingFilter {
 
         private final List<String> calls = new ArrayList<>();
 
@@ -75,7 +76,7 @@ class AbstractAuditLoggingFilterTest {
         when(client.isEnabled()).thenReturn(true);
         new PlainFilter(client).doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
         ArgumentCaptor<LoggingEvent> event = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(client).send(event.capture(), isNull(), any());
+        verify(client).send(event.capture(), isNull(), any(), any());
         return event.getValue();
     }
 
@@ -136,7 +137,7 @@ class AbstractAuditLoggingFilterTest {
             .doFilter(new MockHttpServletRequest("GET", "/actuator/health"), new MockHttpServletResponse(), new MockFilterChain());
 
         verify(client, never()).send(any(LoggingEvent.class));
-        verify(client, never()).send(any(LoggingEvent.class), any(), any());
+        verify(client, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     @Test
@@ -150,7 +151,7 @@ class AbstractAuditLoggingFilterTest {
         })).isSameAs(failure);
 
         verify(client, never()).send(any(LoggingEvent.class));
-        verify(client, never()).send(any(LoggingEvent.class), any(), any());
+        verify(client, never()).send(any(LoggingEvent.class), any(), any(), any());
         assertThat(filter.calls).isEmpty();
     }
 
@@ -234,7 +235,7 @@ class AbstractAuditLoggingFilterTest {
         LoggingEvent event = sentWithRequestIdFor(request);
 
         assertThat(event.getRequest().getRequestId()).isEqualTo("from-header");
-        verify(client).send(any(LoggingEvent.class), isNull(), eq("from-header"));
+        verify(client).send(any(LoggingEvent.class), isNull(), eq("from-header"), eq(AuditIdentity.UNVERIFIED));
     }
 
     @Test
@@ -246,7 +247,7 @@ class AbstractAuditLoggingFilterTest {
         LoggingEvent event = sentWithRequestIdFor(request);
 
         assertThat(event.getRequest().getRequestId()).isEqualTo("from-mdc");
-        verify(client).send(any(LoggingEvent.class), isNull(), eq("from-mdc"));
+        verify(client).send(any(LoggingEvent.class), isNull(), eq("from-mdc"), eq(AuditIdentity.UNVERIFIED));
     }
 
     @Test
@@ -257,7 +258,25 @@ class AbstractAuditLoggingFilterTest {
 
         new PlainFilter(client).doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
-        verify(client).send(any(LoggingEvent.class), eq("Bearer token"), isNull());
+        verify(client).send(any(LoggingEvent.class), eq("Bearer token"), isNull(), eq(AuditIdentity.UNVERIFIED));
+    }
+
+    @Test
+    void aWithheldVerdictSendsTheEventWithoutTheAuthorizationHeader() throws Exception {
+        when(client.isEnabled()).thenReturn(true);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/thing");
+        request.addHeader("Authorization", "Bearer service-token");
+        request.addHeader("X-Request-Id", "req-1");
+        PlainFilter filter = new PlainFilter(client) {
+            @Override
+            protected AuditIdentity auditIdentity(HttpServletRequest request) {
+                return AuditIdentity.WITHHELD;
+            }
+        };
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(client).send(any(LoggingEvent.class), isNull(), eq("req-1"), eq(AuditIdentity.WITHHELD));
     }
 
     @Test

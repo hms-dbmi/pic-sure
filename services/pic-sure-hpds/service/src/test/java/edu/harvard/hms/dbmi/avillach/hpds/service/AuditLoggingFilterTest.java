@@ -188,7 +188,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         verify(loggingClient, never()).send(any(LoggingEvent.class));
-        verify(loggingClient, never()).send(any(LoggingEvent.class), any(), any());
+        verify(loggingClient, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     @Test

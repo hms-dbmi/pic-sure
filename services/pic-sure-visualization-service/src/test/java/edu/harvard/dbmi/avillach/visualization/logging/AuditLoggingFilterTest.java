@@ -159,7 +159,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(new MockHttpServletRequest("POST", "/query/format"), new MockHttpServletResponse(), new MockFilterChain());
         filter.doFilter(new MockHttpServletRequest("GET", "/actuator/health"), new MockHttpServletResponse(), new MockFilterChain());
 
-        verify(loggingClient, never()).send(any(), any(), any());
+        verify(loggingClient, never()).send(any(), any(), any(), any());
         verify(loggingClient, never()).send(any());
     }
 
@@ -191,7 +191,7 @@ class AuditLoggingFilterTest {
         assertEquals("binning failed", thrown.getMessage());
         assertNull(MDC.get("requestId"));
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString());
+        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString(), any());
         Map<String, Object> error = eventCaptor.getValue().getError();
         assertEquals(500, error.get("status"));
         assertEquals("server_error", error.get("error_type"));
