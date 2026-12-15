@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  */
 final class EventSanitizer {
 
-    private static final int MAX_STRING_LENGTH = 2000;
+    static final int MAX_STRING_LENGTH = 2000;
     private static final int MAX_NESTED_STRING_LENGTH = 10_240;
     private static final int MAX_INVALID_VALUE_LENGTH = 256;
 
@@ -138,7 +138,7 @@ final class EventSanitizer {
         return UNSAFE_TEXT.matcher(value).replaceAll(m -> Matcher.quoteReplacement("\\u%04X".formatted((int) m.group().charAt(0))));
     }
 
-    private static String truncate(String value, int maxLength) {
+    static String truncate(String value, int maxLength) {
         return value.length() > maxLength ? value.substring(0, maxLength) : value;
     }
 

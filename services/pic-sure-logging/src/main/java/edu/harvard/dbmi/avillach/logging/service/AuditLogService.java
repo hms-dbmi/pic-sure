@@ -178,6 +178,6 @@ public class AuditLogService {
             return;
         }
         fields.remove(key);
-        fields.put(key, configured);
+        fields.put(key, EventSanitizer.truncate(configured, EventSanitizer.MAX_STRING_LENGTH));
     }
 }

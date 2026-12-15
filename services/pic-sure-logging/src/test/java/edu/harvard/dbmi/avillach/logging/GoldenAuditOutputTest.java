@@ -450,7 +450,7 @@ class GoldenAuditOutputTest {
     @Test
     void claimsMappedOntoLoggedInNeverOverrideTheComputedValue() throws Exception {
         JwtDecodeService unvalidated = new JwtDecodeService(Map.of("logged_in", "logged_in", "sub", "subject"));
-        LoggingProperties config = new LoggingProperties("test-key", "myapp", "myplatform", "staging", "myhost", "*", null);
+        LoggingProperties config = new LoggingProperties("test-key", "myapp", "myplatform", "staging", "myhost", null, null, "*", null);
         service = new AuditLogService(config, unvalidated, new SimpleMeterRegistry());
 
         service.logEvent(

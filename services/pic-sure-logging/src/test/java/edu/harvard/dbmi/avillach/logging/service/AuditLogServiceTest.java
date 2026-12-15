@@ -279,14 +279,14 @@ class AuditLogServiceTest {
 
     @Test
     void recordKeyOrderUnchangedWhenNotConfigured() throws Exception {
-        serviceWith(null, null).logEvent(fullEvent(), USER_TOKEN, null);
+        serviceWith(null, null).logEvent(fullEvent(), USER_TOKEN, null, null);
 
         assertEquals(KEYS_WITHOUT_CADR_FIELDS, new ArrayList<>(lastRecord().keySet()));
     }
 
     @Test
     void configuredCadrFieldsFollowHostnameAndMoveNoOtherKey() throws Exception {
-        serviceWith(NIH_ICO, CADR_NAME).logEvent(fullEvent(), USER_TOKEN, null);
+        serviceWith(NIH_ICO, CADR_NAME).logEvent(fullEvent(), USER_TOKEN, null, null);
 
         List<String> expected = new ArrayList<>(KEYS_WITHOUT_CADR_FIELDS);
         expected.addAll(expected.indexOf("hostname") + 1, List.of("nih_ico", "cadr_name"));
@@ -298,7 +298,7 @@ class AuditLogServiceTest {
 
     @Test
     void configuredCadrFieldsPresentWithoutToken() throws Exception {
-        serviceWith(NIH_ICO, CADR_NAME).logEvent(new AuditEvent("PAGE_VIEW", null, null, null, null, null, null, null), null, null);
+        serviceWith(NIH_ICO, CADR_NAME).logEvent(new AuditEvent("PAGE_VIEW", null, null, null, null, null, null, null), null, null, null);
 
         Map<String, Object> record = lastRecord();
         assertEquals(false, record.get("logged_in"));
@@ -312,9 +312,9 @@ class AuditLogServiceTest {
 
     @Test
     void cadrFieldsAbsentWhenNotConfiguredAndNoClaim() throws Exception {
-        serviceWith(null, null).logEvent(fullEvent(), USER_TOKEN, null);
+        serviceWith(null, null).logEvent(fullEvent(), USER_TOKEN, null, null);
         Map<String, Object> withToken = lastRecord();
-        serviceWith(null, null).logEvent(fullEvent(), null, null);
+        serviceWith(null, null).logEvent(fullEvent(), null, null, null);
         Map<String, Object> withoutToken = lastRecord();
 
         assertFalse(withToken.containsKey("nih_ico"));
@@ -325,7 +325,7 @@ class AuditLogServiceTest {
 
     @Test
     void configuredCadrFieldsWinOverClaims() throws Exception {
-        serviceWith(NIH_ICO, CADR_NAME).logEvent(fullEvent(), CLAIMS_TOKEN, null);
+        serviceWith(NIH_ICO, CADR_NAME).logEvent(fullEvent(), CLAIMS_TOKEN, null, null);
 
         Map<String, Object> record = lastRecord();
         List<String> expected = new ArrayList<>(KEYS_WITHOUT_CADR_FIELDS);
@@ -337,7 +337,7 @@ class AuditLogServiceTest {
 
     @Test
     void claimsSupplyCadrFieldsWhenNotConfigured() throws Exception {
-        serviceWith(null, null).logEvent(fullEvent(), CLAIMS_TOKEN, null);
+        serviceWith(null, null).logEvent(fullEvent(), CLAIMS_TOKEN, null, null);
 
         Map<String, Object> record = lastRecord();
         List<String> expected = new ArrayList<>(KEYS_WITHOUT_CADR_FIELDS);
@@ -349,9 +349,9 @@ class AuditLogServiceTest {
 
     @Test
     void blankCadrSettingsBehaveAsUnset() throws Exception {
-        serviceWith("  ", "").logEvent(fullEvent(), USER_TOKEN, null);
+        serviceWith("  ", "").logEvent(fullEvent(), USER_TOKEN, null, null);
         Map<String, Object> withoutClaims = lastRecord();
-        serviceWith("  ", "").logEvent(fullEvent(), CLAIMS_TOKEN, null);
+        serviceWith("  ", "").logEvent(fullEvent(), CLAIMS_TOKEN, null, null);
         Map<String, Object> withClaims = lastRecord();
 
         assertEquals(KEYS_WITHOUT_CADR_FIELDS, new ArrayList<>(withoutClaims.keySet()));
@@ -364,7 +364,7 @@ class AuditLogServiceTest {
 
     @Test
     void configuredCadrFieldsLongerThan2000AreTruncated() throws Exception {
-        serviceWith("i".repeat(3000), "c".repeat(2001)).logEvent(fullEvent(), USER_TOKEN, null);
+        serviceWith("i".repeat(3000), "c".repeat(2001)).logEvent(fullEvent(), USER_TOKEN, null, null);
 
         Map<String, Object> record = lastRecord();
         assertEquals("i".repeat(2000), record.get("nih_ico"));
@@ -379,7 +379,7 @@ class AuditLogServiceTest {
         claimMapping.put("email", "user_email");
         String token = "Bearer " + TestJwtBuilder.buildToken(Map.of("sub", "user123", "email", "user@example.com", "ico", "NCI"));
 
-        serviceWith(NIH_ICO, null, claimMapping).logEvent(fullEvent(), token, null);
+        serviceWith(NIH_ICO, null, claimMapping).logEvent(fullEvent(), token, null, null);
 
         Map<String, Object> record = lastRecord();
         List<String> expected = new ArrayList<>(KEYS_WITHOUT_CADR_FIELDS);
@@ -390,7 +390,7 @@ class AuditLogServiceTest {
 
     @Test
     void oneCadrSettingConfiguredLeavesTheOtherToTheClaim() throws Exception {
-        serviceWith(NIH_ICO, null).logEvent(fullEvent(), CLAIMS_TOKEN, null);
+        serviceWith(NIH_ICO, null).logEvent(fullEvent(), CLAIMS_TOKEN, null, null);
 
         Map<String, Object> record = lastRecord();
         assertEquals(NIH_ICO, record.get("nih_ico"));
@@ -399,9 +399,18 @@ class AuditLogServiceTest {
 
     @Test
     void everyFieldTheServiceSetsIsReservedFromClaims() throws Exception {
-        serviceWith(null, null).logEvent(fullEvent(), null, null);
+        AuditLogService service = serviceWith(null, null);
+        service.logEvent(fullEvent(), null, null, null);
+        Set<String> written = new HashSet<>(lastRecord().keySet());
+        // An unverified token and a rejected method add the fields a clean record never has
+        AuditEvent invalid = new AuditEvent(
+            "QUERY", null, "frontend", null, null,
+            new RequestInfo(null, "get", null, null, null, null, null, null, null, null, null, null, null), null, null
+        );
+        service.logEvent(invalid, USER_TOKEN, null, "unverified");
+        written.addAll(lastRecord().keySet());
 
-        assertEquals(new HashSet<>(lastRecord().keySet()), LoggingProperties.RESERVED_AUDIT_OUTPUT_FIELDS);
+        assertEquals(written, LoggingProperties.RESERVED_AUDIT_OUTPUT_FIELDS);
     }
 
     private static final String NIH_ICO = "NHLBI";
