@@ -391,7 +391,8 @@ class GoldenAuditOutputTest {
     @CsvSource(
         nullValues = "-",
         value = {"verified,   VALID,            -,        verified,   true,  USER_FIELDS",
-            "expired,    EXPIRED,          -,        expired,    true,  USER_FIELDS",
+            "signed,     VALID,            frontend, signed,     true,  USER_FIELDS",
+            "signed,     EXPIRED,          frontend, signed,     true,  USER_FIELDS",
             "verified,   NONE,             -,        verified,   false, NO_IDENTITY",
             "rejected,   VALID,            frontend, rejected,   false, NO_IDENTITY",
             "anonymous,  VALID,            frontend, anonymous,  false, NO_IDENTITY",
@@ -438,7 +439,7 @@ class GoldenAuditOutputTest {
             assertThat(claimed.get("roles").get(0).asText()).isEqualTo("ADMIN");
             assertThat(claimed.has("logged_in")).isFalse();
         }
-        boolean unknownHeader = header != null && !List.of("verified", "expired", "rejected", "unverified", "anonymous").contains(header);
+        boolean unknownHeader = header != null && !List.of("verified", "signed", "rejected", "unverified", "anonymous").contains(header);
         if (unknownHeader) {
             assertThat(fieldList(json.get("invalid_fields"))).containsExactly("identity_status");
             assertThat(json.get("invalid_values").get("identity_status").asText()).isEqualTo(header);

@@ -25,9 +25,9 @@ public class AuditLogService {
     private static final String FRONTEND_CLIENT_TYPE = "frontend";
     private static final String CLIENT_TYPE_CLAIMED = "client_type_claimed";
     private static final String VERIFIED = "verified";
-    private static final String EXPIRED = "expired";
+    private static final String SIGNED = "signed";
     private static final String UNVERIFIED = "unverified";
-    private static final Set<String> IDENTITY_STATUSES = Set.of(VERIFIED, EXPIRED, "rejected", UNVERIFIED, "anonymous");
+    private static final Set<String> IDENTITY_STATUSES = Set.of(VERIFIED, SIGNED, "rejected", UNVERIFIED, "anonymous");
 
     private final LoggingProperties config;
     private final JwtDecodeService jwtDecodeService;
@@ -89,7 +89,7 @@ public class AuditLogService {
     }
 
     /**
-     * Decides how much of the token to trust from the sender's verdict. {@code verified} and {@code expired} write the claims as user
+     * Decides how much of the token to trust from the sender's verdict. {@code verified} and {@code signed} write the claims as user
      * fields; {@code unverified} nests them under {@code claimed_identity} so they never look like a real identity; {@code rejected} and
      * {@code anonymous} skip decoding. With no verdict, frontend events count as {@code unverified} and other senders, which hold the
      * logging key, keep the claims as user fields with no {@code identity_status}. An unrecognised verdict counts as {@code unverified} and
@@ -108,7 +108,7 @@ public class AuditLogService {
             status = UNVERIFIED;
         }
 
-        boolean userFields = status == null || status.equals(VERIFIED) || status.equals(EXPIRED);
+        boolean userFields = status == null || status.equals(VERIFIED) || status.equals(SIGNED);
         boolean decode = userFields || status.equals(UNVERIFIED);
         Optional<Map<String, Object>> claims = decode ? jwtDecodeService.decodeClaims(authorizationHeader) : Optional.empty();
 
