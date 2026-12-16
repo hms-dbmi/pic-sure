@@ -1,0 +1,182 @@
+package edu.harvard.dbmi.avillach.secretscanning.psama;
+
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
+import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Found;
+import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Inactive;
+import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Owner;
+import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Revoked;
+import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Unknown;
+import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Stream;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.serverError;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
+
+/** The service's own client bean against a stubbed PSAMA, so the configured base URL, application token and timeouts are the real ones. */
+@SpringBootTest(properties = {"PSAMA_APPLICATION_TOKEN=" + PsamaClientTest.APPLICATION_TOKEN, "spring.http.client.read-timeout=300ms"})
+class PsamaClientTest {
+
+    static final String APPLICATION_TOKEN = "test-application-token";
+    private static final String TOKEN = "leaked-token-under-test";
+    private static final String TOKEN_ID = "synthetic-key-id";
+
+    /** Plain HTTP/2 is off because the JDK's HTTP client and WireMock disagree about the h2c upgrade. */
+    @RegisterExtension
+    static WireMockExtension psama =
+        WireMockExtension.newInstance().options(wireMockConfig().bindAddress("127.0.0.1").dynamicPort().http2PlainDisabled(true)).build();
+
+    @DynamicPropertySource
+    static void psamaUrl(DynamicPropertyRegistry registry) {
+        registry.add("secret-scanning.psama.base-url", () -> psama.baseUrl() + "/auth");
+    }
+
+    @Autowired
+    private PsamaClient client;
+
+    private static void psamaAnswers(String action, ResponseDefinitionBuilder response) {
+        psama.stubFor(post(urlEqualTo("/auth/leaked-tokens/api-key/" + action)).willReturn(response));
+    }
+
+    private static Named<Function<PsamaClient, PsamaResult>> lookup() {
+        return Named.of("lookup", client -> client.lookup("api-key", TOKEN));
+    }
+
+    private static Named<Function<PsamaClient, PsamaResult>> revoke() {
+        return Named.of("revoke", client -> client.revoke("api-key", TOKEN));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"lookup", "revoke"})
+    void postsTheTokenToTheTypesPathWithTheApplicationToken(String action) {
+        psamaAnswers(action, okJson("{\"status\":\"unknown\"}"));
+
+        if (action.equals("lookup")) {
+            client.lookup("api-key", TOKEN);
+        } else {
+            client.revoke("api-key", TOKEN);
+        }
+
+        psama.verify(
+            postRequestedFor(urlEqualTo("/auth/leaked-tokens/api-key/" + action))
+                .withHeader("Authorization", equalTo("Bearer " + APPLICATION_TOKEN)).withHeader("Content-Type", equalTo("application/json"))
+                .withRequestBody(equalToJson("{\"token\":\"" + TOKEN + "\"}"))
+        );
+    }
+
+    static Stream<Arguments> answers() {
+        String owner = "\"owner\":{\"name\":\"Synthetic Owner\",\"email\":\"owner@example.org\",\"connectionId\":\"fence\"}";
+        Owner fullOwner = new Owner(Optional.of("Synthetic Owner"), Optional.of("owner@example.org"), Optional.of("fence"));
+        String identity = "\"tokenId\":\"" + TOKEN_ID + "\",\"displayPrefix\":\"abcd1234\",";
+        return Stream.of(
+            Arguments.of(
+                lookup(), "{\"status\":\"found\"," + identity + owner + ",\"addedLater\":true}", new Found(TOKEN_ID, "abcd1234", fullOwner)
+            ), Arguments.of(lookup(), "{\"status\":\"inactive\"," + identity + owner + "}", new Inactive(TOKEN_ID, "abcd1234", fullOwner)),
+            Arguments.of(lookup(), "{\"status\":\"unknown\"}", new Unknown()),
+            Arguments.of(
+                revoke(),
+                "{\"status\":\"revoked\"," + identity + "\"owner\":{\"name\":\"Key Owner\",\"email\":\" \",\"connectionId\":null}}",
+                new Revoked(TOKEN_ID, "abcd1234", new Owner(Optional.of("Key Owner"), Optional.empty(), Optional.empty()))
+            ),
+            Arguments.of(
+                revoke(), "{\"status\":\"inactive\"," + identity + "\"owner\":{\"name\":\"\",\"email\":null,\"connectionId\":null}}",
+                new Inactive(TOKEN_ID, "abcd1234", new Owner(Optional.empty(), Optional.empty(), Optional.empty()))
+            ), Arguments.of(revoke(), "{\"status\":\"unknown\"}", new Unknown())
+        );
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("answers")
+    void eachStatusMapsToItsResult(Function<PsamaClient, PsamaResult> call, String body, PsamaResult expected) {
+        psamaAnswers("lookup", okJson(body));
+        psamaAnswers("revoke", okJson(body));
+
+        assertThat(call.apply(client)).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> failures() {
+        return Stream.of(
+            Arguments.of("500", lookup(), serverError()), Arguments.of("401", revoke(), aResponse().withStatus(401)),
+            Arguments.of("403", lookup(), aResponse().withStatus(403)), Arguments.of("400", revoke(), aResponse().withStatus(400)),
+            Arguments.of("slow response", lookup(), okJson("{\"status\":\"unknown\"}").withFixedDelay(1500)),
+            Arguments.of("unparseable JSON", revoke(), okJson("{\"status\":")),
+            Arguments.of("empty body", lookup(), aResponse().withStatus(200).withHeader("Content-Type", "application/json")),
+            Arguments.of("no status", revoke(), okJson("{}")),
+            Arguments.of(
+                "revoked from a lookup", lookup(), okJson("{\"status\":\"revoked\",\"tokenId\":\"t\",\"displayPrefix\":\"d\",\"owner\":{}}")
+            ),
+            Arguments.of(
+                "found from a revoke", revoke(), okJson("{\"status\":\"found\",\"tokenId\":\"t\",\"displayPrefix\":\"d\",\"owner\":{}}")
+            ), Arguments.of("found without a token id", lookup(), okJson("{\"status\":\"found\",\"displayPrefix\":\"d\",\"owner\":{}}"))
+        );
+    }
+
+    @ParameterizedTest(name = "{0} on {1}")
+    @MethodSource("failures")
+    void anAnswerThatIsNotAResultThrowsPsamaUnavailable(
+        String description, Function<PsamaClient, PsamaResult> call, ResponseDefinitionBuilder response
+    ) {
+        psamaAnswers("lookup", response);
+        psamaAnswers("revoke", response);
+
+        PsamaUnavailableException failure = catchThrowableOfType(PsamaUnavailableException.class, () -> call.apply(client));
+
+        assertThat(failure).isNotNull();
+        assertThat(stackTrace(failure)).doesNotContain(TOKEN, APPLICATION_TOKEN);
+    }
+
+    @Test
+    void aTypePsamaDoesNotRegisterIsNamedInTheFailure() {
+        psama.stubFor(
+            post(urlEqualTo("/auth/leaked-tokens/long-term-token/lookup")).willReturn(
+                aResponse().withStatus(404).withHeader("Content-Type", "application/json")
+                    .withBody("{\"message\":\"Unknown token type.\",\"content\":null}")
+            )
+        );
+
+        PsamaUnavailableException failure =
+            catchThrowableOfType(PsamaUnavailableException.class, () -> client.lookup("long-term-token", TOKEN));
+
+        assertThat(failure).hasMessageContaining("does not register the token type long-term-token")
+            .hasMessageNotContaining("Unknown token type.");
+    }
+
+    @Test
+    void aRejectedApplicationTokenIsNamedInTheFailure() {
+        psamaAnswers("revoke", aResponse().withStatus(401).withHeader("X-Application-Token-Rejected", "token_mismatch"));
+
+        PsamaUnavailableException failure = catchThrowableOfType(PsamaUnavailableException.class, () -> client.revoke("api-key", TOKEN));
+
+        assertThat(failure).hasMessageContaining("rejected the application token");
+    }
+
+    private static String stackTrace(Throwable throwable) {
+        StringWriter out = new StringWriter();
+        throwable.printStackTrace(new PrintWriter(out));
+        return out.toString();
+    }
+}
