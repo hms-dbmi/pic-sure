@@ -216,8 +216,8 @@ done.
 ## Runbook
 
 1. Read the alert: type, display prefix, deployment, action taken. The display prefix is PSAMA's own when the alert says so.
-   Otherwise ("Unknown", "Could not process") it is the service's display form; for an API key, PSAMA's display prefix is the
-   8 characters after `picsure_u_` or `picsure_p_` in it, so that is what to search for in PSAMA.
+   When it says "the service's display form; PSAMA gave none" (always for "Unknown" and "Could not process"), PSAMA's display
+   prefix for an API key is the 8 characters after `picsure_u_` or `picsure_p_` in it, so that is what to search for in PSAMA.
 2. "Revoked": contact the owner if the alert says the owner wasn't told. "Yes" means a message is being sent; if one failed, an
    ERROR line with the token's SHA-256 says so.
 3. "NOT revoked" (auto-revoke is off for the type): revoke it by hand.
