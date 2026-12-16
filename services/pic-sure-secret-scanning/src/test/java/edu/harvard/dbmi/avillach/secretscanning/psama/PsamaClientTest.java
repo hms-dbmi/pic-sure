@@ -9,13 +9,17 @@ import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Revoked;
 import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Unknown;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.logging.LogLevel;
+import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -37,13 +41,17 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
-/** The service's own client bean against a stubbed PSAMA, so the configured base URL, application token and timeouts are the real ones. */
-@SpringBootTest(properties = {"PSAMA_APPLICATION_TOKEN=" + PsamaClientTest.APPLICATION_TOKEN, "spring.http.client.read-timeout=300ms"})
+/**
+ * The service's own client bean, built from Boot's configured builder, against a stubbed PSAMA; the read timeout is shortened by property.
+ */
+@SpringBootTest(properties = {"PSAMA_APPLICATION_TOKEN=" + PsamaClientTest.APPLICATION_TOKEN, "spring.http.client.read-timeout=1s"})
+@ExtendWith(OutputCaptureExtension.class)
 class PsamaClientTest {
 
     static final String APPLICATION_TOKEN = "test-application-token";
     private static final String TOKEN = "leaked-token-under-test";
     private static final String TOKEN_ID = "synthetic-key-id";
+    private static final String BODY_MARKER = "bodyMarker";
 
     /** Plain HTTP/2 is off because the JDK's HTTP client and WireMock disagree about the h2c upgrade. */
     @RegisterExtension
@@ -70,16 +78,16 @@ class PsamaClientTest {
         return Named.of("revoke", client -> client.revoke("api-key", TOKEN));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"lookup", "revoke"})
-    void postsTheTokenToTheTypesPathWithTheApplicationToken(String action) {
+    static Stream<Arguments> actions() {
+        return Stream.of(Arguments.of(lookup(), "lookup"), Arguments.of(revoke(), "revoke"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("actions")
+    void postsTheTokenToTheTypesPathWithTheApplicationToken(Function<PsamaClient, PsamaResult> call, String action) {
         psamaAnswers(action, okJson("{\"status\":\"unknown\"}"));
 
-        if (action.equals("lookup")) {
-            client.lookup("api-key", TOKEN);
-        } else {
-            client.revoke("api-key", TOKEN);
-        }
+        call.apply(client);
 
         psama.verify(
             postRequestedFor(urlEqualTo("/auth/leaked-tokens/api-key/" + action))
@@ -120,10 +128,10 @@ class PsamaClientTest {
 
     static Stream<Arguments> failures() {
         return Stream.of(
-            Arguments.of("500", lookup(), serverError()), Arguments.of("401", revoke(), aResponse().withStatus(401)),
+            Arguments.of("500", lookup(), serverError().withBody(BODY_MARKER)), Arguments.of("401", revoke(), aResponse().withStatus(401)),
             Arguments.of("403", lookup(), aResponse().withStatus(403)), Arguments.of("400", revoke(), aResponse().withStatus(400)),
-            Arguments.of("slow response", lookup(), okJson("{\"status\":\"unknown\"}").withFixedDelay(1500)),
-            Arguments.of("unparseable JSON", revoke(), okJson("{\"status\":")),
+            Arguments.of("slow response", lookup(), okJson("{\"status\":\"unknown\"}").withFixedDelay(3000)),
+            Arguments.of("unparseable JSON", revoke(), okJson("{\"status\":" + BODY_MARKER + "}")),
             Arguments.of("empty body", lookup(), aResponse().withStatus(200).withHeader("Content-Type", "application/json")),
             Arguments.of("no status", revoke(), okJson("{}")),
             Arguments.of(
@@ -146,7 +154,7 @@ class PsamaClientTest {
         PsamaUnavailableException failure = catchThrowableOfType(PsamaUnavailableException.class, () -> call.apply(client));
 
         assertThat(failure).isNotNull();
-        assertThat(stackTrace(failure)).doesNotContain(TOKEN, APPLICATION_TOKEN);
+        assertThat(stackTrace(failure)).doesNotContain(TOKEN, APPLICATION_TOKEN, BODY_MARKER);
     }
 
     @Test
@@ -167,11 +175,25 @@ class PsamaClientTest {
 
     @Test
     void aRejectedApplicationTokenIsNamedInTheFailure() {
-        psamaAnswers("revoke", aResponse().withStatus(401).withHeader("X-Application-Token-Rejected", "token_mismatch"));
+        psamaAnswers("revoke", aResponse().withStatus(401));
 
         PsamaUnavailableException failure = catchThrowableOfType(PsamaUnavailableException.class, () -> client.revoke("api-key", TOKEN));
 
         assertThat(failure).hasMessageContaining("rejected the application token");
+    }
+
+    @Test
+    void springsDebugLoggingOfTheRequestDoesNotPrintTheToken(CapturedOutput output) {
+        LoggingSystem logging = LoggingSystem.get(getClass().getClassLoader());
+        psamaAnswers("lookup", okJson("{\"status\":\"unknown\"}"));
+        logging.setLogLevel("org.springframework.web.client", LogLevel.DEBUG);
+        try {
+            client.lookup("api-key", TOKEN);
+        } finally {
+            logging.setLogLevel("org.springframework.web.client", null);
+        }
+
+        assertThat(output).contains("Writing [").doesNotContain(TOKEN);
     }
 
     private static String stackTrace(Throwable throwable) {

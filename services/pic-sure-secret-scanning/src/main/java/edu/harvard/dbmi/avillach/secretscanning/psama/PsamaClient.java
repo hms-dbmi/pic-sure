@@ -34,7 +34,7 @@ public class PsamaClient {
     private final RestClient restClient;
 
     public PsamaClient(SecretScanningProperties properties, RestClient.Builder restClientBuilder) {
-        this.restClient = restClientBuilder.baseUrl(properties.psama().baseUrl().toString())
+        this.restClient = restClientBuilder.baseUrl(properties.psama().baseUrl())
             .defaultHeaders(headers -> headers.setBearerAuth(properties.psama().applicationToken())).build();
     }
 
@@ -66,39 +66,48 @@ public class PsamaClient {
             answer = restClient.post().uri("/leaked-tokens/{type}/{action}", psamaType, action).contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON).body(new TokenRequest(token)).retrieve()
                 .onStatus(status -> !status.is2xxSuccessful(), (request, response) -> {
-                    throw new PsamaUnavailableException(errorStatusMessage(psamaType, action, response.getStatusCode()));
+                    throw errorStatus(psamaType, action, response.getStatusCode());
                 }).body(Answer.class);
         } catch (ResourceAccessException e) {
             throw new PsamaUnavailableException("PSAMA could not be reached for " + psamaType + " " + action, e);
         } catch (RestClientException e) {
-            throw new PsamaUnavailableException(unreadable(psamaType, action), e);
+            throw unreadable(psamaType, action);
         }
-        if (answer == null || answer.status() == null || !"unknown".equals(answer.status()) && !answer.identifiesAToken()) {
-            throw new PsamaUnavailableException(unreadable(psamaType, action));
+        if (answer == null || answer.status() == null || (!"unknown".equals(answer.status()) && !answer.identifiesAToken())) {
+            throw unreadable(psamaType, action);
         }
         return answer;
     }
 
-    private static String errorStatusMessage(String psamaType, String action, HttpStatusCode status) {
+    private static PsamaUnavailableException errorStatus(String psamaType, String action, HttpStatusCode status) {
         String suffix = " (HTTP " + status.value() + " to " + psamaType + " " + action + ")";
         if (status.isSameCodeAs(HttpStatus.NOT_FOUND)) {
-            return "PSAMA does not register the token type " + psamaType + suffix;
+            return new PsamaUnavailableException(
+                "PSAMA does not register the token type " + psamaType + ", or secret-scanning.psama.base-url is wrong" + suffix
+            );
         }
         if (status.isSameCodeAs(HttpStatus.UNAUTHORIZED) || status.isSameCodeAs(HttpStatus.FORBIDDEN)) {
-            return "PSAMA rejected the application token" + suffix;
+            return new PsamaUnavailableException("PSAMA rejected the application token" + suffix);
         }
-        return "PSAMA answered with an error" + suffix;
+        return new PsamaUnavailableException("PSAMA answered with an error" + suffix);
     }
 
-    private static String unreadable(String psamaType, String action) {
-        return "PSAMA's answer to " + psamaType + " " + action + " could not be read";
+    /** Leaves out the parser's exception, whose message can quote the response body. */
+    private static PsamaUnavailableException unreadable(String psamaType, String action) {
+        return new PsamaUnavailableException("PSAMA's answer to " + psamaType + " " + action + " could not be read");
     }
 
     private static PsamaUnavailableException unexpectedStatus(String psamaType, String action) {
         return new PsamaUnavailableException("PSAMA answered " + psamaType + " " + action + " with a status " + action + " cannot return");
     }
 
+    /** Spring's RestClient logs the request body at DEBUG through {@code toString()}, so it must not print the token. */
     private record TokenRequest(String token) {
+
+        @Override
+        public String toString() {
+            return "TokenRequest[token=REDACTED]";
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
