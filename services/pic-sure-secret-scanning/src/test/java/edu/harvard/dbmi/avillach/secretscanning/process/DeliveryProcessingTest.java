@@ -103,7 +103,7 @@ class DeliveryProcessingTest {
             return new Verified();
         });
         when(psama.revoke("api-key", SyntheticTokens.USER_KEY)).thenAnswer(invocation -> {
-            MatchProcessorTest.awaitRelease(psamaMayAnswer);
+            psamaMayAnswer.await(1, TimeUnit.MINUTES);
             return REVOKED;
         });
 

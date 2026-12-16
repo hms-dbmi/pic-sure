@@ -30,7 +30,8 @@ public record Outcome(
     /**
      * What was done about a token: {@code NOT_OURS}, PSAMA was not asked; {@code REVOKED}, PSAMA revoked it; {@code NOT_REVOKED}, it still
      * works because auto-revoke is off for its type; {@code INACTIVE}, it was already revoked or has expired; {@code UNKNOWN}, this
-     * deployment's PSAMA never issued it; {@code FAILED}, PSAMA gave no usable answer.
+     * deployment's PSAMA never issued it; {@code FAILED}, it could not be processed, because PSAMA gave no usable answer or the service
+     * itself failed.
      */
     public enum Action {
         NOT_OURS, REVOKED, NOT_REVOKED, INACTIVE, UNKNOWN, FAILED

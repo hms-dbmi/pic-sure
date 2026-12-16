@@ -19,7 +19,7 @@ import edu.harvard.dbmi.avillach.secretscanning.web.MatchHandler;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.context.LifecycleProperties;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -58,19 +58,19 @@ class MatchProcessor implements MatchHandler {
 
     MatchProcessor(
         TokenTypeRegistry registry, PsamaClient psama, List<OutcomeListener> listeners, SecretScanningProperties properties,
-        @Value("${spring.lifecycle.timeout-per-shutdown-phase:30s}") Duration shutdownGrace, Clock clock
+        LifecycleProperties lifecycle, Clock clock
     ) {
         this.registry = registry;
         this.psama = psama;
         this.listeners = List.copyOf(listeners);
         this.responseDeadline = properties.responseDeadline();
-        this.shutdownGrace = shutdownGrace;
+        this.shutdownGrace = lifecycle.getTimeoutPerShutdownPhase();
         this.clock = clock;
     }
 
     /**
      * Answers 200 when every match was processed and none ended {@code FAILED}, 503 when one did, so that GitHub sends the delivery again,
-     * and 200 when the deadline passes first: what fails after that is only logged.
+     * and 200 when the deadline passes while matches are still being processed: what fails after that is only logged.
      */
     @Override
     public HttpStatus handle(String requestId, Instant arrivedAt, List<Match> matches) {

@@ -22,7 +22,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.autoconfigure.context.LifecycleProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.HttpStatus;
 
@@ -84,8 +84,15 @@ class MatchProcessorTest {
     private MatchProcessor processor(boolean autoRevokeByDefault, Duration shutdownGrace, OutcomeListener... listeners) {
         SecretScanningProperties properties = properties(autoRevokeByDefault);
         return new MatchProcessor(
-            new TokenTypeRegistry(properties), psama, List.of(listeners), properties, shutdownGrace, Clock.fixed(NOW, ZoneOffset.UTC)
+            new TokenTypeRegistry(properties), psama, List.of(listeners), properties, shutdownPhaseTimeout(shutdownGrace),
+            Clock.fixed(NOW, ZoneOffset.UTC)
         );
+    }
+
+    private static LifecycleProperties shutdownPhaseTimeout(Duration timeout) {
+        LifecycleProperties lifecycle = new LifecycleProperties();
+        lifecycle.setTimeoutPerShutdownPhase(timeout);
+        return lifecycle;
     }
 
     private MatchProcessor processor(boolean autoRevokeByDefault) {
@@ -101,7 +108,7 @@ class MatchProcessorTest {
     }
 
     /** Holds a stubbed PSAMA call until the test lets it go. The bound only keeps a broken build from hanging. */
-    static void awaitRelease(CountDownLatch release) throws InterruptedException {
+    private static void awaitRelease(CountDownLatch release) throws InterruptedException {
         release.await(1, TimeUnit.MINUTES);
     }
 
@@ -325,9 +332,7 @@ class MatchProcessorTest {
             return REVOKED;
         });
 
-        new ApplicationContextRunner()
-            .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
-            .withPropertyValues("spring.lifecycle.timeout-per-shutdown-phase=1h")
+        new ApplicationContextRunner().withBean(LifecycleProperties.class, () -> shutdownPhaseTimeout(GRACE))
             .withBean(SecretScanningProperties.class, () -> properties(true)).withBean(TokenTypeRegistry.class)
             .withBean(PsamaClient.class, () -> psama).withBean(Clock.class, () -> Clock.fixed(NOW, ZoneOffset.UTC))
             .withBean(OutcomeListener.class, () -> (requestId, outcome) -> outcomes.add(outcome))
