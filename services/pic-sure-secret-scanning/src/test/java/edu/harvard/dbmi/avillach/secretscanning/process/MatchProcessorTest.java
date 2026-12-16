@@ -78,7 +78,9 @@ class MatchProcessorTest {
             new TokenType("picsure_a_", "auth-token", Format.JWT, true, true), "introspection",
             new TokenType("picsure_i_", "introspection-token", Format.JWT, false, false)
         );
-        return new SecretScanningProperties(null, null, new AutoRevoke(autoRevokeByDefault), types, null, List.of(), null, false, DEADLINE);
+        return new SecretScanningProperties(
+            null, null, new AutoRevoke(autoRevokeByDefault), types, null, List.of(), null, false, DEADLINE, "", "", ""
+        );
     }
 
     private MatchProcessor processor(boolean autoRevokeByDefault, Duration shutdownGrace, OutcomeListener... listeners) {

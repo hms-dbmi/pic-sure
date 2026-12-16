@@ -29,7 +29,7 @@ public final class GitHubKeyServer {
     /** The key cache as the service builds it, pointed at this server, without a Spring context. */
     static GitHubSigningKeys signingKeys(WireMockExtension server, String token, Clock clock) {
         var gitHub = new SecretScanningProperties.GitHub(URI.create(server.url(KEYS_PATH)), token, KEY_CACHE_TTL);
-        var properties = new SecretScanningProperties(gitHub, null, null, Map.of(), null, List.of(), null, false, null);
+        var properties = new SecretScanningProperties(gitHub, null, null, Map.of(), null, List.of(), null, false, null, "", "", "");
         return new GitHubSigningKeys(properties, RestClient.builder(), clock);
     }
 }

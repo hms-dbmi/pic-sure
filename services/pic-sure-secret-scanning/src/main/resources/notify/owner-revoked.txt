@@ -1,0 +1,15 @@
+Subject: Your {deploymentName} token {displayPrefix} was reported by GitHub and has been revoked
+
+Hello,
+
+GitHub's secret scanning found one of your {deploymentName} tokens and reported it to us.
+
+Token: {displayPrefix}
+Found at: {url}
+GitHub source: {source}
+
+We have revoked the token, so it no longer works. Anything that uses it stops working until you replace it.
+
+To make a new one, sign in to {deploymentName} and create it where you created this one. Keep the new token out of code and files that you commit or share.
+
+If you have questions, contact {supportContact}.

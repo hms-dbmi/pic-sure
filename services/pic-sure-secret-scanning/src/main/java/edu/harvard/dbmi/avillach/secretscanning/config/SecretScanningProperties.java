@@ -25,8 +25,11 @@ import java.util.Map;
  * @param ownerEmail which owners of JWT-backed tokens may be emailed
  * @param alertRecipients addresses every alert goes to
  * @param notifiers email notifiers
- * @param requireNotifier whether startup fails when no email notifier is configured
+ * @param requireNotifier whether startup fails when no notifier other than the log notifier is configured
  * @param responseDeadline how long processing may run before GitHub is answered
+ * @param deploymentName the name alerts and owner emails give this deployment, blank for none
+ * @param runbookUrl the runbook link in every alert, blank for none
+ * @param supportContact who an owner email tells the owner to contact, blank for none
  */
 @Validated
 @ConfigurationProperties(prefix = "secret-scanning")
@@ -34,7 +37,8 @@ public record SecretScanningProperties(
     @Valid @NotNull GitHub github, @Valid @NotNull Psama psama, @Valid @NotNull AutoRevoke autoRevoke,
     @DefaultValue Map<String, @Valid @NotNull TokenType> types, @Valid @NotNull OwnerEmail ownerEmail,
     @DefaultValue List<@NotBlank @Email String> alertRecipients, @Valid @NotNull Notifiers notifiers, boolean requireNotifier,
-    @NotNull Duration responseDeadline
+    @NotNull Duration responseDeadline, @DefaultValue("") String deploymentName, @DefaultValue("") String runbookUrl,
+    @DefaultValue("") String supportContact
 ) {
 
     public SecretScanningProperties {

@@ -55,6 +55,22 @@ class SecretScanningPropertiesTest {
             assertThat(properties.notifiers().smtp().port()).isEqualTo(587);
             assertThat(properties.requireNotifier()).isFalse();
             assertThat(properties.responseDeadline()).isEqualTo(Duration.ofSeconds(10));
+            assertThat(properties.deploymentName()).isEmpty();
+            assertThat(properties.runbookUrl()).isEmpty();
+            assertThat(properties.supportContact()).isEmpty();
+        });
+    }
+
+    @Test
+    void messageSettingsBindFromTheEnvironment() {
+        runner.withPropertyValues(
+            "DEPLOYMENT_NAME=Test Deployment", "RUNBOOK_URL=https://runbook.example.org/secret-scanning", "SUPPORT_CONTACT=help@example.org"
+        ).run(context -> {
+            SecretScanningProperties properties = context.getBean(SecretScanningProperties.class);
+
+            assertThat(properties.deploymentName()).isEqualTo("Test Deployment");
+            assertThat(properties.runbookUrl()).isEqualTo("https://runbook.example.org/secret-scanning");
+            assertThat(properties.supportContact()).isEqualTo("help@example.org");
         });
     }
 

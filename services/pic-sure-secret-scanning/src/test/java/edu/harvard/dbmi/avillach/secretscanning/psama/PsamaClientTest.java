@@ -219,7 +219,7 @@ class PsamaClientTest {
         String description, String baseUrl, String applicationToken
     ) {
         var psamaSettings = new SecretScanningProperties.Psama(URI.create(baseUrl), applicationToken);
-        var properties = new SecretScanningProperties(null, psamaSettings, null, Map.of(), null, List.of(), null, false, null);
+        var properties = new SecretScanningProperties(null, psamaSettings, null, Map.of(), null, List.of(), null, false, null, "", "", "");
         PsamaClient unusable = new PsamaClient(properties, RestClient.builder());
 
         PsamaUnavailableException failure = catchThrowableOfType(PsamaUnavailableException.class, () -> unusable.lookup("api-key", TOKEN));
