@@ -12,13 +12,18 @@ import java.net.URI;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.core.env.StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
 
 /** Binds the shipped application.yml, with test overrides on top, the way the running service does. */
 class SecretScanningPropertiesTest {
 
+    /** Leaves out the OS environment, so a developer's exported settings can't change what the shipped defaults bind to. */
+    private static final ApplicationContextRunner WITHOUT_ENVIRONMENT = new ApplicationContextRunner()
+        .withInitializer(context -> context.getEnvironment().getPropertySources().remove(SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
+        .withInitializer(new ConfigDataApplicationContextInitializer()).withUserConfiguration(PropertiesConfig.class);
+
     private final ApplicationContextRunner runner =
-        new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
-            .withUserConfiguration(PropertiesConfig.class).withPropertyValues("PSAMA_APPLICATION_TOKEN=test-application-token");
+        WITHOUT_ENVIRONMENT.withPropertyValues("PSAMA_APPLICATION_TOKEN=test-application-token");
 
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(SecretScanningProperties.class)
@@ -82,11 +87,10 @@ class SecretScanningPropertiesTest {
 
     @Test
     void missingApplicationTokenFailsStartup() {
-        new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
-            .withUserConfiguration(PropertiesConfig.class).run(context -> {
-                assertThat(context).hasFailed();
-                assertThat(context.getStartupFailure()).hasStackTraceContaining("psama.applicationToken': rejected value []");
-            });
+        WITHOUT_ENVIRONMENT.run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasStackTraceContaining("psama.applicationToken': rejected value []");
+        });
     }
 
     @Test
