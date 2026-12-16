@@ -73,6 +73,13 @@ class WebhookSignatureTest {
             .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void aFormContentTypeDoesNotChangeTheBytesTheSignatureIsCheckedAgainst() throws Exception {
+        String body = "[{\"token\":\"leaked-token-one\",\"url\":\"https://github.com/example/repo/blob/main/a.txt?x=1&y=2\"}]";
+
+        mockMvc.perform(signed(utf8(body), body).contentType("application/x-www-form-urlencoded")).andExpect(status().isOk());
+    }
+
     @ParameterizedTest
     @MethodSource("headerNames")
     void signatureHeaderNamesAreReadInAnyCase(String identifierHeader, String signatureHeader) throws Exception {
