@@ -8,11 +8,14 @@ import edu.harvard.dbmi.avillach.secretscanning.github.SignatureVerification.Rea
 import edu.harvard.dbmi.avillach.secretscanning.github.SignatureVerification.Verified;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -22,6 +25,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -36,6 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** The endpoint's statuses and parsing, with the signature check stubbed. */
 @SpringBootTest(properties = "PSAMA_APPLICATION_TOKEN=test-application-token")
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class WebhookControllerTest {
 
     private static final String ONE_MATCH =
@@ -52,7 +57,7 @@ class WebhookControllerTest {
 
     @BeforeEach
     void handlerAccepts() {
-        when(matchHandler.handle(anyString(), any())).thenReturn(HttpStatus.OK);
+        when(matchHandler.handle(anyString(), any(), any())).thenReturn(HttpStatus.OK);
     }
 
     private void signatureIs(SignatureVerification verification) {
@@ -106,7 +111,7 @@ class WebhookControllerTest {
         deliver(ONE_MATCH).andExpect(status().isOk()).andExpect(content().bytes(new byte[0]));
 
         verify(matchHandler).handle(
-            anyString(),
+            anyString(), any(),
             eq(List.of(new Match("leaked-token-one", "https://github.com/example/repo/blob/main/a.txt", "content", "example_type")))
         );
     }
@@ -114,9 +119,20 @@ class WebhookControllerTest {
     @Test
     void theHandlersStatusIsTheAnswer() throws Exception {
         signatureIs(new Verified());
-        when(matchHandler.handle(anyString(), any())).thenReturn(HttpStatus.SERVICE_UNAVAILABLE);
+        when(matchHandler.handle(anyString(), any(), any())).thenReturn(HttpStatus.SERVICE_UNAVAILABLE);
 
         deliver(ONE_MATCH).andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void aHandlerThatThrowsIs503AndTheDeliveryIsStillLogged(CapturedOutput output) throws Exception {
+        signatureIs(new Verified());
+        when(matchHandler.handle(anyString(), any(), any())).thenThrow(new IllegalStateException("message quoting leaked-token-one"));
+
+        deliver(ONE_MATCH).andExpect(status().isServiceUnavailable());
+
+        assertThat(output.getOut()).contains("could not be handled: java.lang.IllegalStateException")
+            .contains("answered 503, handled: 1 matches, 0 skipped").doesNotContain("leaked-token-one");
     }
 
     @ParameterizedTest
@@ -149,7 +165,7 @@ class WebhookControllerTest {
         deliver(body).andExpect(status().isOk());
 
         verify(matchHandler).handle(
-            anyString(),
+            anyString(), any(),
             eq(
                 List.of(
                     new Match("no-url", null, null, null), new Match("empty-url", "", "content", null),

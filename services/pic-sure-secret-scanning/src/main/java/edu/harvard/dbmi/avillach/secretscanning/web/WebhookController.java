@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -30,16 +32,18 @@ public class WebhookController {
 
     private final GitHubSignatureVerifier verifier;
     private final MatchHandler matchHandler;
+    private final Clock clock;
 
-    WebhookController(GitHubSignatureVerifier verifier, MatchHandler matchHandler) {
+    WebhookController(GitHubSignatureVerifier verifier, MatchHandler matchHandler, Clock clock) {
         this.verifier = verifier;
         this.matchHandler = matchHandler;
+        this.clock = clock;
     }
 
     /**
      * Answers 401 for a bad or missing signature, 503 when GitHub's keys can't be consulted, 400 for a verified body that isn't a JSON
-     * array of objects, and otherwise the handler's status. The body is read from the servlet stream, because Spring rebuilds a
-     * form-encoded body from its parameters.
+     * array of objects, and otherwise the handler's status, or 503 when the handler throws. The body is read from the servlet stream,
+     * because Spring rebuilds a form-encoded body from its parameters.
      */
     @AuditEvent(type = "OTHER", action = "secret-scanning.webhook")
     @PostMapping("/")
@@ -47,18 +51,25 @@ public class WebhookController {
         HttpServletRequest request, @RequestHeader(name = "Github-Public-Key-Identifier", required = false) String keyIdentifier,
         @RequestHeader(name = "Github-Public-Key-Signature", required = false) String signature
     ) throws IOException {
+        Instant arrivedAt = clock.instant();
         String requestId = UUID.randomUUID().toString();
         byte[] rawBody = request.getInputStream().readAllBytes();
         return switch (verifier.verify(rawBody, keyIdentifier, signature)) {
             case Invalid invalid -> rejected(requestId, HttpStatus.UNAUTHORIZED, "invalid signature " + invalid.reason());
             case KeysUnavailable unavailable -> rejected(requestId, HttpStatus.SERVICE_UNAVAILABLE, "signing keys unavailable");
-            case Verified verified -> ParsedDelivery.parse(rawBody).map(parsed -> handled(requestId, parsed))
+            case Verified verified -> ParsedDelivery.parse(rawBody).map(parsed -> handled(requestId, arrivedAt, parsed))
                 .orElseGet(() -> rejected(requestId, HttpStatus.BAD_REQUEST, "signed body is not a JSON array of objects"));
         };
     }
 
-    private ResponseEntity<Void> handled(String requestId, ParsedDelivery parsed) {
-        HttpStatus status = matchHandler.handle(requestId, parsed.matches());
+    private ResponseEntity<Void> handled(String requestId, Instant arrivedAt, ParsedDelivery parsed) {
+        HttpStatus status;
+        try {
+            status = matchHandler.handle(requestId, arrivedAt, parsed.matches());
+        } catch (RuntimeException e) {
+            log.error("Secret scanning request {} could not be handled: {}", requestId, e.getClass().getName());
+            status = HttpStatus.SERVICE_UNAVAILABLE;
+        }
         log.atLevel(level(status)).log(
             "Secret scanning request {} answered {}, handled: {} matches, {} skipped", requestId, status.value(), parsed.matches().size(),
             parsed.skipped()
