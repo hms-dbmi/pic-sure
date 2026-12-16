@@ -24,12 +24,15 @@ import edu.harvard.hms.dbmi.avillach.operations.query.Query;
 import edu.harvard.hms.dbmi.avillach.operations.query.QueryPersistenceService;
 
 /**
- * Files a caller's named datasets under the general query of their stored query, when the caller reads them.
+ * Points a user's named datasets at the general query that holds the user's saved variants of the dataset's query, when the user reads
+ * them.
  *
- * <p>A dataset saved before query rows had owners points at a row with no owner. Such a row is under no general query, so the dataset lists
- * no variants. The id of a general query is derived from the owner's UUID, and a dataset stores its user only as an email, so nothing but a
- * request of that user can supply the UUID. {@link NamedDatasetService} therefore calls this class from its two reads, and from nowhere
- * else, with the UUID the gateway sent for the caller.
+ * <p>{@link NamedDatasetService} calls this class from its two reads, listing the user's datasets and getting one, and from nowhere else,
+ * after the read-only transaction has ended. A dataset saved before query rows had owners points at a row with no owner, so it is under no
+ * general query and lists no variants. A general query id is derived from the owner's UUID, and a dataset stores only an email, so only a
+ * request from that user, with the UUID the gateway sent, can fill it in. The class reads the dataset, its query row and the stored query,
+ * and writes only the dataset's {@code query_to_variant_uuid}, plus a {@code query_to_variant} row when that general query is not stored
+ * yet.
  *
  * <p><b>What the step writes.</b> The {@code query_to_variant_uuid} column of a dataset, and a {@code query_to_variant} row when the one it
  * needs is not stored yet. It never inserts or changes a {@code query} row and never writes the {@code queryId} of a dataset, so the id a
