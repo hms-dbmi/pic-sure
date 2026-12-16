@@ -14,10 +14,10 @@ GitHub ──POST /picsure/secret-scanning──▶ ALB ─▶ httpd ─▶ gate
                                                          ▼
                                            pic-sure-secret-scanning:8080  POST /
                      1 verify the ECDSA signature on the raw body (GitHub's keys, cached) ──▶ 401/503 on failure
-                     2 classify each match by prefix against the token-type table
+                     2 classify each match against the token-type table: prefix, then the type's format
                      3 POST {PSAMA_URL}/leaked-tokens/{type}/revoke (or /lookup when auto-revoke is off)
-                     4 answer GitHub (empty body); emails go out afterwards on other threads
-                     5 notify: alert recipients always, the owner when the policy allows
+                     4 notify on other threads, never delaying or changing the answer: alert recipients, the owner when allowed
+                     5 answer GitHub (empty body)
 ```
 
 Nothing reads the body before the signature checks out. The gateway forwards only the exact public `POST /secret-scanning` to the
@@ -122,14 +122,15 @@ Each match ends in one outcome:
 | `REVOKED` | PSAMA revoked an active token | "Leaked token revoked" | when allowed |
 | `NOT_REVOKED` | Auto-revoke is off and PSAMA found an active token | "NOT revoked, revoke it manually" | no |
 | `INACTIVE` | Already revoked or expired, including GitHub's repeats | nobody | no |
-| `UNKNOWN` | Our prefix, but PSAMA doesn't know the token | "Unknown leaked token" | no |
+| `UNKNOWN` | One of our types, but PSAMA doesn't know the token | "Unknown leaked token" | no |
 | `FAILED` | PSAMA unreachable, answering an error (401, 403, 404, 5xx) or an unreadable body | "Could not process" | no |
-| `NOT_OURS` | No prefix of ours | nobody | no |
+| `NOT_OURS` | No prefix of ours, or our prefix with the wrong shape (an API key failing its length or checksum, a malformed JWT); PSAMA isn't asked | nobody | no |
 
-Alerts are never de-duplicated: each `UNKNOWN` or `FAILED` token is one email on every delivery, GitHub's retries included. The owner
-is told only about a revoked token, when the type allows it and PSAMA gave an email address; for a JWT type the owner's connection
-must also be in `OWNER_EMAIL_CONNECTIONS`. Every alert says whether the owner was told, and why not. Each notifier gets three
-attempts per message, 2 seconds apart.
+Alerts are never de-duplicated: each `NOT_REVOKED`, `UNKNOWN` or `FAILED` token is one email on every delivery, GitHub's retries
+included. The owner is told only about a revoked token, when the type allows it and PSAMA gave an email address; for a JWT type the
+owner's connection must also be in `OWNER_EMAIL_CONNECTIONS`. Every alert says whether the owner is being told, and why not; "yes"
+is the decision, not a delivery receipt. Each notifier gets three attempts per message, 2 seconds apart, and a message that fails
+all three is logged at ERROR with the token's SHA-256.
 
 ## Logging
 
@@ -138,12 +139,14 @@ Logs are JSON lines on stdout. They may carry:
 - the per-request id, the status, and the counts of matches and skipped elements;
 - for each token, the action, our type name, its SHA-256 and its display form (our prefix plus 8 characters; for a token that isn't
   ours, at most its first 12 characters and never more than half of it);
-- the type of an exception, without its message.
+- the type of an exception, without its message, except the service's own PSAMA failures, whose message names the cause (for
+  example PSAMA unreachable, the application token rejected, or a token type PSAMA doesn't register).
 
 They never carry the full token, the `url`, `source` or `type` GitHub sent, the owner's name or address, an email's subject or body,
-PSAMA's answers or the application token. Under GitHub's partner agreement (§7.1) the URL, source and type must be deleted within 30
-days, and logs go to Splunk and are kept for longer, so those appear only in alert emails. The token is a credential; the SHA-256
-is the form GitHub accepts for false-positive reports.
+PSAMA's answers or the application token. Under GitHub's partner agreement (§7.1) GitHub's URL, source and type must be deleted
+within 30 days, and logs go to Splunk and are kept for longer. GitHub's type is discarded; the URL and source appear only in emails,
+both the alerts and the owner's message. The token is a credential; the SHA-256 is the form GitHub accepts for false-positive
+reports.
 
 ## Sending a test delivery
 
@@ -162,22 +165,27 @@ KEYS_PORT=8000
 openssl ecparam -name prime256v1 -genkey -noout -out test-key.pem
 openssl ec -in test-key.pem -pubout -out test-key.pub.pem
 
-# The key list, in the format of GitHub's key endpoint, served on KEYS_PORT.
-python3 -c 'import json; print(json.dumps({"public_keys": [{"key_identifier": "local-test-key", "key": open("test-key.pub.pem").read(), "is_current": True}]}))' > keys.json
-python3 -m http.server "$KEYS_PORT" --bind 127.0.0.1 &
+# The key list, in the format of GitHub's key endpoint, served on KEYS_PORT from a directory that holds nothing else.
+mkdir keys
+python3 -c 'import json; print(json.dumps({"public_keys": [{"key_identifier": "local-test-key", "key": open("test-key.pub.pem").read(), "is_current": True}]}))' > keys/keys.json
+python3 -m http.server "$KEYS_PORT" --bind 127.0.0.1 --directory keys &
+KEYS_PID=$!
 ```
 
 Start the service against that key server, with Java 25 and the module built (`mvn -pl services/pic-sure-secret-scanning -am
 package -DskipTests` in `$REPO`):
 
 ```bash
-PORT=$PORT PSAMA_APPLICATION_TOKEN=test-application-token \
+PORT=$PORT PSAMA_APPLICATION_TOKEN=test-application-token GITHUB_TOKEN= \
   java -Dsecret-scanning.github.keys-url=http://127.0.0.1:$KEYS_PORT/keys.json \
   -jar "$REPO"/services/pic-sure-secret-scanning/target/pic-sure-secret-scanning-*.jar &
+SERVICE_PID=$!
 ```
 
-On a test stack, set `JAVA_OPTS=-Dsecret-scanning.github.keys-url=<URL of keys.json>` in the service's environment instead, with
-the key list served somewhere the container can reach.
+`GITHUB_TOKEN` is cleared because the service sends it to whatever `keys-url` names. On a test stack, set
+`JAVA_OPTS=-Dsecret-scanning.github.keys-url=<URL of keys.json>` and a blank `GITHUB_TOKEN` in the service's environment instead,
+serve only the `keys` directory somewhere the container can reach, and post to the stack's public
+`https://<host>/picsure/secret-scanning` (the container publishes no port).
 
 Sign a delivery and post it. The token is a made-up word, so the service needs no PSAMA and sends no email for it:
 
@@ -194,13 +202,16 @@ curl -i "http://127.0.0.1:$PORT/" \
 Expect `HTTP/1.1 200` with an empty body, and a log line `Secret scanning request <id> answered 200, handled: 1 matches, 0
 skipped`. Change one byte of `delivery.json` after signing and the answer is 401.
 
-To test revoking and email on a test stack, replace the token with a throwaway API key minted on that stack: it is revoked, and the
-alert recipients and the key's owner are emailed. Stop the key server and the service (`kill %1 %2`) when you're done.
+To test revoking and email on a test stack, replace the token with a throwaway API key minted on that stack, with an email address:
+it is revoked, and the alert recipients and the key's owner are emailed. A made-up value with our prefix doesn't work, because it
+fails the API key checksum and ends `NOT_OURS`. Stop the key server and the service (`kill $KEYS_PID $SERVICE_PID`) when you're
+done.
 
 ## Runbook
 
 1. Read the alert: type, display prefix, deployment, action taken.
-2. "Revoked": contact the owner if the alert says the owner wasn't told.
+2. "Revoked": contact the owner if the alert says the owner wasn't told. "Yes" means a message is being sent; if one failed, an
+   ERROR line with the token's SHA-256 says so.
 3. "NOT revoked" (auto-revoke is off for the type): revoke it by hand.
    - API key: Admin → API keys → revoke by display prefix, or `PUT /auth/apiKey/{uuid}/revoke`.
    - Long-term token: ask the user to refresh it, or clear it from the admin side.
@@ -208,8 +219,12 @@ alert recipients and the key's owner are emailed. Stop the key server and the se
 4. "Unknown": the token may belong to AIM-AHEAD, a dev or stage stack, or another institution's install. Check ours by display
    prefix. Don't pass GitHub's match data (the token, URL, source or type) to another organisation.
 5. "Could not process": check that PSAMA is up, that `PSAMA_APPLICATION_TOKEN` is the registered application's current token, and
-   whether PSAMA supports the token's type. GitHub keeps retrying, and each retry alerts again, until it succeeds.
+   whether PSAMA supports the token's type; the service's WARN line for the token names the cause. GitHub retries a 503 (how often
+   and for how long isn't documented), and each retry alerts again. A failure after the response deadline was answered 200 and is not
+   retried. Either way, once PSAMA works, check the token and revoke it by hand if it's still active.
 6. False positive: report it to GitHub with the token's SHA-256.
+7. Exposure of GitHub's match data (an alert mailbox or a log reached by someone who shouldn't have it): the partner agreement (§6.4)
+   requires telling GitHub within 72 hours.
 
 ## Building and testing
 

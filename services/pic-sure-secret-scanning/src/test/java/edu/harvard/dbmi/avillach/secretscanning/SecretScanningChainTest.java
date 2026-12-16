@@ -41,6 +41,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
@@ -119,8 +120,9 @@ class SecretScanningChainTest {
 
     @AfterEach
     void theLogsCarryNoTokenAndNothingGitHubSent(CapturedOutput output) {
-        assertThat(output.getAll()).doesNotContain(SyntheticTokens.USER_KEY).doesNotContain("github.com/example")
-            .doesNotContain("gist_comment").doesNotContain("example_secret_type").doesNotContain(OWNER_EMAIL);
+        assertThat(output.getAll()).contains("Secret scanning request").doesNotContain(SyntheticTokens.USER_KEY)
+            .doesNotContain("github.com/example").doesNotContain("gist_comment").doesNotContain("example_secret_type")
+            .doesNotContain(OWNER_EMAIL);
     }
 
     private static byte[] delivery(String token) {
@@ -166,7 +168,7 @@ class SecretScanningChainTest {
     }
 
     @Test
-    void theSameDeliveryAgainFindsTheKeyInactiveAndTellsNobody() throws Exception {
+    void theSameDeliveryAgainFindsTheKeyInactiveAndTellsNobody(CapturedOutput output) throws Exception {
         psamaRevokeAnswers(STARTED, okJson(REVOKED), "revoked");
         psamaRevokeAnswers("revoked", okJson(INACTIVE), "revoked");
         byte[] body = delivery(SyntheticTokens.USER_KEY);
@@ -176,6 +178,8 @@ class SecretScanningChainTest {
         HttpResponse<String> again = deliver(body);
 
         assertThat(again.statusCode()).isEqualTo(200);
+        psama.verify(2, postRequestedFor(urlEqualTo(REVOKE_PATH)));
+        assertThat(output.getOut()).contains("outcome INACTIVE");
         assertThat(notifier.sent).hasSize(2);
     }
 

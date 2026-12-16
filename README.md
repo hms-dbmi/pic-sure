@@ -45,7 +45,7 @@ WildFly modules have since been removed; every remaining service is part of this
 | services/pic-sure-logging | reactor | 25 (Spring Boot) | PIC-SURE Logging Build and Deploy / PIC-SURE Logging Build | done |
 | services/picsure-dictionary | reactor | 25 | PIC-SURE Dictionary API Build and Deploy (+3 DB jobs) / PIC-SURE Dictionary Build | done |
 | services/pic-sure-visualization-service | reactor | 25 | PIC-SURE Visualization Build and Deploy / PIC-SURE Visualization Build | done |
-| services/pic-sure-secret-scanning | reactor | 25 (Spring Boot) | — | new |
+| services/pic-sure-secret-scanning | reactor | 25 (Spring Boot) | — | n/a (new) |
 
 Standalone shared-library release jobs are retired: every service resolves the `3.0.0`
 modules from this reactor. Previously published `1.x` artifacts remain immutable for
