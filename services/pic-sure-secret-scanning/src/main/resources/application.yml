@@ -42,3 +42,6 @@ secret-scanning:
       from: "${SMTP_FROM:}"
   require-notifier: "${REQUIRE_NOTIFIER:false}"
   response-deadline: 10s
+  deployment-name: "${DEPLOYMENT_NAME:}"
+  runbook-url: "${RUNBOOK_URL:}"
+  support-contact: "${SUPPORT_CONTACT:}"
