@@ -1,6 +1,6 @@
 Subject: [{deploymentName}] Leaked token revoked: {typeName} {displayPrefix}
 
-GitHub secret scanning found a token from this deployment in public content. It has been revoked.
+GitHub secret scanning reported a token from this deployment. It has been revoked.
 
 Action taken: revoked
 

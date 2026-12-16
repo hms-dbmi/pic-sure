@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 @Component
 class NotificationDispatcher implements OutcomeListener {
 
-    static final int ATTEMPTS = 3;
+    private static final int ATTEMPTS = 3;
     private static final Duration BACKOFF = Duration.ofSeconds(2);
     private static final Logger log = LoggerFactory.getLogger(NotificationDispatcher.class);
 

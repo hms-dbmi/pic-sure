@@ -1,8 +1,8 @@
-Subject: Your {deploymentName} token {displayPrefix} was found in public and has been revoked
+Subject: Your {deploymentName} token {displayPrefix} was reported by GitHub and has been revoked
 
 Hello,
 
-GitHub found one of your {deploymentName} tokens in public content and reported it to us.
+GitHub's secret scanning found one of your {deploymentName} tokens and reported it to us.
 
 Token: {displayPrefix}
 Found at: {url}

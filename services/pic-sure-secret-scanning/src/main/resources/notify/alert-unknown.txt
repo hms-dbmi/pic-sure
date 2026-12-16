@@ -1,6 +1,6 @@
 Subject: [{deploymentName}] Unknown leaked token: {typeName} {displayPrefix}
 
-GitHub secret scanning found a token with one of our prefixes in public content, but it is not one of this deployment's tokens. It may belong to another PIC-SURE deployment. Nothing was revoked.
+GitHub secret scanning reported a token with one of our prefixes, but it is not one of this deployment's tokens. It may belong to another PIC-SURE deployment. Nothing was revoked.
 
 Action taken: none, PSAMA does not know the token
 

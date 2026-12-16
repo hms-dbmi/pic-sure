@@ -1,6 +1,6 @@
 Subject: [{deploymentName}] Leaked token NOT revoked, revoke it manually: {typeName} {displayPrefix}
 
-GitHub secret scanning found a token from this deployment in public content. Auto-revoke is off for its type, so it still works. Revoke it manually.
+GitHub secret scanning reported a token from this deployment. Auto-revoke is off for its type, so it still works. Revoke it manually.
 
 Action taken: looked up, not revoked
 

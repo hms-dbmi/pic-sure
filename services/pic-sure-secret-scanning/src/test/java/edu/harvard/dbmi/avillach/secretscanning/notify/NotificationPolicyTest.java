@@ -38,6 +38,8 @@ class NotificationPolicyTest {
     private static final Owner KEY_OWNER_WITHOUT_EMAIL = new Owner(Optional.of("Synthetic Owner"), Optional.empty(), Optional.empty());
     private static final Owner FENCE_USER = new Owner(Optional.of("Synthetic Owner"), Optional.of(OWNER_EMAIL), Optional.of("fence"));
     private static final Owner RAS_USER = new Owner(Optional.of("Synthetic Owner"), Optional.of(OWNER_EMAIL), Optional.of("ras"));
+    private static final Owner USER_WITHOUT_CONNECTION =
+        new Owner(Optional.of("Synthetic Owner"), Optional.of(OWNER_EMAIL), Optional.empty());
 
     private static final SecretScanningProperties PROPERTIES = new SecretScanningProperties(
         null, null, new AutoRevoke(true),
@@ -93,10 +95,11 @@ class NotificationPolicyTest {
 
     static Stream<Arguments> ownerRule() {
         return Stream.of(
-            arguments(API_KEY, KEY_OWNER, "yes"),
+            arguments(API_KEY, KEY_OWNER, "yes, a separate message is being sent to the owner"),
             arguments(API_KEY, KEY_OWNER_WITHOUT_EMAIL, "no: PSAMA has no email address for the owner"),
-            arguments(LONG_TERM, FENCE_USER, "yes"),
+            arguments(LONG_TERM, FENCE_USER, "yes, a separate message is being sent to the owner"),
             arguments(LONG_TERM, RAS_USER, "no: the owner's connection ras is not in owner-email.connections"),
+            arguments(LONG_TERM, USER_WITHOUT_CONNECTION, "no: PSAMA has no connection for the owner"),
             arguments(INTROSPECTION, FENCE_USER, "no: notify-owner is off for the introspection type")
         );
     }
@@ -106,8 +109,8 @@ class NotificationPolicyTest {
     void ownerRule(String token, Owner owner, String ownerTold) {
         List<Notification> notifications = policy.notificationsFor(outcome(token, Action.REVOKED, owner));
 
-        assertThat(notifications.getFirst().body()).contains("Owner told: " + ownerTold + "\n");
-        if (ownerTold.equals("yes")) {
+        assertThat(notifications.getFirst().body()).contains("Owner told: " + ownerTold);
+        if (ownerTold.startsWith("yes")) {
             assertThat(notifications).hasSize(2);
             assertThat(notifications.get(1).recipients()).containsExactly(OWNER_EMAIL);
         } else {
@@ -166,5 +169,32 @@ class NotificationPolicyTest {
 
         assertThat(owner.subject() + owner.body()).contains(outcome.token().display(), URL, "help@example.org")
             .doesNotContain(API_KEY, outcome.token().sha256(), ALERT_RECIPIENT);
+    }
+
+    @Test
+    void aCopyOfTheTokenInGitHubsUrlOrSourceIsReplacedByItsDisplayForm() {
+        LeakedToken token = token(API_KEY);
+        Outcome outcome = new Outcome(
+            token, Action.NOT_REVOKED, Optional.of(KEY_OWNER), Optional.of("3tr27SAb"), Optional.of(URL + "/" + API_KEY),
+            Optional.of("commit " + API_KEY)
+        );
+
+        String body = policy.notificationsFor(outcome).getFirst().body();
+
+        assertThat(body).contains("Found at: " + URL + "/" + token.display() + "\n", "GitHub source: commit " + token.display() + "\n")
+            .doesNotContain(API_KEY);
+    }
+
+    @Test
+    void blankSettingsReadAsMissing() {
+        var blank = new SecretScanningProperties(
+            null, null, new AutoRevoke(true), PROPERTIES.types(), PROPERTIES.ownerEmail(), List.of(), null, false, null, "", " ", ""
+        );
+        List<Notification> notifications = new NotificationPolicy(blank).notificationsFor(outcome(API_KEY, Action.REVOKED, KEY_OWNER));
+
+        assertThat(notifications.getFirst().subject()).startsWith("[PIC-SURE] Leaked token revoked");
+        assertThat(notifications.getFirst().body()).contains("Deployment: PIC-SURE\n", "Runbook: not configured");
+        assertThat(notifications.get(1).subject()).startsWith("Your PIC-SURE token");
+        assertThat(notifications.get(1).body()).contains("contact the team that runs PIC-SURE.");
     }
 }

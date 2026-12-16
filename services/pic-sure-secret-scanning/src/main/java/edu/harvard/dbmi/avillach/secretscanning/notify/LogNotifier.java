@@ -16,7 +16,7 @@ public class LogNotifier implements Notifier {
     @Override
     public void send(Notification notification) {
         log.info(
-            "Secret scanning notification to {}: action {}, token {}, sha256 {}, {} recipients", notification.audience(),
+            "Secret scanning notification to {}: action {}, token {}, sha256 {}, recipients {}", notification.audience(),
             notification.action(), notification.tokenDisplay(), notification.sha256(), notification.recipients().size()
         );
     }

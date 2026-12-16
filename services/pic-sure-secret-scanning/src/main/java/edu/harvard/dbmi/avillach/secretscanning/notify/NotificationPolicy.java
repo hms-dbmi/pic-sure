@@ -9,6 +9,7 @@ import edu.harvard.dbmi.avillach.secretscanning.tokens.Classification.Recognised
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,7 +30,6 @@ public class NotificationPolicy {
     );
     static final Set<String> OWNER_VALUES = Set.of("deploymentName", "displayPrefix", "url", "source", "supportContact");
 
-    private static final String NOT_CONFIGURED = "not configured";
     private static final String NOT_KNOWN = "not known";
     private static final String NOT_GIVEN = "not given by GitHub";
 
@@ -91,22 +91,46 @@ public class NotificationPolicy {
 
     private Map<String, String> alertValues(Outcome outcome, OwnerDecision decision) {
         Optional<Owner> owner = outcome.owner();
-        return Map.ofEntries(
-            Map.entry("deploymentName",orElse(properties.deploymentName(),NOT_CONFIGURED)),Map.entry("typeName",outcome.typeName().orElse(NOT_KNOWN)),Map.entry("displayPrefix",outcome.psamaDisplayPrefix().orElse(outcome.token().display())),Map.entry("displayPrefixSource",outcome.psamaDisplayPrefix().isPresent()?"PSAMA's display prefix":"the service's display form; PSAMA gave none"),Map.entry("sha256",outcome.token().sha256()),Map.entry("url",outcome.url().orElse(NOT_GIVEN)),Map.entry("source",outcome.source().orElse(NOT_GIVEN)),Map.entry("ownerName",owner.flatMap(Owner::name).orElse(NOT_KNOWN)),Map.entry("ownerEmail",owner.flatMap(Owner::email).orElse(NOT_KNOWN)),
-                Map.entry("ownerConnection", owner.flatMap(Owner::connectionId).orElse(NOT_KNOWN)),
-                Map.entry("ownerTold", switch (decision) {
-                    case Told told -> "yes";
-                    case NotTold(String reason) -> reason;
-                }), Map.entry("runbookUrl", orElse(properties.runbookUrl(), NOT_CONFIGURED))
+        Optional<String> psamaDisplayPrefix = outcome.psamaDisplayPrefix().filter(prefix -> !prefix.isBlank());
+        String ownerTold = switch (decision) {
+            case Told told -> "yes, a separate message is being sent to the owner; a failed send is logged with this SHA-256";
+            case NotTold(String reason) -> reason;
+        };
+        Map<String, String> values = new HashMap<>();
+        values.put("deploymentName", deploymentName());
+        values.put("typeName", outcome.typeName().orElse(NOT_KNOWN));
+        values.put("displayPrefix", psamaDisplayPrefix.orElse(outcome.token().display()));
+        values.put(
+            "displayPrefixSource", psamaDisplayPrefix.isPresent() ? "PSAMA's display prefix" : "the service's display form; PSAMA gave none"
         );
+        values.put("sha256", outcome.token().sha256());
+        values.put("url", fromGitHub(outcome, outcome.url()));
+        values.put("source", fromGitHub(outcome, outcome.source()));
+        values.put("ownerName", owner.flatMap(Owner::name).orElse(NOT_KNOWN));
+        values.put("ownerEmail", owner.flatMap(Owner::email).orElse(NOT_KNOWN));
+        values.put("ownerConnection", owner.flatMap(Owner::connectionId).orElse(NOT_KNOWN));
+        values.put("ownerTold", ownerTold);
+        values.put("runbookUrl", orElse(properties.runbookUrl(), "not configured"));
+        return values;
     }
 
     private Map<String, String> ownerValues(Outcome outcome) {
-        return Map.of(
-            "deploymentName", orElse(properties.deploymentName(), "PIC-SURE"), "displayPrefix", outcome.token().display(), "url",
-            outcome.url().orElse(NOT_GIVEN), "source", outcome.source().orElse(NOT_GIVEN), "supportContact",
-            orElse(properties.supportContact(), "the team that runs " + orElse(properties.deploymentName(), "PIC-SURE"))
-        );
+        Map<String, String> values = new HashMap<>();
+        values.put("deploymentName", deploymentName());
+        values.put("displayPrefix", outcome.token().display());
+        values.put("url", fromGitHub(outcome, outcome.url()));
+        values.put("source", fromGitHub(outcome, outcome.source()));
+        values.put("supportContact", orElse(properties.supportContact(), "the team that runs " + deploymentName()));
+        return values;
+    }
+
+    private String deploymentName() {
+        return orElse(properties.deploymentName(), "PIC-SURE");
+    }
+
+    /** GitHub's URL or source, with any copy of the token in it replaced by the token's display form. */
+    private static String fromGitHub(Outcome outcome, Optional<String> value) {
+        return value.map(text -> text.replace(outcome.token().value(), outcome.token().display())).orElse(NOT_GIVEN);
     }
 
     private static String orElse(String setting, String fallback) {

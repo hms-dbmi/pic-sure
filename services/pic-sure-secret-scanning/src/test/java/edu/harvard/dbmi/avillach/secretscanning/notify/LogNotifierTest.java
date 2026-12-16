@@ -43,7 +43,7 @@ class LogNotifierTest {
 
         assertThat(output.getOut()).contains(
             "Secret scanning notification to ALERT: action REVOKED, token " + token.display() + ", sha256 " + token.sha256()
-                + ", 1 recipients",
+                + ", recipients 1",
             "Secret scanning notification to OWNER: action REVOKED, token " + token.display()
         ).doesNotContain(URL, "gist_comment", "Synthetic Owner", "@example.org", "Test Deployment", SyntheticTokens.USER_KEY);
     }
