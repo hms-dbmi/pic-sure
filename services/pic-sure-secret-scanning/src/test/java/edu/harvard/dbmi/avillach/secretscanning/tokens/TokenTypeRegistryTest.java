@@ -65,12 +65,13 @@ class TokenTypeRegistryTest {
             .isEqualTo(new Recognised("api-key-user", "picsure_u_", Format.API_KEY_CHECKSUM, "api-key", true, true));
     }
 
+    /** The last value has the right checksum for its non-base62 body, from PSAMA's {@code ApiKeyServiceTest}. */
     @ParameterizedTest
     @ValueSource(
         strings = {"picsure_u_3tr27SAbQx9LmN0pVwYzX2345abcdeFGHIJklmnoPQR339Uju",
             "picsure_u_3tr27SAbQx9LmN0pVwYz12345abcdeFGHIJklmnoPQR339Uj", "picsure_u_3tr27SAbQx9LmN0pVwYz12345abcdeFGHIJklmnoPQR339Uju0",
             "picsure_u_3tr27SAbQx9LmN0pVwYz-2345abcdeFGHIJklmnoPQR339Uju", "picsure_p_3tr27SAbQx9LmN0pVwYz12345abcdeFGHIJklmnoPQR339Uju",
-            "picsure_u_"}
+            "picsure_u_", "picsure_u_!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!2GIGVO"}
     )
     void apiKeyWithAChangedCharacterWrongLengthOrNonBase62CharacterIsNotOurs(String token) {
         assertThat(REGISTRY.classify(token)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
