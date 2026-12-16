@@ -21,26 +21,21 @@ import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class GitHubSignatureVerifierTest {
 
-    private static final String KEYS_PATH = "/meta/public_keys/secret_scanning";
     private static final GitHubSampleRequest SAMPLE = GitHubSampleRequest.load();
 
-    /** Plain HTTP/2 is off because the JDK's HTTP client and WireMock disagree about the h2c upgrade. */
     @RegisterExtension
-    static WireMockExtension github =
-        WireMockExtension.newInstance().options(wireMockConfig().bindAddress("127.0.0.1").dynamicPort().http2PlainDisabled(true)).build();
+    static WireMockExtension github = GitHubKeyServer.wireMock();
 
-    private final GitHubSignatureVerifier verifier = new GitHubSignatureVerifier(
-        GitHubSigningKeysTest.signingKeys(github.url(KEYS_PATH), "", new MutableClock(Instant.parse("2026-12-15T12:00:00Z")))
-    );
+    private final GitHubSignatureVerifier verifier =
+        new GitHubSignatureVerifier(GitHubKeyServer.signingKeys(github, "", new MutableClock(Instant.parse("2026-12-15T12:00:00Z"))));
 
     private static void gitHubPublishes(String keyList) {
-        github.stubFor(get(urlEqualTo(KEYS_PATH)).willReturn(okJson(keyList)));
+        github.stubFor(get(urlEqualTo(GitHubKeyServer.KEYS_PATH)).willReturn(okJson(keyList)));
     }
 
     @Test
@@ -112,7 +107,7 @@ class GitHubSignatureVerifierTest {
 
     @Test
     void withNoKeyListTheAnswerIsKeysUnavailable() {
-        github.stubFor(get(urlEqualTo(KEYS_PATH)).willReturn(aResponse().withStatus(503)));
+        github.stubFor(get(urlEqualTo(GitHubKeyServer.KEYS_PATH)).willReturn(aResponse().withStatus(503)));
 
         assertThat(verifier.verify(SAMPLE.body(), SAMPLE.keyIdentifier(), SAMPLE.signature())).isEqualTo(new KeysUnavailable());
     }

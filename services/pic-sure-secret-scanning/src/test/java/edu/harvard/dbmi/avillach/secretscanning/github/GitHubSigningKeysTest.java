@@ -2,7 +2,6 @@ package edu.harvard.dbmi.avillach.secretscanning.github;
 
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
-import edu.harvard.dbmi.avillach.secretscanning.config.SecretScanningProperties;
 import edu.harvard.dbmi.avillach.secretscanning.github.GitHubSigningKeys.KeyLookup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -11,10 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.web.client.RestClient;
 
-import java.net.URI;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -36,54 +32,46 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.serverError;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @ExtendWith(OutputCaptureExtension.class)
 class GitHubSigningKeysTest {
 
-    private static final String KEYS_PATH = "/meta/public_keys/secret_scanning";
-    private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
-
-    /** Plain HTTP/2 is off because the JDK's HTTP client and WireMock disagree about the h2c upgrade. */
     @RegisterExtension
-    static WireMockExtension github =
-        WireMockExtension.newInstance().options(wireMockConfig().bindAddress("127.0.0.1").dynamicPort().http2PlainDisabled(true)).build();
+    static WireMockExtension github = GitHubKeyServer.wireMock();
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-15T12:00:00Z"));
     private final GitHubTestSigner signer = new GitHubTestSigner();
-    private final GitHubSigningKeys signingKeys = signingKeys(github.url(KEYS_PATH), "github_pat_test", clock);
-
-    static GitHubSigningKeys signingKeys(String keysUrl, String token, Clock clock) {
-        var gitHub = new SecretScanningProperties.GitHub(URI.create(keysUrl), token, KEY_CACHE_TTL);
-        var properties = new SecretScanningProperties(gitHub, null, null, Map.of(), null, List.of(), null, false, null);
-        return new GitHubSigningKeys(properties, RestClient.builder(), clock);
-    }
+    private final GitHubSigningKeys signingKeys = GitHubKeyServer.signingKeys(github, "github_pat_test", clock);
 
     private static void gitHubAnswers(ResponseDefinitionBuilder response) {
-        github.stubFor(get(urlEqualTo(KEYS_PATH)).willReturn(response));
+        github.stubFor(get(urlEqualTo(GitHubKeyServer.KEYS_PATH)).willReturn(response));
     }
 
     private static void assertFetches(int count) {
-        github.verify(count, getRequestedFor(urlEqualTo(KEYS_PATH)));
+        github.verify(count, getRequestedFor(urlEqualTo(GitHubKeyServer.KEYS_PATH)));
     }
 
     @Test
     void sendsTheTokenAndTheHeldETagAndKeepsTheListOnA304() {
         gitHubAnswers(okJson(GitHubTestSigner.keyList(signer)).withHeader("ETag", "W/\"v1\""));
-        github.stubFor(get(urlEqualTo(KEYS_PATH)).withHeader("If-None-Match", equalTo("W/\"v1\"")).willReturn(aResponse().withStatus(304)));
+        github.stubFor(
+            get(urlEqualTo(GitHubKeyServer.KEYS_PATH)).withHeader("If-None-Match", equalTo("W/\"v1\""))
+                .willReturn(aResponse().withStatus(304))
+        );
 
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
         github.verify(
-            getRequestedFor(urlEqualTo(KEYS_PATH)).withHeader("Accept", equalTo("application/vnd.github+json"))
+            getRequestedFor(urlEqualTo(GitHubKeyServer.KEYS_PATH)).withHeader("Accept", equalTo("application/vnd.github+json"))
                 .withHeader("Authorization", equalTo("Bearer github_pat_test")).withHeader("If-None-Match", absent())
         );
 
-        clock.advance(KEY_CACHE_TTL);
+        clock.advance(GitHubKeyServer.KEY_CACHE_TTL);
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
-        github.verify(1, getRequestedFor(urlEqualTo(KEYS_PATH)).withHeader("If-None-Match", equalTo("W/\"v1\"")));
+        github.verify(1, getRequestedFor(urlEqualTo(GitHubKeyServer.KEYS_PATH)).withHeader("If-None-Match", equalTo("W/\"v1\"")));
 
-        // The 304 counts as a refresh, so the list is current again.
+        // The 304 counts as a refresh: once the throttle would allow another fetch, the list is still current.
+        clock.advance(GitHubSigningKeys.FETCH_INTERVAL);
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
         assertFetches(2);
     }
@@ -92,9 +80,9 @@ class GitHubSigningKeysTest {
     void sendsNoAuthorizationWhenNoTokenIsConfigured() {
         gitHubAnswers(okJson(GitHubTestSigner.keyList(signer)));
 
-        assertThat(signingKeys(github.url(KEYS_PATH), "", clock).find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
+        assertThat(GitHubKeyServer.signingKeys(github, "", clock).find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
 
-        github.verify(getRequestedFor(urlEqualTo(KEYS_PATH)).withHeader("Authorization", absent()));
+        github.verify(getRequestedFor(urlEqualTo(GitHubKeyServer.KEYS_PATH)).withHeader("Authorization", absent()));
     }
 
     @Test
@@ -104,7 +92,7 @@ class GitHubSigningKeysTest {
         assertThat(signingKeys.find(retired.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
 
         gitHubAnswers(okJson(GitHubTestSigner.keyList(signer)));
-        clock.advance(KEY_CACHE_TTL);
+        clock.advance(GitHubKeyServer.KEY_CACHE_TTL);
 
         assertThat(signingKeys.find(retired.keyIdentifier())).isInstanceOf(KeyLookup.Unknown.class);
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
@@ -138,7 +126,8 @@ class GitHubSigningKeysTest {
     }
 
     static Stream<ResponseDefinitionBuilder> failedFetches() {
-        return Stream.of(serverError(), aResponse().withStatus(403), okJson("{\"public_keys\":"), okJson("{\"public_keys\":[]}"));
+        return Stream
+            .of(serverError(), aResponse().withStatus(403), okJson("{\"public_keys\":"), okJson("{}"), okJson("{\"public_keys\":[]}"));
     }
 
     @ParameterizedTest
@@ -148,7 +137,7 @@ class GitHubSigningKeysTest {
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
 
         gitHubAnswers(failure);
-        clock.advance(KEY_CACHE_TTL);
+        clock.advance(GitHubKeyServer.KEY_CACHE_TTL);
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
         assertFetches(2);
@@ -170,6 +159,23 @@ class GitHubSigningKeysTest {
 
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
         assertFetches(2);
+    }
+
+    @Test
+    void anIdentifierMissingFromTheHeldListIsUnavailableNotUnknownWhileTheLastFetchFailed() {
+        gitHubAnswers(okJson(GitHubTestSigner.keyList(signer)));
+        assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
+
+        // GitHub may have rotated to this key: with its key endpoint failing, nobody can say it is not GitHub's.
+        gitHubAnswers(aResponse().withStatus(503));
+        clock.advance(GitHubSigningKeys.FETCH_INTERVAL);
+        IntStream.range(0, 2).forEach(i -> assertThat(signingKeys.find("rotated-in")).isInstanceOf(KeyLookup.Unavailable.class));
+        assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);
+        assertFetches(2);
+
+        gitHubAnswers(okJson(GitHubTestSigner.keyList(signer)));
+        clock.advance(GitHubSigningKeys.FETCH_INTERVAL_AFTER_FAILURE);
+        assertThat(signingKeys.find("rotated-in")).isInstanceOf(KeyLookup.Unknown.class);
     }
 
     @Test

@@ -37,8 +37,9 @@ import java.util.regex.Pattern;
  * GitHub's secret scanning signing keys, fetched from the configured key endpoint and held in memory. GitHub's list is authoritative: each
  * successful fetch replaces the held list, so a key GitHub stops publishing stops verifying. The list is refreshed when it is older than
  * {@code key-cache-ttl}, and when a caller names an identifier it does not hold. The identifier comes from the caller, so fetches are
- * throttled whatever the reason: one a minute, or one every ten seconds while the last one failed. A failed fetch keeps the held list.
- * Concurrent callers share one fetch, and a caller whose key is in a current list never waits for one.
+ * throttled whatever the reason: one a minute, or one every ten seconds while the last one failed. A {@code key-cache-ttl} under a minute
+ * therefore acts as a minute. A failed fetch keeps the held list. Concurrent callers share one fetch, and a caller whose key is in a
+ * current list never waits for one.
  */
 @Component
 class GitHubSigningKeys {
@@ -73,27 +74,31 @@ class GitHubSigningKeys {
     KeyLookup find(String keyIdentifier) {
         HeldKeys keys = held;
         if (fetchWanted(keys, keyIdentifier, clock.instant())) {
-            keys = fetchIfAllowed(keyIdentifier);
+            return findAfterFetchingIfAllowed(keyIdentifier);
         }
-        if (keys == null) {
-            return new KeyLookup.Unavailable();
-        }
-        PublicKey key = keys.byIdentifier().get(keyIdentifier);
-        return key != null ? new KeyLookup.Found(key) : new KeyLookup.Unknown();
+        return new KeyLookup.Found(keys.byIdentifier().get(keyIdentifier));
     }
 
     private boolean fetchWanted(HeldKeys keys, String keyIdentifier, Instant now) {
         return keys == null || !now.isBefore(keys.refreshedAt().plus(keyCacheTtl)) || !keys.byIdentifier().containsKey(keyIdentifier);
     }
 
-    /** Callers that arrive while a fetch is running wait here, then find it answered their question or used up the interval. */
-    private synchronized HeldKeys fetchIfAllowed(String keyIdentifier) {
+    /**
+     * Callers that arrive while a fetch is running wait here, then find it answered their question or used up the interval. An identifier
+     * missing from the held list is only unknown when GitHub's last answer was good: after a failed fetch the key may be genuine.
+     */
+    private synchronized KeyLookup findAfterFetchingIfAllowed(String keyIdentifier) {
         Instant now = clock.instant();
         if (fetchWanted(held, keyIdentifier, now) && fetchAllowed(now)) {
             lastAttempt = now;
             lastAttemptFailed = !fetch(now);
         }
-        return held;
+        HeldKeys keys = held;
+        PublicKey key = keys == null ? null : keys.byIdentifier().get(keyIdentifier);
+        if (key != null) {
+            return new KeyLookup.Found(key);
+        }
+        return lastAttemptFailed ? new KeyLookup.Unavailable() : new KeyLookup.Unknown();
     }
 
     private boolean fetchAllowed(Instant now) {
@@ -140,9 +145,6 @@ class GitHubSigningKeys {
             return usable;
         }
         for (PublishedKey published : list.publicKeys()) {
-            if (published == null) {
-                continue;
-            }
             PublicKey key = parseP256(published.key());
             if (key != null && StringUtils.hasText(published.keyIdentifier())) {
                 usable.put(published.keyIdentifier(), key);
@@ -187,11 +189,11 @@ class GitHubSigningKeys {
         record Found(PublicKey key) implements KeyLookup {
         }
 
-        /** A list is held and this identifier is not in it. */
+        /** GitHub's list, as of its last good answer, has no key with this identifier. */
         record Unknown() implements KeyLookup {
         }
 
-        /** No list is held: GitHub has not answered usefully since the service started. */
+        /** GitHub cannot be asked right now, and either no list is held or the held one lacks this identifier. */
         record Unavailable() implements KeyLookup {
         }
     }
