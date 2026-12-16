@@ -126,8 +126,10 @@ class GitHubSigningKeysTest {
     }
 
     static Stream<ResponseDefinitionBuilder> failedFetches() {
-        return Stream
-            .of(serverError(), aResponse().withStatus(403), okJson("{\"public_keys\":"), okJson("{}"), okJson("{\"public_keys\":[]}"));
+        return Stream.of(
+            serverError(), aResponse().withStatus(403), okJson("{\"public_keys\":"), okJson("{}"), okJson("{\"public_keys\":[]}"),
+            okJson("{\"public_keys\":[null]}")
+        );
     }
 
     @ParameterizedTest
@@ -148,9 +150,10 @@ class GitHubSigningKeysTest {
         assertFetches(3);
     }
 
-    @Test
-    void gitHubDownWithNoListHeldIsUnavailableAndAskedAgainOnlyAfterTenSeconds() {
-        gitHubAnswers(aResponse().withStatus(503));
+    @ParameterizedTest
+    @MethodSource("failedFetches")
+    void aFailedFetchWithNoListHeldIsUnavailableAndRetriedOnlyAfterTenSeconds(ResponseDefinitionBuilder failure) {
+        gitHubAnswers(failure);
         IntStream.range(0, 3).forEach(i -> assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Unavailable.class));
         assertFetches(1);
 

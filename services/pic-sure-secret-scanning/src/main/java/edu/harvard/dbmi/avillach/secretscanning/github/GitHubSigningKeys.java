@@ -11,7 +11,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 
 import java.net.URI;
 import java.security.AlgorithmParameters;
@@ -106,6 +105,7 @@ class GitHubSigningKeys {
         return lastAttempt == null || !now.isBefore(lastAttempt.plus(interval));
     }
 
+    /** Returns whether GitHub gave a usable list. Whatever goes wrong with its answer is a failed fetch, never the caller's exception. */
     private boolean fetch(Instant now) {
         HeldKeys current = held;
         try {
@@ -129,7 +129,7 @@ class GitHubSigningKeys {
             }
             held = new HeldKeys(usable, response.getHeaders().getETag(), now);
             return true;
-        } catch (RestClientException e) {
+        } catch (RuntimeException e) {
             log.warn("GitHub's signing keys could not be fetched; {}: {}", consequence(), e.getMessage());
             return false;
         }
@@ -193,7 +193,7 @@ class GitHubSigningKeys {
         record Unknown() implements KeyLookup {
         }
 
-        /** GitHub cannot be asked right now, and either no list is held or the held one lacks this identifier. */
+        /** The last fetch from GitHub failed, and either no list is held or the held one lacks this identifier. */
         record Unavailable() implements KeyLookup {
         }
     }
