@@ -1,6 +1,6 @@
 Subject: [{deploymentName}] Could not process a leaked token: {typeName} {displayPrefix}
 
-GitHub secret scanning reported a token with one of our prefixes, and the service could not process it. It may still work. Each time GitHub reports it again, this alert is sent again.
+GitHub secret scanning reported a token with one of our prefixes, and the service could not process it. It may still work. Each time GitHub reports it again and it still cannot be processed, this alert is sent again.
 
 Action taken: none, the token could not be processed
 

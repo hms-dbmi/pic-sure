@@ -95,10 +95,11 @@ class NotificationPolicyTest {
 
     static Stream<Arguments> ownerRule() {
         return Stream.of(
-            arguments(API_KEY, KEY_OWNER, "yes, a separate message is being sent to the owner"),
+            arguments(API_KEY, KEY_OWNER, "yes, a separate message is being sent to the owner; a failed send is logged with this SHA-256"),
             arguments(API_KEY, KEY_OWNER_WITHOUT_EMAIL, "no: PSAMA has no email address for the owner"),
-            arguments(LONG_TERM, FENCE_USER, "yes, a separate message is being sent to the owner"),
-            arguments(LONG_TERM, RAS_USER, "no: the owner's connection ras is not in owner-email.connections"),
+            arguments(
+                LONG_TERM, FENCE_USER, "yes, a separate message is being sent to the owner; a failed send is logged with this SHA-256"
+            ), arguments(LONG_TERM, RAS_USER, "no: the owner's connection ras is not in owner-email.connections"),
             arguments(LONG_TERM, USER_WITHOUT_CONNECTION, "no: PSAMA has no connection for the owner"),
             arguments(INTROSPECTION, FENCE_USER, "no: notify-owner is off for the introspection type")
         );
@@ -109,7 +110,7 @@ class NotificationPolicyTest {
     void ownerRule(String token, Owner owner, String ownerTold) {
         List<Notification> notifications = policy.notificationsFor(outcome(token, Action.REVOKED, owner));
 
-        assertThat(notifications.getFirst().body()).contains("Owner told: " + ownerTold);
+        assertThat(notifications.getFirst().body()).contains("Owner told: " + ownerTold + "\n");
         if (ownerTold.startsWith("yes")) {
             assertThat(notifications).hasSize(2);
             assertThat(notifications.get(1).recipients()).containsExactly(OWNER_EMAIL);
@@ -175,14 +176,18 @@ class NotificationPolicyTest {
     void aCopyOfTheTokenInGitHubsUrlOrSourceIsReplacedByItsDisplayForm() {
         LeakedToken token = token(API_KEY);
         Outcome outcome = new Outcome(
-            token, Action.NOT_REVOKED, Optional.of(KEY_OWNER), Optional.of("3tr27SAb"), Optional.of(URL + "/" + API_KEY),
+            token, Action.REVOKED, Optional.of(KEY_OWNER), Optional.of("3tr27SAb"), Optional.of(URL + "/" + API_KEY),
             Optional.of("commit " + API_KEY)
         );
 
-        String body = policy.notificationsFor(outcome).getFirst().body();
+        List<Notification> notifications = policy.notificationsFor(outcome);
 
-        assertThat(body).contains("Found at: " + URL + "/" + token.display() + "\n", "GitHub source: commit " + token.display() + "\n")
-            .doesNotContain(API_KEY);
+        assertThat(notifications).extracting(Notification::audience).containsExactly(Audience.ALERT, Audience.OWNER);
+        assertThat(notifications).allSatisfy(
+            notification -> assertThat(notification.body())
+                .contains("Found at: " + URL + "/" + token.display() + "\n", "GitHub source: commit " + token.display() + "\n")
+                .doesNotContain(API_KEY)
+        );
     }
 
     @Test
