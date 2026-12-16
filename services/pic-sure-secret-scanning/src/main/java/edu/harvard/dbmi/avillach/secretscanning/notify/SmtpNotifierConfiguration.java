@@ -85,8 +85,7 @@ class SmtpNotifierConfiguration {
 
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            List<String> missing = Binder.get(context.getEnvironment()).bind(PREFIX, Smtp.class)
-                .map(SmtpNotifierConfiguration::missingSettings).orElseGet(() -> missingSettings(new Smtp(null, 0, null, null, null)));
+            List<String> missing = missingSettings(Binder.get(context.getEnvironment()).bindOrCreate(PREFIX, Smtp.class));
             if (!missing.isEmpty()) {
                 log.warn("The SMTP notifier is off because these settings are blank: {}", String.join(", ", missing));
             }

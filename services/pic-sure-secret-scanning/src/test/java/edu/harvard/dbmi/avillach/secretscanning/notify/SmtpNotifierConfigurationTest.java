@@ -35,12 +35,20 @@ class SmtpNotifierConfigurationTest {
     }
 
     @Test
-    void aBlankHostLeavesSmtpOffAndNamesOnlyTheHost(CapturedOutput output) {
-        startup().withPropertyValues(CONFIGURED).withPropertyValues("SMTP_HOST=").run(context -> {
+    void aBlankSenderLeavesSmtpOffAndNamesOnlyTheSender(CapturedOutput output) {
+        startup().withPropertyValues(CONFIGURED).withPropertyValues("SMTP_FROM=").run(context -> {
             assertThat(context).hasNotFailed().doesNotHaveBean(SmtpNotifier.class);
             assertThat(output.getOut())
-                .contains("The SMTP notifier is off because these settings are blank: secret-scanning.notifiers.smtp.host (SMTP_HOST)")
-                .doesNotContain("(SMTP_FROM)", "test-smtp-password", "test-smtp-user", "security@example.org");
+                .contains("The SMTP notifier is off because these settings are blank: secret-scanning.notifiers.smtp.from (SMTP_FROM)")
+                .doesNotContain("(SMTP_HOST)", "test-smtp-password", "test-smtp-user", "security@example.org");
+        });
+    }
+
+    @Test
+    void aMalformedSenderFailsStartup() {
+        startup().withPropertyValues(CONFIGURED).withPropertyValues("SMTP_FROM=not an address").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasStackTraceContaining("notifiers.smtp.from");
         });
     }
 

@@ -131,6 +131,6 @@ public record SecretScanningProperties(
      * @param password SMTP password, blank for none
      * @param from sender address; blank turns the notifier off
      */
-    public record Smtp(String host, int port, String username, String password, String from) {
+    public record Smtp(String host, int port, String username, String password, @Email String from) {
     }
 }
