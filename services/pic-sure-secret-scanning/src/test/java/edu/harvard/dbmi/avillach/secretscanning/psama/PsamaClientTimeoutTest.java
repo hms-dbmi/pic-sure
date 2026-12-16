@@ -11,10 +11,11 @@ import org.springframework.test.context.DynamicPropertySource;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
-import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 /** The service's own client bean, to show its PSAMA calls carry the HTTP client read timeout the service is configured with. */
-@SpringBootTest(properties = {"PSAMA_APPLICATION_TOKEN=test-application-token", "spring.http.client.read-timeout=200ms"})
+@SpringBootTest(properties = {"PSAMA_APPLICATION_TOKEN=" + PsamaClientTest.APPLICATION_TOKEN, "spring.http.client.read-timeout=200ms"})
 class PsamaClientTimeoutTest {
 
     @RegisterExtension
@@ -34,6 +35,10 @@ class PsamaClientTimeoutTest {
             post(urlEqualTo("/auth/leaked-tokens/api-key/lookup")).willReturn(okJson("{\"status\":\"unknown\"}").withFixedDelay(3000))
         );
 
-        assertThatExceptionOfType(PsamaUnavailableException.class).isThrownBy(() -> client.lookup("api-key", "leaked-token-under-test"));
+        PsamaUnavailableException failure =
+            catchThrowableOfType(PsamaUnavailableException.class, () -> client.lookup("api-key", PsamaClientTest.TOKEN));
+
+        assertThat(failure).hasMessageContaining("could not be reached");
+        assertThat(PsamaClientTest.stackTrace(failure)).doesNotContain(PsamaClientTest.TOKEN, PsamaClientTest.APPLICATION_TOKEN);
     }
 }

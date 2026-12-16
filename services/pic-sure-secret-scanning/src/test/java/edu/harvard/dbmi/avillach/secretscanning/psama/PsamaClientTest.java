@@ -55,7 +55,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 class PsamaClientTest {
 
     static final String APPLICATION_TOKEN = "test-application-token";
-    private static final String TOKEN = "leaked-token-under-test";
+    static final String TOKEN = "leaked-token-under-test";
     private static final String TOKEN_ID = "synthetic-key-id";
     private static final String BODY_MARKER = "bodyMarker";
 
@@ -228,7 +228,7 @@ class PsamaClientTest {
         assertThat(stackTrace(failure)).doesNotContain(TOKEN, APPLICATION_TOKEN);
     }
 
-    private static String stackTrace(Throwable throwable) {
+    static String stackTrace(Throwable throwable) {
         StringWriter out = new StringWriter();
         throwable.printStackTrace(new PrintWriter(out));
         return out.toString();
