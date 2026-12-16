@@ -60,13 +60,14 @@ spring:
               order: 100
               predicates:
                 - Path=/mcp
-            # GitHub's secret scanning partner alerts. Public (see public-routes); the service verifies GitHub's signature
-            # over the raw body, which the gateway forwards unchanged. StripPrefix=1: the service serves POST /.
+            # GitHub's secret scanning partner alerts. The exact POST is public (see public-routes); the service verifies
+            # GitHub's signature over the raw body, which the gateway forwards unchanged. Only the exact path is routed,
+            # so nothing else on the service is reachable; StripPrefix=1 delivers it to the service's POST /.
             - id: secret-scanning
               uri: ${SECRET_SCANNING_URL:http://pic-sure-secret-scanning:8080}
               order: 100
               predicates:
-                - Path=/secret-scanning/**
+                - Path=/secret-scanning
               filters:
                 - StripPrefix=1
 

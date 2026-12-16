@@ -1,7 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.gateway.routing;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
-import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.binaryEqualTo;
@@ -105,10 +104,19 @@ class SecretScanningRouteTest {
         secretScanningStub.verify(0, anyRequestedFor(anyUrl()));
     }
 
+    /** A path below the route is not forwarded, even one a gateway-wide public rule such as the {@code /openapi.json} suffix admits. */
+    @Test
+    void onlyTheExactPathReachesTheService() {
+        ResponseEntity<String> response = rest.getForEntity(url("/secret-scanning/openapi.json"), String.class);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+        secretScanningStub.verify(0, anyRequestedFor(anyUrl()));
+    }
+
     /** The service may hold an alert for its 10-second response deadline; the gateway sets no proxy read timeout that would cut it off. */
     @Test
     void aServiceAnsweringAfterElevenSecondsStillReturnsItsResponse() {
-        secretScanningStub.stubFor(any(urlEqualTo("/")).willReturn(aResponse().withStatus(200).withBody("late").withFixedDelay(11_000)));
+        secretScanningStub.stubFor(post(urlEqualTo("/")).willReturn(aResponse().withStatus(200).withBody("late").withFixedDelay(11_000)));
 
         ResponseEntity<String> response = postAlert();
 

@@ -5,9 +5,9 @@ import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Binds {@code picsure.gateway.security.owned-prefixes}: the list of gateway-owned route surfaces (the routes in {@code application.yml}:
- * {@code /logging}, {@code /dictionary}, {@code /visualization}, {@code /hpds}, {@code /operations}, {@code /mcp},
- * {@code /secret-scanning}). These paths are served directly by their backends. Everything else is unowned -- unmatched, and so 404s.
+ * Binds {@code picsure.gateway.security.owned-prefixes}: the list of gateway-owned route surfaces (the routes in {@code application.yml},
+ * listed in {@link #DEFAULT_OWNED_PREFIXES}). These paths are served directly by their backends. Everything else is unowned -- unmatched,
+ * and so 404s.
  *
  * <p>Deliberately a small, separate {@code @ConfigurationProperties} record on the SAME prefix as {@link GatewaySecurityProperties} (Spring
  * binds several properties classes to overlapping prefixes as long as the component names they claim don't collide, and

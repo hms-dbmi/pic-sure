@@ -43,10 +43,11 @@ import edu.harvard.hms.dbmi.avillach.gateway.filter.OpenAccessFilter;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * Every limiter journey through the real gateway: full context, limiter on, real HTTP on the random port, WireMock for PSAMA and for
- * operations-service. The production filters, {@code ClientIpResolver} and allowlist are used as registered; only the store is swapped for
- * the same {@link InMemoryRateLimitStore} on a {@link FakeClock}, so no test straddles a minute boundary, and it records which subjects it
- * was asked for. Requests arrive from 127.0.0.1, the trusted proxy, with {@code X-Forwarded-For} set as httpd would append it.
+ * Every limiter journey through the real gateway: full context, limiter on, real HTTP on the random port, WireMock for PSAMA,
+ * operations-service and the secret scanning service. The production filters, {@code ClientIpResolver} and allowlist are used as
+ * registered; only the store is swapped for the same {@link InMemoryRateLimitStore} on a {@link FakeClock}, so no test straddles a minute
+ * boundary, and it records which subjects it was asked for. Requests arrive from 127.0.0.1, the trusted proxy, with {@code X-Forwarded-For}
+ * set as httpd would append it.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class RateLimitJourneyTest {
