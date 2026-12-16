@@ -72,6 +72,11 @@ public class PsamaClient {
             throw new PsamaUnavailableException("PSAMA could not be reached for " + psamaType + " " + action, e);
         } catch (RestClientException e) {
             throw unreadable(psamaType, action);
+        } catch (IllegalArgumentException e) {
+            throw new PsamaUnavailableException(
+                "The request to PSAMA for " + psamaType + " " + action
+                    + " could not be built: check secret-scanning.psama.base-url and application-token"
+            );
         }
         if (answer == null || answer.status() == null || (!"unknown".equals(answer.status()) && !answer.identifiesAToken())) {
             throw unreadable(psamaType, action);

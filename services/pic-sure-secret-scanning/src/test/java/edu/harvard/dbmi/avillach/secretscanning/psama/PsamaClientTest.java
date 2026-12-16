@@ -2,6 +2,7 @@ package edu.harvard.dbmi.avillach.secretscanning.psama;
 
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import edu.harvard.dbmi.avillach.secretscanning.config.SecretScanningProperties;
 import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Found;
 import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Inactive;
 import edu.harvard.dbmi.avillach.secretscanning.psama.PsamaResult.Owner;
@@ -22,9 +23,13 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.client.RestClient;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -193,7 +198,30 @@ class PsamaClientTest {
             logging.setLogLevel("org.springframework.web.client", null);
         }
 
-        assertThat(output).contains("Writing [").doesNotContain(TOKEN);
+        assertThat(output).contains("Writing [").doesNotContain(TOKEN, APPLICATION_TOKEN);
+    }
+
+    /** Settings the JDK client rejects while building the request, which it reports with the offending value quoted. */
+    static Stream<Arguments> unusableSettings() {
+        return Stream.of(
+            Arguments.of("an application token with a newline", "http://127.0.0.1:1/auth", APPLICATION_TOKEN + "\n"),
+            Arguments.of("a base URL without a scheme", "psama:8090/auth", APPLICATION_TOKEN)
+        );
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unusableSettings")
+    void settingsThatCannotMakeARequestThrowPsamaUnavailableWithoutQuotingThem(
+        String description, String baseUrl, String applicationToken
+    ) {
+        var psamaSettings = new SecretScanningProperties.Psama(URI.create(baseUrl), applicationToken);
+        var properties = new SecretScanningProperties(null, psamaSettings, null, Map.of(), null, List.of(), null, false, null);
+        PsamaClient unusable = new PsamaClient(properties, RestClient.builder());
+
+        PsamaUnavailableException failure = catchThrowableOfType(PsamaUnavailableException.class, () -> unusable.lookup("api-key", TOKEN));
+
+        assertThat(failure).isNotNull();
+        assertThat(stackTrace(failure)).doesNotContain(TOKEN, APPLICATION_TOKEN);
     }
 
     private static String stackTrace(Throwable throwable) {
