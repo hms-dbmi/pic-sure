@@ -21,7 +21,7 @@ secret-scanning:
     key-cache-ttl: 1h
   psama:
     base-url: "${PSAMA_URL:http://psama:8090/auth}"
-    application-token: "${PSAMA_APPLICATION_TOKEN}"
+    application-token: "${PSAMA_APPLICATION_TOKEN:}"
   auto-revoke:
     default: "${AUTO_REVOKE_DEFAULT:true}"
   types:
@@ -40,5 +40,5 @@ secret-scanning:
       username: "${SMTP_USERNAME:}"
       password: "${SMTP_PASSWORD:}"
       from: "${SMTP_FROM:}"
-  require-notifier: "${REQUIRE_NOTIFIER:true}"
+  require-notifier: "${REQUIRE_NOTIFIER:false}"
   response-deadline: 10s

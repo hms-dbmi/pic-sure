@@ -48,7 +48,7 @@ class SecretScanningPropertiesTest {
             assertThat(properties.alertRecipients()).isEmpty();
             assertThat(properties.ownerEmail().connections()).isEmpty();
             assertThat(properties.notifiers().smtp().port()).isEqualTo(587);
-            assertThat(properties.requireNotifier()).isTrue();
+            assertThat(properties.requireNotifier()).isFalse();
             assertThat(properties.responseDeadline()).isEqualTo(Duration.ofSeconds(10));
         });
     }
@@ -77,6 +77,15 @@ class SecretScanningPropertiesTest {
 
                 assertThat(properties.alertRecipients()).containsExactly("security@example.org", "ops@example.org");
                 assertThat(properties.ownerEmail().connections()).containsExactly("fence", "okta");
+            });
+    }
+
+    @Test
+    void missingApplicationTokenFailsStartup() {
+        new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
+            .withUserConfiguration(PropertiesConfig.class).run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).hasStackTraceContaining("psama.applicationToken': rejected value []");
             });
     }
 

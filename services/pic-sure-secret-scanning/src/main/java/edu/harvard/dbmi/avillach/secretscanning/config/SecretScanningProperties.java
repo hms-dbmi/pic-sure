@@ -74,7 +74,7 @@ public record SecretScanningProperties(
 
     /**
      * @param keysUrl GitHub's secret scanning signing-key endpoint
-     * @param token optional GitHub token that raises the endpoint's rate limit
+     * @param token GitHub token that raises the endpoint's rate limit, blank for none
      * @param keyCacheTtl how long fetched keys are trusted before a refresh
      */
     public record GitHub(@NotNull URI keysUrl, String token, @NotNull Duration keyCacheTtl) {
