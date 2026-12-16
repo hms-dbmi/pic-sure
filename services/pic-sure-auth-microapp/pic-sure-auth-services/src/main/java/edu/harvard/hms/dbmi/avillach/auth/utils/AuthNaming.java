@@ -14,7 +14,7 @@ public class AuthNaming {
 
     /**
      * <p>Names of the authorities that {@code @PreAuthorize} checks on PSAMA's endpoints: the admin privileges, and
-     * {@code LEAKED_TOKEN_REVOKER}, which is never granted to a user and only the secret scanning application holds.</p>
+     * {@code LEAKED_TOKEN_REVOKER}, which PSAMA never grants to a user and only the secret scanning application holds.</p>
      * <p>These are the only authority names a {@code @PreAuthorize} guard in the reactor may use: the api-conventions rules read
      * this class's public field names, so each field's name must equal its value. Add a field here before guarding a handler with a
      * new authority.</p>

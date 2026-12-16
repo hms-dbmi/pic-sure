@@ -24,10 +24,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -150,6 +152,24 @@ class JWTFilterRejectionTest {
         assertEquals(401, response.getStatus());
         assertEquals("token_mismatch", response.getHeader(JWTFilter.APPLICATION_TOKEN_REJECTED_HEADER));
         assertEquals("token_mismatch", auditFailureReason());
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        verify(filterChain, never()).doFilter(any(), any());
+    }
+
+    /**
+     * The lookup throws for an application that is no longer registered, so the filter's own {@code application_not_found} answer is never
+     * sent and the failure leaves the filter as that exception. What must hold meanwhile is that such a token authenticates nothing.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/auth/token/inspect", "/auth/open/validate", "/auth/leaked-tokens/api-key/revoke"})
+    void applicationTokenNamingNoApplicationAuthenticatesNothing(String uri) throws Exception {
+        String subject = AuthNaming.PSAMA_APPLICATION_TOKEN_PREFIX + "|app-uuid";
+        stubToken(PRESENTED_APP_TOKEN, subject, subject);
+        when(userDetailsService.loadUserByUsername("application:app-uuid"))
+            .thenThrow(new UsernameNotFoundException("Application not found"));
+
+        assertThrows(UsernameNotFoundException.class, () -> callWithAppToken(uri));
+
         assertNull(SecurityContextHolder.getContext().getAuthentication());
         verify(filterChain, never()).doFilter(any(), any());
     }

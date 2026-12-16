@@ -127,6 +127,7 @@ class JWTFilterExpiredApplicationTokenTest {
 
     private MockHttpServletResponse call(String uri, String token) throws Exception {
         lastRequest = new MockHttpServletRequest("POST", uri);
+        lastRequest.setContextPath("/auth");
         lastRequest.addHeader("Authorization", "Bearer " + token);
         MockHttpServletResponse response = new MockHttpServletResponse();
         filter.doFilter(lastRequest, response, filterChain);

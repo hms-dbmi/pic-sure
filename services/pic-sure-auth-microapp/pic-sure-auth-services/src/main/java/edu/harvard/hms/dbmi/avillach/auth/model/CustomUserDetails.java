@@ -10,8 +10,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 
 /**
- * A user as the principal of a request. Its authorities are the names of its privileges, except {@code LEAKED_TOKEN_REVOKER}: that
- * authority belongs to the secret scanning application alone, so a privilege given that name grants a user nothing.
+ * A user as the principal of a request. Its authorities are the names of its privileges, except {@code LEAKED_TOKEN_REVOKER}: within PSAMA
+ * that authority belongs to the secret scanning application alone, so a privilege given that name does not confer it.
  */
 public class CustomUserDetails implements UserDetails {
 
