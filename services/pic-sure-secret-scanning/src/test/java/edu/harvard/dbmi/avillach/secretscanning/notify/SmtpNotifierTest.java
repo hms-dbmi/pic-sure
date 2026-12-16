@@ -96,12 +96,15 @@ class SmtpNotifierTest {
                 Thread.ofPlatform().start(() -> notifier.send(notification(List.of("security@example.org"), "S", "B", Audience.ALERT)))
             );
         }
-        await().atMost(20, TimeUnit.SECONDS).until(() -> threads.stream().allMatch(thread -> thread.getState() == Thread.State.WAITING));
-
-        assertThat(inside.get()).isEqualTo(SmtpNotifier.MAX_CONCURRENT_SENDS);
-        release.countDown();
-        for (Thread thread : threads) {
-            thread.join();
+        try {
+            await().atMost(20, TimeUnit.SECONDS)
+                .until(() -> threads.stream().allMatch(thread -> thread.getState() == Thread.State.WAITING));
+            assertThat(inside.get()).isEqualTo(SmtpNotifier.MAX_CONCURRENT_SENDS);
+        } finally {
+            release.countDown();
+            for (Thread thread : threads) {
+                thread.join();
+            }
         }
         assertThat(inside.get()).isEqualTo(SmtpNotifier.MAX_CONCURRENT_SENDS + 1);
     }

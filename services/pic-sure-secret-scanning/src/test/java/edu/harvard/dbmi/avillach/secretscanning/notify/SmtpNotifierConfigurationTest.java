@@ -53,11 +53,13 @@ class SmtpNotifierConfigurationTest {
     }
 
     @Test
-    void requireNotifierFailsStartupWhenSmtpIsBlank() {
-        startup().withPropertyValues("REQUIRE_NOTIFIER=true", "ALERT_RECIPIENTS=security@example.org").run(context -> {
+    void requireNotifierFailsStartupWhenTheSmtpHostIsBlankAndTheWarningNamesIt(CapturedOutput output) {
+        startup().withPropertyValues(CONFIGURED).withPropertyValues("SMTP_HOST=", "REQUIRE_NOTIFIER=true").run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure())
                 .hasStackTraceContaining("require-notifier is true, but no notifier other than the log notifier is configured");
+            assertThat(output.getOut())
+                .contains("The SMTP notifier is off because these settings are blank: secret-scanning.notifiers.smtp.host (SMTP_HOST)");
         });
     }
 
@@ -83,10 +85,11 @@ class SmtpNotifierConfigurationTest {
         assertThat(sender.getHost()).isEqualTo("smtp.example.org");
         assertThat(sender.getPort()).isEqualTo(587);
         assertThat(sender.getUsername()).isEqualTo("test-smtp-user");
+        assertThat(sender.getPassword()).isEqualTo("test-smtp-password");
         assertThat(sender.getJavaMailProperties()).containsEntry("mail.smtp.starttls.enable", "true")
-            .containsEntry("mail.smtp.starttls.required", "true").containsEntry("mail.smtp.auth", "true")
-            .containsEntry("mail.smtp.connectiontimeout", "2000").containsEntry("mail.smtp.timeout", "5000")
-            .containsEntry("mail.smtp.writetimeout", "5000");
+            .containsEntry("mail.smtp.starttls.required", "true").containsEntry("mail.smtp.ssl.checkserveridentity", "true")
+            .containsEntry("mail.smtp.auth", "true").containsEntry("mail.smtp.connectiontimeout", "2000")
+            .containsEntry("mail.smtp.timeout", "5000").containsEntry("mail.smtp.writetimeout", "5000");
     }
 
     @Test
