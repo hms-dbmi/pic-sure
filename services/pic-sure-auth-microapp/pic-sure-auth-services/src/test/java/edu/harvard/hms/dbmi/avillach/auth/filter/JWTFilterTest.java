@@ -80,9 +80,9 @@ class JWTFilterTest {
     }
 
     /**
-     * The gateway introspects every authenticated request against these two endpoints with the PSAMA application token, so this is the
-     * branch all data access in the system depends on. Pin it: a current application token on a permitted endpoint must reach the chain
-     * authenticated as the application.
+     * The gateway introspects every authenticated request against these two endpoints with the PSAMA application
+     * token, so this is the branch all data access in the system depends on. Pin it: a current application token on
+     * a permitted endpoint must reach the chain authenticated as the application.
      */
     @ParameterizedTest
     @ValueSource(strings = {"/auth/token/inspect", "/auth/open/validate"})
@@ -113,7 +113,9 @@ class JWTFilterTest {
 
         verify(filterChain).doFilter(request, response);
         assertEquals(200, response.getStatus());
-        assertInstanceOf(CustomApplicationDetails.class, SecurityContextHolder.getContext().getAuthentication().getPrincipal());
+        assertInstanceOf(
+            CustomApplicationDetails.class, SecurityContextHolder.getContext().getAuthentication().getPrincipal()
+        );
         assertEquals(List.of(), SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream().toList());
     }
 

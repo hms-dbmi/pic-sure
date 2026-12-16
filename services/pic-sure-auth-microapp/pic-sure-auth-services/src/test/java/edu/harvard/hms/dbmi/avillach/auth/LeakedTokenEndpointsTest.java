@@ -170,7 +170,8 @@ class LeakedTokenEndpointsTest {
     }
 
     /**
-     * A super admin can already revoke a key by its identifier. These endpoints take the key itself, and no user may use them.
+     * A super admin can already revoke a key by its identifier. These endpoints take the key itself, and no user may use them, not even one
+     * whose role holds a privilege named after the secret scanning application's authority.
      */
     @ParameterizedTest
     @ValueSource(strings = {"lookup", "revoke"})
@@ -240,15 +241,21 @@ class LeakedTokenEndpointsTest {
         return application.getToken();
     }
 
-    /** A session-bound token for a stored user whose role holds the {@code SUPER_ADMIN} privilege. */
+    /**
+     * A session-bound token for a stored user whose role holds the {@code SUPER_ADMIN} privilege and a privilege named
+     * {@code LEAKED_TOKEN_REVOKER}.
+     */
     String superAdminToken() {
         if (userRepository.findBySubject(SUPER_ADMIN_SUBJECT) == null) {
             Privilege superAdmin = new Privilege();
             superAdmin.setName(AuthNaming.AuthRoleNaming.SUPER_ADMIN);
             superAdmin = privilegeRepository.save(superAdmin);
+            Privilege namedAfterTheAuthority = new Privilege();
+            namedAfterTheAuthority.setName(AuthNaming.AuthRoleNaming.LEAKED_TOKEN_REVOKER);
+            namedAfterTheAuthority = privilegeRepository.save(namedAfterTheAuthority);
             Role role = new Role();
             role.setName("SUPER_ADMIN_ROLE");
-            role.setPrivileges(new HashSet<>(Set.of(superAdmin)));
+            role.setPrivileges(new HashSet<>(Set.of(superAdmin, namedAfterTheAuthority)));
             role = roleRepository.save(role);
             User user = new User().setSubject(SUPER_ADMIN_SUBJECT).setRoles(new HashSet<>(Set.of(role)));
             user.setEmail("super-admin@example.org");

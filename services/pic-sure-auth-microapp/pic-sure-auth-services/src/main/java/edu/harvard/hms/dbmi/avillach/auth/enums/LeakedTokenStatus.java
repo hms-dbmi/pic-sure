@@ -6,7 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Locale;
 
 /**
- * What PSAMA reports about a token the secret scanning service found leaked. It is written in lower case on the wire and in audit metadata.
+ * What PSAMA reports about a token the secret scanning service found leaked.
  */
 @Schema(description = "What PSAMA knows about a leaked token, or what a revoke did to it. Written in lower case.")
 public enum LeakedTokenStatus {

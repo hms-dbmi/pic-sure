@@ -138,9 +138,6 @@ public class JWTFilter extends OncePerRequestFilter {
             } else if (JWTUtil.isApplicationToken(userId)) {
                 logger.info("User Authentication Starts with {}", AuthNaming.PSAMA_APPLICATION_TOKEN_PREFIX);
 
-                // An application token belongs on the introspection endpoints, or on the leaked-token endpoints when it is the
-                // secret scanning application's. Anywhere else reject the request and log an error indicating the token may be
-                // being used by a malicious actor.
                 boolean leakedTokenEndpoint = isLeakedTokenEndpoint(request);
                 if (!isIntrospectionEndpoint(request) && !leakedTokenEndpoint) {
                     rejectMisplacedApplicationToken(request, response, userId);

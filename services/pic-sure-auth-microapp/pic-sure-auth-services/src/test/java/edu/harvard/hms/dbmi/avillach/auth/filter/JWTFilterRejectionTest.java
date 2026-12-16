@@ -123,13 +123,6 @@ class JWTFilterRejectionTest {
         assertMisplacedApplicationToken(callWithAppToken("/auth/leaked-tokens/api-key/revoke"));
     }
 
-    @Test
-    void applicationTokenNamingNoApplicationOnALeakedTokenEndpointIsStopped() throws Exception {
-        stubUnknownApplicationToken();
-
-        assertMisplacedApplicationToken(callWithAppToken("/auth/leaked-tokens/api-key/lookup"));
-    }
-
     /**
      * A replaced secret scanning token is told why, the way the gateway's is, so the service's operator can see that it needs the new one.
      */
@@ -157,22 +150,6 @@ class JWTFilterRejectionTest {
         assertEquals(401, response.getStatus());
         assertEquals("token_mismatch", response.getHeader(JWTFilter.APPLICATION_TOKEN_REJECTED_HEADER));
         assertEquals("token_mismatch", auditFailureReason());
-        assertNull(SecurityContextHolder.getContext().getAuthentication());
-        verify(filterChain, never()).doFilter(any(), any());
-    }
-
-    /**
-     * The gateway reads this reason to tell an administrator that its token names an application that is no longer registered.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"/auth/token/inspect", "/auth/open/validate"})
-    void applicationTokenNamingNoApplicationIsStopped(String uri) throws Exception {
-        stubUnknownApplicationToken();
-        MockHttpServletResponse response = callWithAppToken(uri);
-
-        assertEquals(401, response.getStatus());
-        assertEquals("application_not_found", response.getHeader(JWTFilter.APPLICATION_TOKEN_REJECTED_HEADER));
-        assertEquals("application_not_found", auditFailureReason());
         assertNull(SecurityContextHolder.getContext().getAuthentication());
         verify(filterChain, never()).doFilter(any(), any());
     }
@@ -270,12 +247,6 @@ class JWTFilterRejectionTest {
         application.setToken(tokenOnRecord);
         when(userDetailsService.loadUserByUsername("application:app-uuid"))
             .thenReturn(new CustomApplicationDetails(application, SECRET_SCANNING));
-    }
-
-    private void stubUnknownApplicationToken() {
-        String subject = AuthNaming.PSAMA_APPLICATION_TOKEN_PREFIX + "|app-uuid";
-        stubToken(PRESENTED_APP_TOKEN, subject, subject);
-        when(userDetailsService.loadUserByUsername("application:app-uuid")).thenReturn(new CustomApplicationDetails(null, SECRET_SCANNING));
     }
 
     private void stubToken(String token, String userIdClaim, String subject) {

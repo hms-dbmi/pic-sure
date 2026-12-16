@@ -19,6 +19,8 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -66,9 +68,10 @@ class JWTFilterExpiredApplicationTokenTest {
         SecurityContextHolder.clearContext();
     }
 
-    @Test
-    void expiredApplicationTokenLogsHowToReplaceIt() throws Exception {
-        MockHttpServletResponse response = call(INSPECT_URI, expiredToken(APPLICATION_SUBJECT, SECRET));
+    @ParameterizedTest
+    @ValueSource(strings = {INSPECT_URI, "/auth/open/validate"})
+    void expiredApplicationTokenLogsHowToReplaceIt(String uri) throws Exception {
+        MockHttpServletResponse response = call(uri, expiredToken(APPLICATION_SUBJECT, SECRET));
 
         assertEquals(401, response.getStatus());
         assertNull(SecurityContextHolder.getContext().getAuthentication());
@@ -98,12 +101,13 @@ class JWTFilterExpiredApplicationTokenTest {
     }
 
     /**
-     * An application token presented anywhere but the introspection endpoints is a misuse, not the gateway's credential expiring, so it
-     * must not be reported with the introspection-token fix.
+     * An application token presented anywhere but the introspection endpoints is not the gateway's credential expiring, so it must not be
+     * reported with the introspection-token fix. That holds on the leaked-token endpoints too, whose caller is not the gateway.
      */
-    @Test
-    void expiredApplicationTokenOnAnotherEndpointKeepsTheGenericParseFailure() throws Exception {
-        assertGenericParseFailure(call("/auth/user", expiredToken(APPLICATION_SUBJECT, SECRET)));
+    @ParameterizedTest
+    @ValueSource(strings = {"/auth/user", "/auth/leaked-tokens/api-key/revoke"})
+    void expiredApplicationTokenOnAnotherEndpointKeepsTheGenericParseFailure(String uri) throws Exception {
+        assertGenericParseFailure(call(uri, expiredToken(APPLICATION_SUBJECT, SECRET)));
     }
 
     private void assertGenericParseFailure(MockHttpServletResponse response) throws Exception {
