@@ -13,7 +13,8 @@ public class AuthNaming {
     public static final String PSAMA_APPLICATION_TOKEN_PREFIX = "PSAMA_APPLICATION";
 
     /**
-     * <p>Names of the admin privileges that {@code @PreAuthorize} checks on PSAMA's admin endpoints.</p>
+     * <p>Names of the authorities that {@code @PreAuthorize} checks on PSAMA's endpoints: the admin privileges, and
+     * {@code LEAKED_TOKEN_REVOKER}, which no privilege grants and only the secret scanning application holds.</p>
      * <p>These are the only authority names a {@code @PreAuthorize} guard in the reactor may use: the api-conventions rules read
      * this class's public field names, so each field's name must equal its value. Add a field here before guarding a handler with a
      * new authority.</p>
@@ -21,6 +22,7 @@ public class AuthNaming {
     public static class AuthRoleNaming {
         public static final String ADMIN = "ADMIN";
         public static final String SUPER_ADMIN = "SUPER_ADMIN";
+        public static final String LEAKED_TOKEN_REVOKER = "LEAKED_TOKEN_REVOKER";
 
         public static List<String> allRoles(){
             List<String> roles = new ArrayList<>();

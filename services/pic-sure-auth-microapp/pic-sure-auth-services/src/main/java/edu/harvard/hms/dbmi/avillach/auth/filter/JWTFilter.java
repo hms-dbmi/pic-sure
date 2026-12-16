@@ -55,7 +55,8 @@ public class JWTFilter extends OncePerRequestFilter {
     /**
      * Response header naming why PSAMA refused an application token on {@code token/inspect} or {@code open/validate}:
      * {@code application_token_expired}, {@code token_mismatch} or {@code application_not_found}. The gateway's {@code PsamaClient} reads
-     * it under the same name, so a rename has to change both.
+     * it under the same name, so a rename has to change both. The secret scanning application gets {@code token_mismatch} the same way on
+     * the leaked-token endpoints when its token has been replaced.
      */
     public static final String APPLICATION_TOKEN_REJECTED_HEADER = "X-Application-Token-Rejected";
 
@@ -137,14 +138,12 @@ public class JWTFilter extends OncePerRequestFilter {
             } else if (JWTUtil.isApplicationToken(userId)) {
                 logger.info("User Authentication Starts with {}", AuthNaming.PSAMA_APPLICATION_TOKEN_PREFIX);
 
-                // Check if the user is attempting to access the correct introspection endpoint. If not reject the request,
-                // log an error indicating the user's token may be being used by a malicious actor.
-                if (!isIntrospectionEndpoint(request)) {
-                    logger.error("{} attempted to perform request {} token may be compromised.", userId, request.getRequestURI());
-                    sendAuthFailure(request, "compromised_token", "App token on wrong endpoint");
-                    // Deliberately generic: naming the endpoints an application token does work on would map them
-                    // out for whoever is probing with it. The log line above carries the detail for operators.
-                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized");
+                // An application token belongs on the introspection endpoints, or on the leaked-token endpoints when it is the
+                // secret scanning application's. Anywhere else reject the request and log an error indicating the token may be
+                // being used by a malicious actor.
+                boolean leakedTokenEndpoint = isLeakedTokenEndpoint(request);
+                if (!isIntrospectionEndpoint(request) && !leakedTokenEndpoint) {
+                    rejectMisplacedApplicationToken(request, response, userId);
                     return;
                 }
 
@@ -154,6 +153,10 @@ public class JWTFilter extends OncePerRequestFilter {
                 // Create custom application details. Will be used to set the correct security context.
                 CustomApplicationDetails customApplicationDetails =
                     (CustomApplicationDetails) this.customUserDetailService.loadUserByUsername("application:" + applicationId);
+                if (leakedTokenEndpoint && !customApplicationDetails.isLeakedTokenRevoker()) {
+                    rejectMisplacedApplicationToken(request, response, userId);
+                    return;
+                }
                 if (customApplicationDetails.getApplication() == null) {
                     logger.error("Cannot find an application by userId: {}", applicationId);
                     rejectApplicationToken(
@@ -216,6 +219,35 @@ public class JWTFilter extends OncePerRequestFilter {
 
     private static boolean isIntrospectionEndpoint(HttpServletRequest request) {
         return request.getRequestURI().endsWith("token/inspect") || request.getRequestURI().endsWith("open/validate");
+    }
+
+    /**
+     * Tells whether the request is for a leaked-token endpoint, the one place besides the introspection endpoints where an application
+     * token is accepted, and there only from the secret scanning application.
+     *
+     * @param request the incoming request
+     * @return true when the path within the context starts with {@code /leaked-tokens/}
+     */
+    private static boolean isLeakedTokenEndpoint(HttpServletRequest request) {
+        return request.getRequestURI().startsWith(request.getContextPath() + "/leaked-tokens/");
+    }
+
+    /**
+     * Sends the 401 for an application token presented where it has no business: any endpoint other than the introspection ones, or a
+     * leaked-token endpoint when the token is not the secret scanning application's. The response is deliberately generic, because naming
+     * the endpoints an application token does work on would map them out for whoever is probing with it. The log line carries the detail
+     * for operators.
+     *
+     * @param request the rejected request, which receives the audit failure attributes
+     * @param response the response the 401 is sent on
+     * @param userId the token's user id claim, naming the application
+     * @throws IOException if sending the error response fails
+     */
+    private void rejectMisplacedApplicationToken(HttpServletRequest request, HttpServletResponse response, String userId)
+        throws IOException {
+        logger.error("{} attempted to perform request {} token may be compromised.", userId, request.getRequestURI());
+        sendAuthFailure(request, "compromised_token", "App token on wrong endpoint");
+        response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized");
     }
 
     /**

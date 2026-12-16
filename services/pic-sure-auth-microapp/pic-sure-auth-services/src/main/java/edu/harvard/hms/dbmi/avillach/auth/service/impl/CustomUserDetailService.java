@@ -8,6 +8,7 @@ import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -22,11 +23,16 @@ public class CustomUserDetailService implements UserDetailsService {
 
     private final UserService userService;
     private final ApplicationService applicationService;
+    private final String secretScanningApplicationName;
 
     @Autowired
-    public CustomUserDetailService(UserService userService, ApplicationService applicationService) {
+    public CustomUserDetailService(
+        UserService userService, ApplicationService applicationService,
+        @Value("${secret.scanning.application.name}") String secretScanningApplicationName
+    ) {
         this.userService = userService;
         this.applicationService = applicationService;
+        this.secretScanningApplicationName = secretScanningApplicationName;
     }
 
     @Override
@@ -40,7 +46,7 @@ public class CustomUserDetailService implements UserDetailsService {
 
             // Initialize the privileges of the application proxy object to avoid lazy loading exception
             Hibernate.initialize(applicationByID.get().getPrivileges());
-            return new CustomApplicationDetails(applicationByID.get());
+            return new CustomApplicationDetails(applicationByID.get(), secretScanningApplicationName);
         } else {
             logger.info("Loading user by username: {}", username);
             User user = this.userService.findBySubject(username);

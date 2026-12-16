@@ -278,6 +278,12 @@
       "description": "Expected iss claim on a GA4GH passport returned by RAS. A passport whose issuer does not match this value exactly is rejected. Set from RAS_PASSPORT_ISSUER."
     },
     {
+      "name": "secret.scanning.application.name",
+      "type": "java.lang.String",
+      "description": "Name of the registered application whose token may call the leaked-token endpoints under /leaked-tokens, which the secret scanning service uses to look up and revoke tokens found in public. That application alone is granted the LEAKED_TOKEN_REVOKER authority; blank grants it to none. Set from SECRET_SCANNING_APPLICATION_NAME.",
+      "defaultValue": "SECRET_SCANNING"
+    },
+    {
       "name": "strict.authorization.applications.connections",
       "type": "java.lang.String",
       "description": "Comma-separated connection labels that require both access rules and privileges to authorize a request. Connections not listed only need privileges. Set from STRICT_AUTHORIZATION_APPLICATIONS."
