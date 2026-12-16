@@ -47,9 +47,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 /**
- * The service's own client bean, built from Boot's configured builder, against a stubbed PSAMA; the read timeout is shortened by property.
+ * The service's own client bean, built from Boot's configured builder with the shipped timeouts, against a stubbed PSAMA.
+ * {@link PsamaClientTimeoutTest} covers a slow PSAMA.
  */
-@SpringBootTest(properties = {"PSAMA_APPLICATION_TOKEN=" + PsamaClientTest.APPLICATION_TOKEN, "spring.http.client.read-timeout=1s"})
+@SpringBootTest(properties = "PSAMA_APPLICATION_TOKEN=" + PsamaClientTest.APPLICATION_TOKEN)
 @ExtendWith(OutputCaptureExtension.class)
 class PsamaClientTest {
 
@@ -58,10 +59,14 @@ class PsamaClientTest {
     private static final String TOKEN_ID = "synthetic-key-id";
     private static final String BODY_MARKER = "bodyMarker";
 
-    /** Plain HTTP/2 is off because the JDK's HTTP client and WireMock disagree about the h2c upgrade. */
     @RegisterExtension
-    static WireMockExtension psama =
-        WireMockExtension.newInstance().options(wireMockConfig().bindAddress("127.0.0.1").dynamicPort().http2PlainDisabled(true)).build();
+    static WireMockExtension psama = stubPsama();
+
+    /** Plain HTTP/2 is off because the JDK's HTTP client and WireMock disagree about the h2c upgrade. */
+    static WireMockExtension stubPsama() {
+        return WireMockExtension.newInstance().options(wireMockConfig().bindAddress("127.0.0.1").dynamicPort().http2PlainDisabled(true))
+            .build();
+    }
 
     @DynamicPropertySource
     static void psamaUrl(DynamicPropertyRegistry registry) {
@@ -135,7 +140,6 @@ class PsamaClientTest {
         return Stream.of(
             Arguments.of("500", lookup(), serverError().withBody(BODY_MARKER)), Arguments.of("401", revoke(), aResponse().withStatus(401)),
             Arguments.of("403", lookup(), aResponse().withStatus(403)), Arguments.of("400", revoke(), aResponse().withStatus(400)),
-            Arguments.of("slow response", lookup(), okJson("{\"status\":\"unknown\"}").withFixedDelay(3000)),
             Arguments.of("unparseable JSON", revoke(), okJson("{\"status\":" + BODY_MARKER + "}")),
             Arguments.of("empty body", lookup(), aResponse().withStatus(200).withHeader("Content-Type", "application/json")),
             Arguments.of("no status", revoke(), okJson("{}")),
