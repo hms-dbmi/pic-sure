@@ -1,0 +1,44 @@
+server:
+  port: "${PORT:8080}"
+  shutdown: graceful
+
+spring:
+  application:
+    name: pic-sure-secret-scanning
+  main:
+    banner-mode: "off"
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  http:
+    client:
+      connect-timeout: 2s
+      read-timeout: 5s
+
+secret-scanning:
+  github:
+    keys-url: https://api.github.com/meta/public_keys/secret_scanning
+    token: "${GITHUB_TOKEN:}"
+    key-cache-ttl: 1h
+  psama:
+    base-url: "${PSAMA_URL:http://psama:8090/auth}"
+    application-token: "${PSAMA_APPLICATION_TOKEN}"
+  auto-revoke:
+    default: "${AUTO_REVOKE_DEFAULT:true}"
+  types:
+    api-key-user: { prefix: picsure_u_, psama-type: api-key, format: api-key-checksum, notify-owner: true }
+    api-key-platform: { prefix: picsure_p_, psama-type: api-key, format: api-key-checksum, notify-owner: true }
+    long-term: { prefix: picsure_l_, psama-type: long-term-token, format: jwt, notify-owner: true }
+    auth: { prefix: picsure_a_, psama-type: auth-token, format: jwt, notify-owner: true }
+    introspection: { prefix: picsure_i_, psama-type: introspection-token, format: jwt, auto-revoke: false, notify-owner: false }
+  owner-email:
+    connections: "${OWNER_EMAIL_CONNECTIONS:}"
+  alert-recipients: "${ALERT_RECIPIENTS:}"
+  notifiers:
+    smtp:
+      host: "${SMTP_HOST:}"
+      port: "${SMTP_PORT:587}"
+      username: "${SMTP_USERNAME:}"
+      password: "${SMTP_PASSWORD:}"
+      from: "${SMTP_FROM:}"
+  require-notifier: "${REQUIRE_NOTIFIER:true}"
+  response-deadline: 10s

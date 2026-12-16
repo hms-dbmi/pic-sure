@@ -56,6 +56,7 @@ jobs:
           services/pic-sure-operations-service/Dockerfile services/pic-sure-operations-service
           services/pic-sure-hpds-query-service/Dockerfile services/pic-sure-hpds-query-service
           services/pic-sure-logging/Dockerfile services/pic-sure-logging
+          services/pic-sure-secret-scanning/Dockerfile services/pic-sure-secret-scanning
           services/pic-sure-visualization-service/Dockerfile services/pic-sure-visualization-service
           services/pic-sure-auth-microapp/pic-sure-auth-services/Dockerfile services/pic-sure-auth-microapp
           services/pic-sure-auth-microapp/pic-sure-auth-services/bdc.Dockerfile services/pic-sure-auth-microapp
