@@ -23,11 +23,8 @@ public sealed interface Classification {
     record NotOurs(Reason reason) implements Classification {
     }
 
-    /** Why a token is {@link NotOurs}. */
+    /** Why a token is {@link NotOurs}: no configured prefix starts it, or the rest doesn't have its type's format. */
     enum Reason {
-        /** No configured type's prefix starts the token. */
-        UNKNOWN_PREFIX,
-        /** The prefix matches a type, but the rest of the token doesn't have that type's format. */
-        BAD_FORMAT
+        UNKNOWN_PREFIX, BAD_FORMAT
     }
 }

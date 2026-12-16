@@ -1,5 +1,6 @@
 package edu.harvard.dbmi.avillach.secretscanning.tokens;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import edu.harvard.dbmi.avillach.secretscanning.tokens.Classification.NotOurs;
 import edu.harvard.dbmi.avillach.secretscanning.tokens.Classification.Recognised;
 
@@ -10,7 +11,8 @@ import java.util.HexFormat;
 import java.util.Objects;
 
 /**
- * A token GitHub reported, with the two forms that are safe to log or email in place of it. {@link #toString()} never prints the token.
+ * A token GitHub reported, with the two forms that are safe to log or email in place of it. Neither {@link #toString()} nor JSON
+ * serialisation, which structured log arguments use, prints the token.
  *
  * @param value the raw token, only for sending to PSAMA
  * @param classification what the token is, from {@link TokenTypeRegistry#classify(String)}
@@ -38,7 +40,8 @@ public record LeakedToken(String value, Classification classification) {
     /**
      * A short form that identifies the token without revealing it. For an API key, the prefix and the first 8 characters of the body: PSAMA
      * stores those 8 characters, without the prefix, as the key's {@code display_prefix}. For a JWT, the prefix and the last 8 characters
-     * of the signature, since every header starts {@code eyJ}. For a token that is not ours, its first 12 characters at most.
+     * of the signature, since every header starts {@code eyJ}. For a token that is not ours, its first 12 characters at most, and never
+     * more than half of it.
      */
     public String display() {
         return switch (classification) {
@@ -46,10 +49,11 @@ public record LeakedToken(String value, Classification classification) {
                 case API_KEY_CHECKSUM -> value.substring(type.prefix().length(), type.prefix().length() + API_KEY_DISPLAY_LENGTH);
                 case JWT -> value.substring(Math.max(value.lastIndexOf('.') + 1, value.length() - JWT_DISPLAY_LENGTH));
             };
-            case NotOurs ignored -> value.substring(0, Math.min(value.length(), NOT_OURS_DISPLAY_LENGTH));
+            case NotOurs ignored -> value.substring(0, Math.min(value.length() / 2, NOT_OURS_DISPLAY_LENGTH));
         };
     }
 
+    @JsonValue
     @Override
     public String toString() {
         return "LeakedToken[display=" + display() + ", sha256=" + sha256() + "]";

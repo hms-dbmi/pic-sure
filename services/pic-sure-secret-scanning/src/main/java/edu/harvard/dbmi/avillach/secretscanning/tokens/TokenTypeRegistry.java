@@ -26,7 +26,7 @@ public class TokenTypeRegistry {
     private static final int BODY_LENGTH = 43;
     private static final int CHECKSUM_LENGTH = 6;
     private static final Pattern API_KEY_AFTER_PREFIX = Pattern.compile("[0-9A-Za-z]{" + (BODY_LENGTH + CHECKSUM_LENGTH) + "}");
-    private static final Pattern JWT = Pattern.compile("eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
+    private static final Pattern JWT = Pattern.compile("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
 
     private final List<Recognised> types;
 

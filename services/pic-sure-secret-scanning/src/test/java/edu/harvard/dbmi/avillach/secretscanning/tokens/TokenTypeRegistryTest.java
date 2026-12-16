@@ -33,7 +33,7 @@ class TokenTypeRegistryTest {
         .withInitializer(new ConfigDataApplicationContextInitializer()).withUserConfiguration(RegistryConfig.class)
         .withBean(TokenTypeRegistry.class).withPropertyValues("PSAMA_APPLICATION_TOKEN=test-application-token");
 
-    private final TokenTypeRegistry registry = registry();
+    private static final TokenTypeRegistry REGISTRY = registry();
 
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(SecretScanningProperties.class)
@@ -53,7 +53,7 @@ class TokenTypeRegistryTest {
             "picsure_p_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789aBcDeFg1Bbs5F, api-key-platform"}
     )
     void javaMintedApiKeysAreRecognised(String token, String typeName) {
-        assertThat(registry.classify(token)).isInstanceOfSatisfying(Recognised.class, type -> {
+        assertThat(REGISTRY.classify(token)).isInstanceOfSatisfying(Recognised.class, type -> {
             assertThat(type.name()).isEqualTo(typeName);
             assertThat(type.psamaType()).isEqualTo("api-key");
         });
@@ -61,7 +61,7 @@ class TokenTypeRegistryTest {
 
     @Test
     void apiKeyTypesCarryTheirSettings() {
-        assertThat(registry.classify(USER_KEY))
+        assertThat(REGISTRY.classify(USER_KEY))
             .isEqualTo(new Recognised("api-key-user", "picsure_u_", Format.API_KEY_CHECKSUM, "api-key", true, true));
     }
 
@@ -73,7 +73,7 @@ class TokenTypeRegistryTest {
             "picsure_u_"}
     )
     void apiKeyWithAChangedCharacterWrongLengthOrNonBase62CharacterIsNotOurs(String token) {
-        assertThat(registry.classify(token)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
+        assertThat(REGISTRY.classify(token)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
     }
 
     @ParameterizedTest
@@ -81,7 +81,7 @@ class TokenTypeRegistryTest {
         strings = {"picsure_s_3tr27SAbQx9LmN0pVwYz12345abcdeFGHIJklmnoPQR339Uju", "3tr27SAbQx9LmN0pVwYz12345abcdeFGHIJklmnoPQR339Uju", ""}
     )
     void tokenWithNoConfiguredPrefixIsNotOurs(String token) {
-        assertThat(registry.classify(token)).isEqualTo(new NotOurs(Reason.UNKNOWN_PREFIX));
+        assertThat(REGISTRY.classify(token)).isEqualTo(new NotOurs(Reason.UNKNOWN_PREFIX));
     }
 
     @ParameterizedTest
@@ -90,19 +90,20 @@ class TokenTypeRegistryTest {
             "picsure_i_, introspection, introspection-token, false, false"}
     )
     void eachJwtPrefixIsRecognised(String prefix, String name, String psamaType, boolean autoRevoke, boolean notifyOwner) {
-        assertThat(registry.classify(jwt(prefix))).isEqualTo(new Recognised(name, prefix, Format.JWT, psamaType, autoRevoke, notifyOwner));
+        assertThat(REGISTRY.classify(jwt(prefix))).isEqualTo(new Recognised(name, prefix, Format.JWT, psamaType, autoRevoke, notifyOwner));
     }
 
     @Test
     void jwtWithTwoSegmentsAnEmptySegmentOrNoJsonHeaderIsNotOurs() {
         String prefix = "picsure_l_";
-        assertThat(registry.classify(prefix + HEADER + "." + PAYLOAD)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
-        assertThat(registry.classify(prefix + HEADER + "." + PAYLOAD + ".")).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
-        assertThat(registry.classify(prefix + HEADER + ".." + SIGNATURE)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
-        assertThat(registry.classify(prefix + "." + PAYLOAD + "." + SIGNATURE)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
-        assertThat(registry.classify(prefix + PAYLOAD.replaceFirst("^eyJ", "abc") + "." + PAYLOAD + "." + SIGNATURE))
+        assertThat(REGISTRY.classify(prefix + HEADER + "." + PAYLOAD)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
+        assertThat(REGISTRY.classify(prefix + HEADER + "." + PAYLOAD + ".")).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
+        assertThat(REGISTRY.classify(prefix + HEADER + ".." + SIGNATURE)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
+        assertThat(REGISTRY.classify(prefix + "." + PAYLOAD + "." + SIGNATURE)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
+        assertThat(REGISTRY.classify(prefix + "eyJ." + PAYLOAD + "." + SIGNATURE)).isEqualTo(new NotOurs(Reason.BAD_FORMAT));
+        assertThat(REGISTRY.classify(prefix + PAYLOAD.replaceFirst("^eyJ", "abc") + "." + PAYLOAD + "." + SIGNATURE))
             .isEqualTo(new NotOurs(Reason.BAD_FORMAT));
-        assertThat(registry.classify(prefix + HEADER + "." + PAYLOAD + "." + SIGNATURE + "." + SIGNATURE))
+        assertThat(REGISTRY.classify(prefix + HEADER + "." + PAYLOAD + "." + SIGNATURE + "." + SIGNATURE))
             .isEqualTo(new NotOurs(Reason.BAD_FORMAT));
     }
 
