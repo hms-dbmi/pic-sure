@@ -136,21 +136,24 @@ public class TokenController {
     }
 
     /**
-     * Reports which subject a token names without deciding what that subject may do. Callers use it to attribute audit events, including
-     * ones sent with an expired token, so it checks only the signature: no user lookup, session check, access rules or refresh.
+     * Reports which subject a token names without deciding what that subject may do. Callers use it to attribute audit events to a real
+     * token, so it checks only the signature: no expiry, user lookup, session check, access rules or refresh. The verdict goes in this
+     * request's own audit event, so real checks can be told apart from probes.
      */
     @Operation(
         summary = "Check a token's signed identity",
-        description = "Checks the signature and reports the subject and whether the token has expired. "
-            + "Does not check users, sessions or permissions, and does not refresh the token."
+        description = "Checks that PSAMA signed the token for a user session and reports the subject, even after the token expires. "
+            + "Refuses long-term and application tokens. Does not check users, sessions or permissions, and does not refresh the token."
     )
     @ApiResponse(responseCode = "200", description = "The identity verdict. A token that cannot be verified has verified=false and no sub.")
     @AuditEvent(type = "ACCESS", action = "token.verify_identity")
     @PostMapping(path = "/identity", produces = "application/json")
     @SecurityRequirements
     @PublicEndpoint(Access.ANONYMOUS)
-    public ResponseEntity<TokenIdentityResponse> identity(@RequestBody TokenIdentityRequest identityRequest) {
-        return ResponseEntity.ok(tokenService.verifyIdentity(identityRequest.token()));
+    public ResponseEntity<TokenIdentityResponse> identity(@RequestBody TokenIdentityRequest identityRequest, HttpServletRequest request) {
+        TokenIdentityResponse verdict = tokenService.verifyIdentity(identityRequest.token());
+        AuditAttributes.putMetadata(request, "token_identity_verified", verdict.verified());
+        return ResponseEntity.ok(verdict);
     }
 
 }

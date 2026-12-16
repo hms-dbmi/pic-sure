@@ -44,7 +44,9 @@ class ControllerAuditEventTest {
         );
         // refreshToken(String authorizationHeader, HttpServletRequest request)
         assertAuditEvent(c, "refreshToken", new Class[] {String.class, HttpServletRequest.class}, "ACCESS", "token.refresh");
-        assertAuditEvent(c, "identity", new Class[] {TokenIdentityRequest.class}, "ACCESS", "token.verify_identity");
+        assertAuditEvent(
+            c, "identity", new Class[] {TokenIdentityRequest.class, HttpServletRequest.class}, "ACCESS", "token.verify_identity"
+        );
     }
 
     @Test

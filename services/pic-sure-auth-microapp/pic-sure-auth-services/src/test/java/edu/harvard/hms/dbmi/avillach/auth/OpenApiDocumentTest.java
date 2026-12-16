@@ -64,7 +64,7 @@ class OpenApiDocumentTest {
             operation.path("requestBody").path("content").path(MediaType.APPLICATION_JSON_VALUE).path("schema").path("$ref").asText()
         ).isEqualTo("#/components/schemas/TokenIdentityRequest");
         OpenApiDocumentAssertions.assertResponseSchema(document, "post", "/token/identity", "200", "TokenIdentityResponse");
-        OpenApiDocumentAssertions.assertSchemaHasFields(document, "TokenIdentityResponse", "verified", "expired", "sub");
+        OpenApiDocumentAssertions.assertSchemaHasFields(document, "TokenIdentityResponse", "verified", "sub");
         OpenApiDocumentAssertions.assertSchemaDocumented(document, "TokenIdentityRequest", "TokenIdentityResponse");
     }
 

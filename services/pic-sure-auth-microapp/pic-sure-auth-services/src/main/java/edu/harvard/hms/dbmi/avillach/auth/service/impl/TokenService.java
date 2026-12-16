@@ -287,14 +287,14 @@ public class TokenService {
     }
 
     /**
-     * Checks a token's signature only, so an expired token still names its subject.
+     * Checks a token's signature only, so an expired token still names its subject. Long-term and application tokens are refused: the
+     * browser only ever holds a user's session token, so either one here is a token used somewhere it was never meant to be.
      *
-     * @return the signed subject and whether the token has expired, or an unverified verdict when the signature does not check out
+     * @return the signed subject, or an unverified verdict when the signature does not check out or the token is not a user session token
      */
     public TokenIdentityResponse verifyIdentity(String token) {
-        return jwtUtil.parseTokenAllowingExpiration(token).map(claims -> {
-            Date expiration = claims.getExpiration();
-            return new TokenIdentityResponse(true, expiration != null && !expiration.after(new Date()), claims.getSubject());
-        }).orElseGet(() -> new TokenIdentityResponse(false, false, null));
+        return jwtUtil.parseTokenAllowingExpiration(token).map(Claims::getSubject)
+            .filter(sub -> !sub.isBlank() && !JWTUtil.isLongTermToken(sub) && !JWTUtil.isApplicationToken(sub))
+            .map(sub -> new TokenIdentityResponse(true, sub)).orElseGet(() -> new TokenIdentityResponse(false, null));
     }
 }
