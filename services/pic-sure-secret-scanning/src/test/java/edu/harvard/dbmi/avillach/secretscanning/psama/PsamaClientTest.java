@@ -192,6 +192,15 @@ class PsamaClientTest {
     }
 
     @Test
+    void aRedirectFromPsamaIsAFailureAndItsTargetIsNeverCalled() {
+        psamaAnswers("revoke", aResponse().withStatus(307).withHeader("Location", psama.url("/elsewhere")));
+        psama.stubFor(post(urlEqualTo("/elsewhere")).willReturn(okJson("{\"status\":\"unknown\"}")));
+
+        assertThat(catchThrowableOfType(PsamaUnavailableException.class, () -> client.revoke("api-key", TOKEN))).isNotNull();
+        psama.verify(0, postRequestedFor(urlEqualTo("/elsewhere")));
+    }
+
+    @Test
     void springsDebugLoggingOfTheRequestDoesNotPrintTheToken(CapturedOutput output) {
         LoggingSystem logging = LoggingSystem.get(getClass().getClassLoader());
         psamaAnswers("lookup", okJson("{\"status\":\"unknown\"}"));

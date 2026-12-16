@@ -13,6 +13,10 @@ spring:
     client:
       connect-timeout: 2s
       read-timeout: 5s
+      redirects: dont-follow
+  servlet:
+    multipart:
+      enabled: false
 
 secret-scanning:
   github:
