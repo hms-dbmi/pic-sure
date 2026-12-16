@@ -76,8 +76,9 @@ redirects; multipart parsing is off, so every body reaches the signature check e
 A type's own `auto-revoke` (for example `secret-scanning.types.introspection.auto-revoke=true`) overrides `AUTO_REVOKE_DEFAULT`.
 Revoking an introspection token rotates it, which breaks the gateway until it's redeployed with the new one.
 
-PSAMA registers only `api-key` today. A leaked token of the three JWT types therefore ends `FAILED`: GitHub gets a 503 and retries,
-and every attempt alerts the recipients, until PSAMA supports that type. GitHub won't send them until their patterns are registered.
+PSAMA registers only `api-key` today. A leaked token of the three JWT types therefore ends `FAILED`: GitHub gets a 503 (unless the
+response deadline passed first) and may retry, and every attempt alerts the recipients. GitHub's retries are undocumented and won't
+outlast a gap in PSAMA, so revoke such a token by hand. GitHub won't send them until their patterns are registered.
 
 ### Deploying
 
@@ -87,7 +88,8 @@ and every attempt alerts the recipients, until PSAMA supports that type. GitHub 
 - **PSAMA's address.** The shipped `http://psama:8090/auth` is for PSAMA on the same private container network. Any other path
   needs an `https://` base URL, because the service sends its application token and the leaked token on that hop.
 - **Email.** Set `SMTP_HOST`, `SMTP_FROM` and `ALERT_RECIPIENTS`, and `REQUIRE_NOTIFIER=true` so that a missing setting fails
-  startup instead of leaving alerts in the log. A blank `SMTP_HOST` or `SMTP_FROM` turns SMTP off with one WARN line naming them.
+  startup instead of leaving alerts in the log. An empty `SMTP_HOST` or `SMTP_FROM` turns SMTP off with one WARN line naming them
+  (an `SMTP_FROM` of only spaces fails startup instead).
   A wrong but well-formed host, port, username or password only shows at the first send, so [send a test
   delivery](#sending-a-test-delivery) after enabling SMTP.
 - **Order.** Start the service before, or with, a gateway that has the `secret-scanning` route. Until it runs, the gateway answers
@@ -152,7 +154,7 @@ reports.
 
 Only on a non-production instance: pointing `keys-url` at your own key server lets anyone holding your test key sign deliveries.
 
-These commands make a test key pair, serve it in the format of GitHub's key endpoint, sign a delivery and post it. Run them in an
+These commands make a test key pair, serve its public key in the format of GitHub's key endpoint, sign a delivery and post it. Run them in an
 empty scratch directory; nothing in it is needed later. Set `REPO` to your pic-sure checkout, `PORT` to the service's port and
 `KEYS_PORT` to a free port for the key server.
 
@@ -185,7 +187,8 @@ SERVICE_PID=$!
 `GITHUB_TOKEN` is cleared because the service sends it to whatever `keys-url` names. On a test stack, set
 `JAVA_OPTS=-Dsecret-scanning.github.keys-url=<URL of keys.json>` and a blank `GITHUB_TOKEN` in the service's environment instead,
 serve only the `keys` directory somewhere the container can reach, and post to the stack's public
-`https://<host>/picsure/secret-scanning` (the container publishes no port).
+`https://<host>/picsure/secret-scanning` (the container publishes no port). When you're done there, remove the `keys-url`
+override, restore `GITHUB_TOKEN` and restart the service: until then it trusts only your test key and rejects GitHub's deliveries.
 
 Sign a delivery and post it. The token is a made-up word, so the service needs no PSAMA and sends no email for it:
 
@@ -203,7 +206,8 @@ Expect `HTTP/1.1 200` with an empty body, and a log line `Secret scanning reques
 skipped`. Change one byte of `delivery.json` after signing and the answer is 401.
 
 To test revoking and email on a test stack, replace the token with a throwaway API key minted on that stack, with an email address:
-it is revoked, and the alert recipients and the key's owner are emailed. A made-up value with our prefix doesn't work, because it
+with auto-revoke on and SMTP configured, it is revoked, and the alert recipients and the key's owner are emailed (with auto-revoke
+off, it stays active and only the alert recipients are told). A made-up value with our prefix doesn't work, because it
 fails the API key checksum and ends `NOT_OURS`. Stop the key server and the service (`kill $KEYS_PID $SERVICE_PID`) when you're
 done.
 
@@ -223,7 +227,7 @@ done.
    and for how long isn't documented), and each retry alerts again. A failure after the response deadline was answered 200 and is not
    retried. Either way, once PSAMA works, check the token and revoke it by hand if it's still active.
 6. False positive: report it to GitHub with the token's SHA-256.
-7. Exposure of GitHub's match data (an alert mailbox or a log reached by someone who shouldn't have it): the partner agreement (§6.4)
+7. Exposure of GitHub's match data (such as an alert or owner mailbox reached by someone who shouldn't have it): the partner agreement (§6.4)
    requires telling GitHub within 72 hours.
 
 ## Building and testing

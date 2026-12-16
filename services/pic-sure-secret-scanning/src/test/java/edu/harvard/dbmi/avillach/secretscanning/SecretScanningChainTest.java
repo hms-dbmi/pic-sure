@@ -58,7 +58,8 @@ import static org.awaitility.Awaitility.await;
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {"PSAMA_APPLICATION_TOKEN=test-application-token", "secret-scanning.github.token=", "secret-scanning.notifiers.smtp.host=",
-        "secret-scanning.response-deadline=1h", "ALERT_RECIPIENTS=" + SecretScanningChainTest.ALERT_RECIPIENT}
+        "secret-scanning.response-deadline=1h", "secret-scanning.auto-revoke.default=true",
+        "ALERT_RECIPIENTS=" + SecretScanningChainTest.ALERT_RECIPIENT}
 )
 @ExtendWith(OutputCaptureExtension.class)
 class SecretScanningChainTest {
