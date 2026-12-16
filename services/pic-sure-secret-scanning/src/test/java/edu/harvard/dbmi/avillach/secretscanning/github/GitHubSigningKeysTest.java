@@ -165,6 +165,14 @@ class GitHubSigningKeysTest {
     }
 
     @Test
+    void aTokenThatCannotBeSentAsAHeaderIsAFailedFetchAndIsNotLogged(CapturedOutput output) {
+        GitHubSigningKeys misconfigured = GitHubKeyServer.signingKeys(github, "not-a-real-token\n", clock);
+
+        assertThat(misconfigured.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Unavailable.class);
+        assertThat(output).contains("could not be fetched").doesNotContain("not-a-real-token");
+    }
+
+    @Test
     void anIdentifierMissingFromTheHeldListIsUnavailableNotUnknownWhileTheLastFetchFailed() {
         gitHubAnswers(okJson(GitHubTestSigner.keyList(signer)));
         assertThat(signingKeys.find(signer.keyIdentifier())).isInstanceOf(KeyLookup.Found.class);

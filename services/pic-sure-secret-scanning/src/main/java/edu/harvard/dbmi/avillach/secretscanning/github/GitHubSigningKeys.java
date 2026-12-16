@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import edu.harvard.dbmi.avillach.secretscanning.config.SecretScanningProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -105,7 +106,10 @@ class GitHubSigningKeys {
         return lastAttempt == null || !now.isBefore(lastAttempt.plus(interval));
     }
 
-    /** Returns whether GitHub gave a usable list. Whatever goes wrong with its answer is a failed fetch, never the caller's exception. */
+    /**
+     * Returns whether GitHub gave a usable list. Whatever goes wrong is a failed fetch, never the caller's exception. The warning names the
+     * failure's type and leaves out its message, which can quote the token.
+     */
     private boolean fetch(Instant now) {
         HeldKeys current = held;
         try {
@@ -130,7 +134,8 @@ class GitHubSigningKeys {
             held = new HeldKeys(usable, response.getHeaders().getETag(), now);
             return true;
         } catch (RuntimeException e) {
-            log.warn("GitHub's signing keys could not be fetched; {}: {}", consequence(), e.getMessage());
+            String failure = NestedExceptionUtils.getMostSpecificCause(e).getClass().getName();
+            log.warn("GitHub's signing keys could not be fetched; {}: {}", consequence(), failure);
             return false;
         }
     }
