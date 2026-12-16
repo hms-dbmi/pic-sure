@@ -35,13 +35,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * A verified delivery through the endpoint and the real processing, with PSAMA's client stubbed and SMTP off whatever the environment says.
- * The response deadline is an hour so that no answer here depends on how fast the test runs; the test about the deadline moves the clock
- * past it instead.
+ * A verified delivery through the endpoint and the real processing, with PSAMA's client stubbed, and SMTP off and auto-revoke on whatever
+ * the environment says. The response deadline is an hour so that no answer here depends on how fast the test runs; the test about the
+ * deadline moves the clock past it instead.
  */
 @SpringBootTest(
     properties = {"PSAMA_APPLICATION_TOKEN=test-application-token", "secret-scanning.response-deadline=1h",
-        "secret-scanning.notifiers.smtp.host="}
+        "secret-scanning.notifiers.smtp.host=", "secret-scanning.auto-revoke.default=true"}
 )
 @AutoConfigureMockMvc
 @ExtendWith(OutputCaptureExtension.class)

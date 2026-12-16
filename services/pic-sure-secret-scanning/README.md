@@ -77,8 +77,9 @@ A type's own `auto-revoke` (for example `secret-scanning.types.introspection.aut
 Revoking an introspection token rotates it, which breaks the gateway until it's redeployed with the new one.
 
 PSAMA registers only `api-key` today. A leaked token of the three JWT types therefore ends `FAILED`: GitHub gets a 503 (unless the
-response deadline passed first) and may retry, and every attempt alerts the recipients. GitHub's retries are undocumented and won't
-outlast a gap in PSAMA, so revoke such a token by hand. GitHub won't send them until their patterns are registered.
+response deadline passed first) and may retry, and every attempt alerts the recipients. GitHub's retries are undocumented and can't
+be relied on to outlast PSAMA's missing support for the type, so revoke such a token by hand. GitHub won't send tokens of these
+types until their patterns are registered.
 
 ### Deploying
 
@@ -111,6 +112,7 @@ must be longer than that (podman's default is 10 seconds; use `podman run --stop
 | 401 | The signature headers are missing or blank, the key identifier isn't in GitHub's list, or the signature doesn't verify against the body. |
 | 503 | GitHub's signing keys can't be fetched and the service holds no list, or holds one without that identifier while its last fetch failed (GitHub may have rotated). |
 | 400 | The signature verified, but the body isn't a JSON array of objects. |
+| 503 | Processing threw an unexpected error. The delivery is still logged, without the exception's message. |
 | 503 | Processing finished within the deadline and at least one match ended `FAILED`. GitHub retries, and every action is safe to repeat. |
 | 200 | Processing finished with no `FAILED` match, or the deadline passed first. Processing then carries on, and later failures are only logged and alerted. |
 
@@ -154,9 +156,9 @@ reports.
 
 Only on a non-production instance: pointing `keys-url` at your own key server lets anyone holding your test key sign deliveries.
 
-These commands make a test key pair, serve its public key in the format of GitHub's key endpoint, sign a delivery and post it. Run them in an
-empty scratch directory; nothing in it is needed later. Set `REPO` to your pic-sure checkout, `PORT` to the service's port and
-`KEYS_PORT` to a free port for the key server.
+These commands make a test key pair, serve its public key in the format of GitHub's key endpoint, sign a delivery and post it.
+Run them in an empty scratch directory; nothing in it is needed later. Set `REPO` to your pic-sure checkout, `PORT` to the
+service's port and `KEYS_PORT` to a free port for the key server.
 
 ```bash
 REPO=~/pic-sure
@@ -213,7 +215,9 @@ done.
 
 ## Runbook
 
-1. Read the alert: type, display prefix, deployment, action taken.
+1. Read the alert: type, display prefix, deployment, action taken. The display prefix is PSAMA's own when the alert says so.
+   Otherwise ("Unknown", "Could not process") it is the service's display form; for an API key, PSAMA's display prefix is the
+   8 characters after `picsure_u_` or `picsure_p_` in it, so that is what to search for in PSAMA.
 2. "Revoked": contact the owner if the alert says the owner wasn't told. "Yes" means a message is being sent; if one failed, an
    ERROR line with the token's SHA-256 says so.
 3. "NOT revoked" (auto-revoke is off for the type): revoke it by hand.
@@ -221,14 +225,14 @@ done.
    - Long-term token: ask the user to refresh it, or clear it from the admin side.
    - Introspection token: rotate it with `Rotate PIC-SURE Stack Secrets`.
 4. "Unknown": the token may belong to AIM-AHEAD, a dev or stage stack, or another institution's install. Check ours by display
-   prefix. Don't pass GitHub's match data (the token, URL, source or type) to another organisation.
+   prefix (step 1). Don't pass GitHub's match data (the token, URL, source or type) to another organisation.
 5. "Could not process": check that PSAMA is up, that `PSAMA_APPLICATION_TOKEN` is the registered application's current token, and
    whether PSAMA supports the token's type; the service's WARN line for the token names the cause. GitHub retries a 503 (how often
-   and for how long isn't documented), and each retry alerts again. A failure after the response deadline was answered 200 and is not
-   retried. Either way, once PSAMA works, check the token and revoke it by hand if it's still active.
+   and for how long isn't documented), and each retry alerts again. A failure after the response deadline was answered 200 and is
+   not retried. Either way, once PSAMA works, check the token and revoke it by hand if it's still active.
 6. False positive: report it to GitHub with the token's SHA-256.
-7. Exposure of GitHub's match data (such as an alert or owner mailbox reached by someone who shouldn't have it): the partner agreement (§6.4)
-   requires telling GitHub within 72 hours.
+7. Exposure of GitHub's match data (such as an alert or owner mailbox reached by someone who shouldn't have it): the partner
+   agreement (§6.4) requires telling GitHub within 72 hours.
 
 ## Building and testing
 

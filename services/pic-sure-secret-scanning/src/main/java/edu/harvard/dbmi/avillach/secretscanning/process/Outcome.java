@@ -7,7 +7,7 @@ import edu.harvard.dbmi.avillach.secretscanning.tokens.LeakedToken;
 import java.util.Optional;
 
 /**
- * What was done about one reported token. Never log one: GitHub's URL and source may appear only in alert emails, and the default
+ * What was done about one reported token. Never log one: GitHub's URL and source may appear only in emails, and the default
  * {@code toString} prints them and the owner. The {@link LeakedToken} is safe to log.
  *
  * @param token the reported token and what it was classified as
