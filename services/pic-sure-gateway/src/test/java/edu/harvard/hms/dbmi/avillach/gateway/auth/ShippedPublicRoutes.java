@@ -16,6 +16,7 @@ public final class ShippedPublicRoutes {
     public static List<PublicRoute> routes() {
         return List.of(
             new PublicRoute("/system/status", MatchKind.EXACT, Set.of("GET"), null, "SYSTEM_MONITOR"),
+            new PublicRoute("/secret-scanning", MatchKind.EXACT, Set.of("POST"), null, "GITHUB_SECRET_SCANNING"),
             new PublicRoute("/openapi.json", MatchKind.SUFFIX, null, null, null),
             new PublicRoute("/operations/banners/active", MatchKind.EXACT, Set.of("GET"), null, null),
             new PublicRoute("/operations/configuration", MatchKind.SINGLE_SEGMENT_CHILD, Set.of("GET"), Set.of("admin"), null),
