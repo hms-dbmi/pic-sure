@@ -189,26 +189,21 @@ public class AggregateService {
         return conceptMetadata.categoryValues(concepts);
     }
 
-    /** Logs why an open cross count would come back empty. Only keys are logged, never the unobfuscated counts. */
+    /**
+     * Logs why an open cross count would come back empty. A missing total is reported by {@link ObfuscationService}. Only keys are logged,
+     * never the unobfuscated counts.
+     */
     private void logOpenCrossCountProblems(Query dispatched, String body) {
-        int selected = dispatched.select() == null ? 0 : dispatched.select().size();
-        if (selected == 0) {
+        if (dispatched.select() == null || dispatched.select().isEmpty()) {
             logger.warn("Open cross count dispatched with an empty select: no study-consents paths were found on the open HPDS");
         }
         try {
             Map<String, Object> counts = body == null ? null : objectMapper.readValue(body, new TypeReference<Map<String, Object>>() {});
-            if (counts == null || counts.isEmpty()) {
-                logger.warn("Open HPDS returned an empty cross count for {} selected paths", selected);
-            } else if (!counts.containsKey(STUDIES_CONSENTS_KEY)) {
-                logger.warn(
-                    "Open HPDS cross count has {} keys but no {} total; the obfuscated response will be empty. Selected {} paths",
-                    counts.size(), STUDIES_CONSENTS_KEY, selected
-                );
-            } else if (Integer.valueOf(-1).equals(counts.get(STUDIES_CONSENTS_KEY))) {
+            if (counts != null && Integer.valueOf(-1).equals(counts.get(STUDIES_CONSENTS_KEY))) {
                 logger.warn("Open HPDS failed to count {} (returned -1); see the open HPDS log", STUDIES_CONSENTS_KEY);
             }
         } catch (IOException | IllegalArgumentException e) {
-            logger.warn("Open HPDS cross count response is not a JSON object ({} chars)", body.length(), e);
+            // ObfuscationService reports a response it cannot read.
         }
     }
 
