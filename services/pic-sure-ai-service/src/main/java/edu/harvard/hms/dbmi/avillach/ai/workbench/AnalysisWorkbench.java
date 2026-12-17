@@ -3,6 +3,7 @@ package edu.harvard.hms.dbmi.avillach.ai.workbench;
 import java.io.InputStream;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Where model-written Python runs: one session per owner ({@code CallerContext#owner()}), which holds the loaded data, and one Python
@@ -39,9 +40,9 @@ public interface AnalysisWorkbench {
 
     /**
      * Puts a file in the owner's session, starting the session (not the sandbox container) if there is none. Works at any time, also once
-     * the sandbox is running: kernels see the file at once and nothing restarts. A failed or short load ends the session: the file may be
-     * partial or may already have replaced an earlier one, so what the session held is removed and the cohort must be loaded again. Size
-     * caps belong to the caller ({@code load-cohort}).
+     * the sandbox is running: kernels see the file at once and nothing restarts. A name already in the session is refused, never replaced,
+     * and a failed or short load leaves no file under its name, so what the session held before is untouched and stays usable. Size caps
+     * belong to the caller ({@code load-cohort}).
      *
      * @param owner the session's owner
      * @param name the file name inside the session folder, such as {@code <query_id>.csv}
@@ -50,6 +51,24 @@ public interface AnalysisWorkbench {
      * @throws WorkbenchException when the file name or header is not usable, or the workbench itself fails
      */
     List<String> loadData(String owner, String name, InputStream content);
+
+    /**
+     * Makes a file this session already loaded the one run_code and describe_data use, without loading anything. Every file loaded stays in
+     * the session until it ends.
+     *
+     * @param owner the session's owner
+     * @param name the file name the earlier {@link #loadData} used
+     * @return what the session knows of the file, or empty when it has no such file (including when it has ended)
+     */
+    default Optional<LoadedFile> useData(String owner, String name) {
+        return Optional.empty();
+    }
+
+    /**
+     * Records how many data rows a file this session loaded holds, for {@link #useData} to return later. The caller counts them as the file
+     * streams in; a workbench that does not keep them ignores this.
+     */
+    default void setRowCount(String owner, String name, long rows) {}
 
     /**
      * @param owner the session's owner

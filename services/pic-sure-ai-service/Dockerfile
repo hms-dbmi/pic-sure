@@ -4,6 +4,8 @@ WORKDIR /app
 RUN apk add --no-cache docker-cli=29.9.3-r1
 COPY target/pic-sure-ai-service-*.jar /app/app.jar
 ENV PICSURE_ACTUATOR_EXPOSURE=health
+# Heap dumps are off by default; this says so outright, because a dump would hold cohort rows the workbench streams through memory. A JAVA_TOOL_OPTIONS set at deploy would replace it, so deploy-ai-service.sh passes the same flag in JAVA_OPTS.
+ENV JAVA_TOOL_OPTIONS=-XX:-HeapDumpOnOutOfMemoryError
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \

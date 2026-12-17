@@ -22,6 +22,7 @@ import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConverseModelClient;
 import edu.harvard.hms.dbmi.avillach.ai.model.ModelTurnResult;
+import edu.harvard.hms.dbmi.avillach.ai.mcp.gateway.CohortLoader;
 import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
@@ -50,11 +51,12 @@ class WorkbenchWiringTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
         .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
-        .withUserConfiguration(InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, Fakes.class)
+        .withUserConfiguration(InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CohortLoader.class, Fakes.class)
         .withPropertyValues(
             "picsure.ai.conversation.idle-timeout=60m", "picsure.ai.conversation.max-turns=50",
             "picsure.ai.conversation.max-total-chars=1000000", "picsure.ai.conversation.max-conversations-per-owner=2",
-            "picsure.ai.conversation.max-owners=10", "picsure.ai.workbench.max-runs-per-turn=3", "picsure.ai.workbench.cell-timeout=45s"
+            "picsure.ai.conversation.max-owners=10", "picsure.ai.workbench.max-runs-per-turn=3", "picsure.ai.workbench.cell-timeout=45s",
+            "picsure.ai.mcp.gateway-url=http://localhost:1", "picsure.ai.workbench.load.max-loads-per-turn=1"
         );
 
     @Test
@@ -67,7 +69,7 @@ class WorkbenchWiringTest {
             context.getBean(WorkbenchOrchestrator.class).handleWorkbench(REQUEST, CALLER);
 
             Fakes fakes = context.getBean(Fakes.class);
-            assertTrue(fakes.offered.contains("run_code") && fakes.offered.contains("describe_data"), fakes.offered.toString());
+            assertTrue(fakes.offered.containsAll(List.of("run_code", "describe_data", "load_cohort")), fakes.offered.toString());
             verify(workbench).run(CALLER.owner(), "conv-1", "print(1)", Duration.ofSeconds(45), 2);
 
             context.close();
