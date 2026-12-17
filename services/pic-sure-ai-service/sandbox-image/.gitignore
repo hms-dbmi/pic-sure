@@ -1,0 +1,6 @@
+.pylibs/
+.pytest_cache/
+__pycache__/
+sbx-image.tar
+test-output.txt
+.venv

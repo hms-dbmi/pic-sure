@@ -11,6 +11,7 @@
 **/pom.xml                @JamesPeck @ramari16 @TDeSain @srpiatt @sharra44 @Gcolon021
 **/Dockerfile             @JamesPeck @ramari16 @TDeSain @srpiatt @sharra44 @Gcolon021
 **/Dockerfile.*           @JamesPeck @ramari16 @TDeSain @srpiatt @sharra44 @Gcolon021
+/services/pic-sure-ai-service/sandbox-image/    @JamesPeck @ramari16 @TDeSain @srpiatt @sharra44 @Gcolon021
 **/src/main/resources/    @JamesPeck @ramari16 @TDeSain @srpiatt @sharra44 @Gcolon021
 
 # Schema and seed SQL. **/db/ also matches db/ dirs under src/test; keep test fixture SQL out of them.

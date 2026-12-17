@@ -94,6 +94,78 @@ The gateway's MCP tools (from `pic-sure-mcp`) plus one local tool, minus exclusi
 When changing what `pic-sure-mcp` exposes, check both sides' current code (argument names especially) rather than trusting older
 test-run logs: the two services are developed in the same tree and have drifted before.
 
+## Analysis workbench (`run_code`)
+
+`POST /ai/workbench/chat` (and `GET /ai/workbench/chat/{requestId}`) is the chat with two more local tools, `run_code` and
+`describe_data`, which run model-written Python on the data the researcher has loaded. It exists only with `AI_ENABLED` and
+`AI_WORKBENCH_ENABLED` both `true`, and needs the `ASSISTED_SEARCH` privilege. Plain `/ai/chat` never offers the tools.
+A request that asks for open access is refused with 403. So is, with 400, a `conversationId` that is not 1 to 128 letters, digits, `.`,
+`:`, `_` or `-`, because it names a kernel in the sandbox.
+
+`GET /ai/workbench/view/{viewRef}` returns what one cell produced, for the reference a reply's `cells[].viewRef` / `views[]` carries:
+`{"items": [...]}` in the order produced. Each item is one of `text` (`stream?`, `text`), `table` (`columns[{name,dtype}]`, `rows`,
+`totalRows`, `truncated`), `figure` (`png` base64, `alt?`), `error` (`ename`, `evalue`, `traceback[]`, whole) or `withheld` (`type`,
+`reason`, never content). Only those kinds leave the sandbox; HTML, SVG, scripts and widgets are `withheld`. A reference that is unknown,
+another caller's, evicted, or whose session ended answers 404. Views are held in memory only and sent `Cache-Control: no-store`.
+
+### Who can use it
+
+Two things gate the workbench: `AI_WORKBENCH_ENABLED`, a per-deployment switch (off answers 404 and offers no tools), and the
+`ASSISTED_SEARCH` privilege, the same one plain chat needs. So with the switch on, every user who can use the assistant can run code.
+There is deliberately no separate workbench privilege, to keep the gate simple while the service is not yet deployed.
+
+If per-user control is needed later (a pilot group in a shared environment, or revoking code execution without removing chat), add a
+dedicated privilege and require it **and** `ASSISTED_SEARCH`:
+
+- Add `WORKBENCH` to `AuthNaming.AuthRoleNaming` in `pic-sure-auth-microapp`. The `api-conventions` rules read that class as the list of
+  authorities a guard may name, so any other name fails `preauthorize-uses-standard-form`.
+- Seed the privilege and grant it to the intended roles in the deployment migrations: `migrations/` (every AIO project) and
+  `infra/bdc/app-infrastructure/db/` (BDC and AIM-AHEAD) are separate.
+- Guard both handlers on `WorkbenchChatController`. The convention allows only `hasAuthority('A')` or `hasAnyAuthority('A', 'B')`, and
+  `hasAnyAuthority` means *either*, so an AND needs one of: extend `SecurityRules` to accept ANDed `hasAuthority` calls; or guard on
+  `WORKBENCH` alone and let the downstream `ASSISTED_SEARCH` check on the `pic-sure-mcp` lookups cover the other (a caller without it
+  then gets tool errors rather than a 403); or check `ASSISTED_SEARCH` in code, which keeps it out of the OpenAPI document.
+- Restore the controller tests that a caller holding only one of the two privileges gets 403.
+
+Where the code runs is the `AnalysisWorkbench` interface: one session per caller, holding the loaded data, and one Python kernel per
+conversation inside it, so a caller's conversations share the data but not each other's variables. `SandboxRunner` is the real
+implementation; with the workbench on and no other `AnalysisWorkbench` bean it is the one used, and it needs `AI_WORKBENCH_SANDBOX_IMAGE`
+(startup fails without it).
+
+### The runner
+
+`SandboxRunner` starts one container per caller from the pinned sandbox image, through the container runtime's CLI (`docker` or
+`podman`, same arguments), with the caller's cohort file on a per-session runtime volume mounted at `/scratch`. It talks to the bridge in
+the container over stdin and stdout, one JSON message per line, and treats everything the bridge sends as hostile: a line that is
+malformed, over `AI_WORKBENCH_MAX_LINE_BYTES` or of an unknown type, a sandbox that is not the pinned image, or one that does not say
+`ready` within `AI_WORKBENCH_READY_TIMEOUT` ends the session. A cell that outruns its timeout is interrupted; after
+`AI_WORKBENCH_KILL_GRACE` its kernel is shut down; after that again the whole container is killed. Whenever a session ends, in any way, its
+container, volume and views are removed; a start-up sweep removes what a crash left. `run` refuses until `loadData` has put a file in
+the session. The container runtime's API socket must be reachable by the service (a mounted Docker socket is root on the host: prefer
+rootless Podman). The classes are in `ai.workbench`; the settings are in the table below.
+
+- **What is kept.** The conversation keeps each `run_code` cell's code and how it ended (`succeeded`, `errored` or `timed_out`, reported
+  by the workbench in `CellResult.outcome`), never its output. A call that never ran (bad arguments, over the run cap) or that failed
+  because the workbench itself failed keeps nothing, since it says nothing about the cell. The model gets a limited, gated view of each
+  run, wrapped as untrusted sandbox output; the browser gets view references, never content.
+- **Session lifecycle.** The service closes a caller's session when their conversations are dropped, handing the close to a background
+  thread so a slow sandbox cannot hold up chats. That is a fast path only: conversations live in memory, so after a restart, or for a
+  caller whose turn never stored a conversation, nobody calls it. **An `AnalysisWorkbench` implementation must expire sessions, and the
+  kernels of conversations no longer used, once idle longer than `AI_CONVERSATION_IDLE_TIMEOUT`**. It must also keep at most
+  `AI_CONVERSATION_MAX_CONVERSATIONS_PER_OWNER` kernels per caller (sent with every `run`), evicting the least recently used. An evicted
+  conversation gets a fresh kernel the next time it runs code, which is why the prompt asks for self-contained cells (see the interface
+  javadoc).
+- **A failed turn restarts the Python kernel.** A turn that ran code and then failed, or ended in the fallback text, is retried from
+  scratch, and the model may write the same cells again. So the conversation's kernel is restarted
+  (`AnalysisWorkbench.resetKernel(owner, conversationId)`), which drops every variable the failed turn's cells made. The session, the
+  loaded data, the caller's other conversations' kernels and the conversation are kept, because setting those up again is the expensive
+  part. The prompt asks the model for self-contained cells (no reliance on variables an earlier cell made, no in-place changes to the
+  loaded data) because of this. Letting cells build on each other across messages is a possible later change, and would need this restart
+  rethought.
+- **Reply storage.** Replies from both endpoints are kept in the same store, apart per endpoint, and count toward the same
+  `AI_CONVERSATION_MAX_RESULTS_PER_OWNER` cap. Only a caller storing that many replies within the result TTL could push out a reply they
+  have not fetched yet; raise the cap if that ever happens.
+
 ## Configuration
 
 | Variable | Required | Purpose |
@@ -110,6 +182,28 @@ test-run logs: the two services are developed in the same tree and have drifted 
 | `AI_MODEL_HTTP_MODEL_ID` | yes, if `AI_MODEL_PROVIDER=http` | Model id substituted into `/model/{modelId}/converse`. |
 | `AI_MAX_TOOL_ITERATIONS` | no, default `8` | Hard cap on tool-call round-trips per chat turn. Reaching it costs one more model call, asking the model to answer from what it has (see [Guarding against model behavior](docs/GUARDS.md)), so a turn makes at most this many plus one model calls. |
 | `AI_MAX_FILTERS` | no, default `100` | Most filters (subqueries count too) a query may hold and still be read or proposed by the model; at least 1. Over it, the researcher's query is withheld from the model and the model's own proposals are refused (see [Guarding against model behavior](docs/GUARDS.md)). The UI has no such limit: it only bounds what is resent to the model on every call, and the model is told the limit is its own. |
+| `AI_WORKBENCH_ENABLED` | no, default `false` | `true` (with `AI_ENABLED`) registers `/ai/workbench/chat` and the code-execution tools; see [Analysis workbench](#analysis-workbench-run_code). |
+| `AI_WORKBENCH_MAX_RUNS_PER_TURN` | no, default `5` | Most `run_code` calls in one turn; the next gets a tool error and the model is told to answer. At least 1. |
+| `AI_WORKBENCH_CELL_TIMEOUT` | no, default `30s` | The longest one cell may run. Passed to the workbench, which enforces it. Must be positive. |
+| `AI_WORKBENCH_SANDBOX_IMAGE` | yes, with the workbench on | The pinned sandbox image by image ID (`sha256:...`); a tarball loaded with `docker load` has no registry digest. Startup fails when it is blank. |
+| `AI_WORKBENCH_RUNTIME` | no, default `docker` | `docker` or `podman`. |
+| `AI_WORKBENCH_SANDBOX_USER` | no, default `10001:10001` | `uid:gid` of the image's `sandbox` user; the scratch helpers run as it. |
+| `AI_WORKBENCH_IDLE_TIMEOUT` | no, default `0s` | How long a session or kernel may go unused. `0s`, or anything below `AI_CONVERSATION_IDLE_TIMEOUT`, means that timeout. |
+| `AI_WORKBENCH_READY_TIMEOUT` / `AI_WORKBENCH_RESTART_TIMEOUT` | no, defaults `10s` / `60s` | How long a started sandbox has to say `ready`, and a restarted kernel to say so again. |
+| `AI_WORKBENCH_KILL_GRACE` | no, default `5s` | After a cell's timeout: interrupt, then this long before the kernel is shut down, then this long before the container is killed. |
+| `AI_WORKBENCH_REAP_INTERVAL` / `AI_WORKBENCH_SWEEP_ON_START` | no, defaults `30s` / `true` | How often idle sessions are looked for; whether leftovers from a crash are swept at start-up. |
+| `AI_WORKBENCH_PIDS_LIMIT` / `AI_WORKBENCH_MEMORY` / `AI_WORKBENCH_CPUS` | no, defaults `256` / `1g` / `1.0` | Sandbox limits. Memory is also the swap limit. |
+| `AI_WORKBENCH_SECCOMP_PROFILE` | no, default blank | Path of a seccomp profile for the runtime to load; blank uses the runtime's default. |
+| `AI_WORKBENCH_MAX_LINE_BYTES` / `AI_WORKBENCH_MAX_OUTPUT_BYTES` | no, defaults `4194304` / `16777216` | The longest line the sandbox may send (sized for the largest figure as base64), and the most output kept for one cell. |
+| `AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN` | no, default `2` | Most `load_cohort` calls in one turn, failed ones included. At least 1. |
+| `AI_WORKBENCH_LOAD_MAX_ROWS` / `AI_WORKBENCH_LOAD_MAX_BYTES` | no, defaults `1000000` / `67108864` | The most data rows and CSV bytes one cohort may hold. A larger result is refused before copying when the query service reports its size, else the load stops when the stream passes the cap. Either way nothing is loaded and the session's earlier data is untouched. Keep `AI_WORKBENCH_LOAD_MAX_BYTES` well below `AI_WORKBENCH_MEMORY`: pandas needs several times a CSV's size to read it, and the 64 MiB default is sized for the 1g default. |
+| `AI_WORKBENCH_LOAD_SUBMIT_TIMEOUT` / `_POLL_TIMEOUT` / `_POLL_INTERVAL` / `_FETCH_TIMEOUT` | no, defaults `20s` / `120s` / `2s` / `60s` | The submit call's wait; the whole wait for the query to finish (a status call never outlasts what is left of it, and a 5xx answer is retried until then); the first poll wait, which must be 10ms to 10s (startup fails otherwise) and doubles up to 10s; the result call's wait without receiving data. |
+| `AI_WORKBENCH_VIEWS_PER_OWNER` | no, default `50` | Full views kept in memory per caller; the oldest go first past this or the byte budget below. |
+| `AI_WORKBENCH_VIEW_BYTES_PER_OWNER` | no, default `134217728` | Characters of views kept in memory per caller (a rough size); the newest view is always kept. |
+| `AI_WORKBENCH_VIEW_MAX_IMAGE_BYTES` | no, default `5242880` | Largest PNG the browser is shown; a larger one is withheld. |
+| `AI_WORKBENCH_VIEW_MAX_TABLE_ROWS` | no, default `10000` | Most table rows served; the rest are cut and the table says so. |
+| `AI_WORKBENCH_VIEW_MAX_TEXT_CHARS` | no, default `1000000` | Most characters of one text item or one traceback served. |
+| `AI_WORKBENCH_GATE_*` | no | What the model may see of a run: `TABLE_ROW_LIMIT` 25, `TABLE_EDGE_ROWS` 5, `MAX_COLUMNS` 100, `MAX_CELL_CHARS` 100, `MAX_OUTPUT_CHARS` 8000, `MAX_ERROR_CHARS` 4000, `MAX_RESULTS` 10, `MAX_IMAGE_BYTES` 2000000, `INCLUDE_IMAGES` true. |
 | `AI_MCP_MODE` | no, default `gateway` | `gateway` (a real MCP client against `pic-sure-mcp`). |
 | `AI_SERVICE_TOKEN` | yes, if `AI_ENABLED=true` and `AI_MCP_MODE=gateway` | Shared secret sent as `X-PIC-SURE-AI-TOKEN` on every `/mcp` call, so the gateway admits the assistant by `ASSISTED_SEARCH` and not `PIC_SURE_MCP`. Must equal the gateway's `AI_SERVICE_TOKEN`. |
 | `PICSURE_GATEWAY_URL` | yes, if `AI_ENABLED=true` and `AI_MCP_MODE=gateway` | Base URL of the gateway's `/mcp` route. Same gateway URL `pic-sure-mcp` itself binds via `picsure.mcp.gateway-url` — one gateway URL, shared across both services' deploy config. |
@@ -122,7 +216,7 @@ test-run logs: the two services are developed in the same tree and have drifted 
 | `AI_CONVERSATION_MAX_TURNS` | no, default `50` | Turns kept per conversation; the oldest go first (and their provenance with them: a path from a dropped turn is refused, never wrongly allowed). |
 | `AI_CONVERSATION_MAX_TOTAL_CHARS` | no, default `50000000` | Bound on everything all conversations hold, in characters; least recently used go first. |
 | `AI_CONVERSATION_RESULT_TTL` | no, default `60m` | How long a turn's reply stays retrievable by `requestId`. Must be at least the idle timeout; startup fails otherwise, since a late retry would run the turn twice. |
-| `AI_CONVERSATION_MAX_RESULTS_PER_OWNER` | no, default `200` | Most turn replies kept for one caller; the oldest go first. A caller past this can run an old `requestId` again, but cannot push out anyone else's replies. |
+| `AI_CONVERSATION_MAX_RESULTS_PER_OWNER` | no, default `200` | Most turn replies kept for one caller; the oldest go first. A caller past this can run an old `requestId` again, but cannot push out anyone else's replies. Replies from `/ai/chat` and `/ai/workbench/chat` count toward the same cap. |
 | `AI_CONVERSATION_MAX_CONVERSATIONS_PER_OWNER` | no, default `2` | Conversations kept for one caller. Starting another drops their least recently used one, and the response to their next message in the dropped one carries a `notice` saying so. |
 | `AI_CONVERSATION_MAX_OWNERS` | no, default `10000` | Callers with stored conversations or replies. A new caller past this displaces the caller idle longest, with everything they hold; that caller's next message in a dropped conversation carries a `notice` about system cleanup. Bounds memory against callers that never repeat. |
 | `PICSURE_ACTUATOR_EXPOSURE` | no, default `none` (the Docker image sets `health`) | Same actuator-gating convention as every other PIC-SURE service. |
@@ -149,5 +243,9 @@ The `-Dtest` pattern keeps upstream modules' tests from running. `ArchitectureTe
 `ai.model` touches Bedrock or Spring AI types. Both this module and `pic-sure-mcp` are Spotless-clean and CI runs `spotless:check` on them, so run
 `mvn -pl services/pic-sure-ai-service spotless:apply` before you push.
 
-Model-behavior regressions are checked with the chat-test suite in `scripts/chat-test/` (single- and multi-turn questions run against
+### Helper Scripts
+
+**real-runtime**: `SbxRuntimeChecks` runs the real `ScratchStorage` and the runner against a real Docker or Podman and the real sandbox image. It is a manual tool, not a JUnit test: run it after changing `ScratchStorage`, `RuntimeCommands`, the runner or the sandbox image, and before relying on a new host. How to run it, what it checks and how to read the result: [scripts/real-runtime/README.md](scripts/real-runtime/README.md).
+
+**chat-test**: Model-behavior regressions are checked with the chat-test suite in `scripts/chat-test/` (single- and multi-turn questions run against
 a locally built service); see [docs/MODEL.md](docs/MODEL.md#regression-testing-a-model-or-prompt-change). Unit tests cannot show them.

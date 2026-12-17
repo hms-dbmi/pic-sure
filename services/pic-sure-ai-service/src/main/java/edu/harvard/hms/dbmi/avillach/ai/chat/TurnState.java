@@ -8,6 +8,8 @@ import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
+
 /** What one chat turn has learned and accepted so far. A later proposal replaces an earlier one only for the parts it sends. */
 final class TurnState {
 
@@ -69,6 +71,24 @@ final class TurnState {
     boolean selectionRepairAsked;
     /** Every successful dictionary lookup this turn, kept with the conversation so later turns can rebuild what it showed. */
     final List<ConversationTurn.ToolOutput> toolOutputs = new ArrayList<>();
+    /** Who owns the conversation, and so the workbench session ({@link CallerContext#owner()} of the original caller). */
+    String owner;
+    /** The conversation this turn belongs to, which has its own kernel in the owner's workbench session. */
+    String conversationId;
+    /** Whether this turn is on the workbench endpoint, so run_code and describe_data are offered. */
+    boolean workbenchOffered;
+    /** run_code calls made this turn, counted against the per-turn cap. */
+    int codeRuns;
+    /** How the latest run_code cell ended, set by the workbench tools; null if it did not reach the workbench or the workbench failed. */
+    CellOutcome cellOutcome;
+    /** The browser's view reference for each run this turn, in order. References only, never view content. */
+    final List<String> viewRefs = new ArrayList<>();
+    /** Each run_code cell this turn, in run order: the model's code and how it ended, never output. */
+    final List<CellEntry> cells = new ArrayList<>();
+    /** The cohorts this turn loaded, in order: counts from the loaded file only, never what the model said. */
+    final List<CohortLoad> cohortLoads = new ArrayList<>();
+    /** load_cohort calls this turn that reached the gateway, failed or not, counted against the per-turn cap. */
+    int cohortLoadAttempts;
     /** The query of the latest successful count_participants or authorized_count_participants call, or null. */
     JsonNode lastCountedQuery;
 
