@@ -11,8 +11,15 @@ import java.util.Objects;
  * @param viewRef an opaque reference the browser uses to fetch the full view ({@code ui-view-delivery}); never the view itself. Null when
  *        the run produced nothing to show
  * @param outcome how the cell ended; the chat keeps this, and not the output, with the cell's code
+ * @param hashes hashes of the cell's output, for a replay to compare against; never shown to the model or the browser. Null when the
+ *        workbench does not compute them
  */
-public record CellResult(String cellId, ModelView model, String viewRef, CellOutcome outcome) {
+public record CellResult(String cellId, ModelView model, String viewRef, CellOutcome outcome, OutputHashes hashes) {
+
+    /** A result without output hashes. */
+    public CellResult(String cellId, ModelView model, String viewRef, CellOutcome outcome) {
+        this(cellId, model, viewRef, outcome, null);
+    }
 
     public CellResult {
         Objects.requireNonNull(outcome, "A workbench must say how each cell ended");

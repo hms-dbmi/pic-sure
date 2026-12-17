@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkbenchConfigTest {
@@ -92,6 +94,58 @@ class WorkbenchConfigTest {
             assertEquals("/etc/s.json", config.seccompProfile());
             assertEquals("10001:10001", config.helperUser());
         });
+    }
+
+    @Test
+    void theViewSettingsBindFromTheirYamlKeysIntoTheRendererAndTheSink() {
+        runner.withPropertyValues(
+            "picsure.ai.workbench.sandbox-image=" + IMAGE, "picsure.ai.workbench.view.max-text-chars=5",
+            "picsure.ai.workbench.view.max-table-rows=7", "picsure.ai.workbench.view.max-image-pixels=9",
+            "picsure.ai.workbench.view.max-image-bytes=1000", "picsure.ai.workbench.view.bytes-per-owner=100",
+            "picsure.ai.workbench.views-per-owner=3"
+        ).run(context -> {
+            ViewRenderer.Limits limits = context.getBean(WorkbenchProperties.class).view().limits();
+            assertEquals(new ViewRenderer.Limits(1000, 7, 5, 9), limits);
+
+            assertTrue(
+                context.getBean(ViewRenderer.class).render(new UiView(List.of(new SandboxMessage.Stream("stdout", "abcdefgh")))).toString()
+                    .contains("abcde\\n... truncated")
+            );
+            ViewSink sink = context.getBean(ViewSink.class);
+            UiView sixty = new UiView(List.of(new SandboxMessage.Stream("stdout", "x".repeat(60))));
+            String first = sink.put("u", "s", sixty);
+            sink.put("u", "s", sixty);
+            assertTrue(sink.get("u", first).isEmpty(), "the 100-character budget evicts the first of two 60-character views");
+        });
+    }
+
+    @Test
+    void aLineLimitTooSmallForTheLargestFigureFailsStartup() {
+        // 5 MiB of PNG is about 6.7 MB as base64, so a 4 MiB line would end the session on a large figure.
+        runner.withPropertyValues("picsure.ai.workbench.sandbox-image=" + IMAGE, "picsure.ai.workbench.max-line-bytes=4194304")
+            .run(context -> {
+                assertNotNull(context.getStartupFailure());
+                assertTrue(rootMessage(context.getStartupFailure()).contains("max-line-bytes"));
+            });
+    }
+
+    @Test
+    void theLineLimitMayBeExactlyTheLargestFigureAsBase64PlusHeadroomButNotOneLess() {
+        // 3000 bytes of PNG is 4000 as base64, plus 64 KiB of headroom.
+        long needed = 4000 + 64 * 1024;
+        runner.withPropertyValues(
+            "picsure.ai.workbench.sandbox-image=" + IMAGE, "picsure.ai.workbench.view.max-image-bytes=3000",
+            "picsure.ai.workbench.max-line-bytes=" + needed
+        ).run(context -> assertNull(context.getStartupFailure()));
+        runner.withPropertyValues(
+            "picsure.ai.workbench.sandbox-image=" + IMAGE, "picsure.ai.workbench.view.max-image-bytes=3000",
+            "picsure.ai.workbench.max-line-bytes=" + (needed - 1)
+        ).run(context -> assertNotNull(context.getStartupFailure()));
+    }
+
+    @Test
+    void theDefaultsPassTheLineLimitCheck() {
+        runner.withPropertyValues("picsure.ai.workbench.sandbox-image=" + IMAGE).run(context -> assertNull(context.getStartupFailure()));
     }
 
     @Test

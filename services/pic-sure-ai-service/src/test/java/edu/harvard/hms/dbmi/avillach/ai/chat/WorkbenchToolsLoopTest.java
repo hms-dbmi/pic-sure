@@ -259,7 +259,7 @@ class WorkbenchToolsLoopTest {
         ConversationTurn.ToolOutput stored = turns.get(0).toolResults().get(0);
         assertEquals("run_code", stored.toolName());
         assertTrue(stored.argumentsJson().contains("print(df.age.mean())"));
-        assertEquals("succeeded", stored.content());
+        assertEquals("succeeded (cell_id: cell-1)", stored.content());
     }
 
     @Test
@@ -272,7 +272,7 @@ class WorkbenchToolsLoopTest {
 
             ConversationTurn.ToolOutput stored =
                 harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")).get(0).toolResults().get(0);
-            assertEquals(outcome.name().toLowerCase(java.util.Locale.ROOT), stored.content());
+            assertEquals(outcome.name().toLowerCase(java.util.Locale.ROOT) + " (cell_id: cell-1)", stored.content());
             assertTrue(stored.argumentsJson().contains("print(df.age.mean())"));
         }
     }

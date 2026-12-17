@@ -36,6 +36,12 @@ class SandboxRunnerTest {
     InMemoryViewSink views;
     SandboxRunner runner;
     FakeKernels kernels;
+    /** Each message the runner sent the bridge, with how many scratch clears had run by then: it proves the order of a replay. */
+    final java.util.List<String> bridgeLog = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private long clears() {
+        return runtime.commands.stream().filter(command -> command.contains(ScratchStorage.CLEAR_SCRIPT)).count();
+    }
 
     @BeforeEach
     void setUp() {
@@ -68,6 +74,7 @@ class SandboxRunnerTest {
             try {
                 JsonNode n = JSON.readTree(line);
                 String kernel = n.path("kernel").asText(null);
+                bridgeLog.add(n.get("type").asText() + "@clears=" + clears());
                 switch (n.get("type").asText()) {
                     case "exec" -> exec(kernel, n.get("cell").asText(), n.get("code").asText().strip());
                     case "interrupt" -> {
@@ -166,6 +173,183 @@ class SandboxRunnerTest {
         WorkbenchException e = assertThrows(WorkbenchException.class, () -> run("alice", "conv", "ok"));
         assertTrue(e.getMessage().contains("Load a cohort"));
         assertTrue(runtime.commands.isEmpty());
+    }
+
+    @Test
+    void aRunResultCarriesHashesOfTheCellsMessages() {
+        load("alice");
+
+        CellResult first = run("alice", "conv", "ok");
+        CellResult again = run("alice", "conv", "ok");
+        CellResult failed = run("alice", "conv", "boom");
+
+        assertNotNull(first.hashes());
+        assertEquals(first.hashes(), again.hashes(), "the same output hashes the same");
+        assertTrue(!first.hashes().strict().equals(failed.hashes().strict()), "a different output hashes differently");
+    }
+
+    @Test
+    void aCellIdIsNeverReusedWhenTheSessionEndsAndANewOneStarts() {
+        load("alice");
+        String first = run("alice", "conv", "ok").cellId();
+        runner.close("alice");
+        load("alice");
+
+        String second = run("alice", "conv", "ok").cellId();
+
+        assertTrue(!first.equals(second), "a cell log keyed by cell id must not see the same id twice: " + first);
+    }
+
+    // ---- replay: restart the kernel, clear the scratch folder, run the kept cells again ----
+
+    private ReplayResult replay(String owner, String conversation, String... codes) {
+        List<ReplayCell> cells = new java.util.ArrayList<>();
+        for (int i = 0; i < codes.length; i++) {
+            cells.add(new ReplayCell("k" + i, codes[i]));
+        }
+        return runner.replay(owner, conversation, cells, CELL, 2);
+    }
+
+    @Test
+    void replayRestartsTheKernelThenClearsTheScratchFolderThenRunsTheCellsInOrder() {
+        load("alice");
+        run("alice", "conv", "x=5");
+        bridgeLog.clear();
+
+        replay("alice", "conv", "ok", "show x");
+
+        assertEquals(List.of("restart@clears=0", "exec@clears=1", "exec@clears=1"), bridgeLog);
+    }
+
+    @Test
+    void replayClearsEverythingButTheLoadedCohortFiles() {
+        load("alice");
+        runner.loadData("alice", "q2.csv", bytes("patient_id,bmi\n1,22\n"));
+        run("alice", "conv", "ok");
+
+        replay("alice", "conv", "ok");
+
+        List<String> clear =
+            runtime.commands.stream().filter(command -> command.contains(ScratchStorage.CLEAR_SCRIPT)).findFirst().orElseThrow();
+        // After the script come the shell's name, the folder, then the names to keep.
+        int script = clear.indexOf(ScratchStorage.CLEAR_SCRIPT);
+        assertEquals(ScratchStorage.SANDBOX_PATH, clear.get(script + 2));
+        assertEquals(java.util.Set.of("q1.csv", "q2.csv"), java.util.Set.copyOf(clear.subList(script + 3, clear.size())));
+    }
+
+    @Test
+    void replayStartsFromAFreshKernelSoEarlierVariablesAreGone() {
+        load("alice");
+        run("alice", "conv", "x=5");
+        CellResult before = run("alice", "conv", "show x");
+
+        ReplayResult replayed = replay("alice", "conv", "show x");
+
+        assertTrue(!before.hashes().equals(replayed.hashes().getFirst()), "the replay saw no x");
+    }
+
+    @Test
+    void replayHashesMatchARunOfTheSameCode() {
+        load("alice");
+        CellResult original = run("alice", "conv", "ok");
+
+        ReplayResult replayed = replay("alice", "conv", "ok");
+
+        assertEquals(List.of(original.hashes()), replayed.hashes());
+        assertEquals(List.of(CellOutcome.SUCCEEDED), replayed.outcomes());
+    }
+
+    @Test
+    void replayKeepsNoOutputAnywhere() {
+        load("alice");
+        run("alice", "conv", "ok");
+        int viewsBefore = views.count("alice");
+
+        replay("alice", "conv", "ok", "table", "ok");
+
+        assertEquals(viewsBefore, views.count("alice"), "no view was stored for a replayed cell");
+    }
+
+    @Test
+    void replayStopsAtTheFirstCellThatDoesNotSucceed() {
+        load("alice");
+        run("alice", "conv", "ok");
+
+        ReplayResult replayed = replay("alice", "conv", "ok", "boom", "ok");
+
+        assertEquals(List.of(CellOutcome.SUCCEEDED, CellOutcome.ERRORED), replayed.outcomes());
+        assertEquals(2, replayed.hashes().size());
+    }
+
+    @Test
+    void replayOfNoCellsTouchesNothing() {
+        load("alice");
+        run("alice", "conv", "ok");
+        bridgeLog.clear();
+        long commands = runtime.commands.size();
+
+        ReplayResult replayed = replay("alice", "conv");
+
+        assertTrue(replayed.hashes().isEmpty() && replayed.outcomes().isEmpty());
+        assertTrue(bridgeLog.isEmpty());
+        assertEquals(commands, runtime.commands.size());
+    }
+
+    @Test
+    void replayLeavesOtherConversationsKernelsAlone() {
+        load("alice");
+        run("alice", "other", "x=7");
+        run("alice", "conv", "x=5");
+
+        replay("alice", "conv", "ok");
+
+        assertTrue(stdout(run("alice", "other", "show x")).contains("7"), "the other conversation still has its variable");
+    }
+
+    @Test
+    void replayWithNoDataLoadedIsRefusedAndTouchesNothing() {
+        WorkbenchException e = assertThrows(WorkbenchException.class, () -> replay("alice", "conv", "ok"));
+
+        assertTrue(e.getMessage().contains("Load a cohort"));
+        assertTrue(runtime.commands.isEmpty());
+    }
+
+    @Test
+    void replayRefusesAConversationIdTheBridgeWouldRefuseWithoutEndingTheSession() {
+        load("alice");
+        run("alice", "conv", "ok");
+
+        for (String id : List.of("has space", "", SandboxRunner.SCHEMA_KERNEL)) {
+            assertThrows(WorkbenchException.class, () -> replay("alice", id, "ok"), id);
+        }
+
+        assertEquals(1, runtime.volumes().size(), "the session and its data are still there");
+        assertNotNull(run("alice", "conv", "ok"));
+    }
+
+    @Test
+    void aReplayCellThatHangsEndsInAHardKillAndTheSessionAndItsVolumeAreGone() {
+        load("alice");
+        run("alice", "conv", "ok");
+
+        assertThrows(WorkbenchException.class, () -> replay("alice", "conv", "ok", "hang"));
+
+        assertNothingLeft("alice");
+    }
+
+    @Test
+    void aFailedClearEndsTheSessionSoNoReplayRunsOnADirtyFolder() {
+        load("alice");
+        run("alice", "conv", "ok");
+        runtime.scratch.runExit = 125;
+
+        assertThrows(WorkbenchException.class, () -> replay("alice", "conv", "ok"));
+        runtime.scratch.runExit = 0;
+
+        assertTrue(
+            bridgeLog.stream().noneMatch(line -> line.startsWith("exec") && line.endsWith("clears=0") && bridgeLog.indexOf(line) > 1)
+        );
+        assertNothingLeft("alice");
     }
 
     @Test

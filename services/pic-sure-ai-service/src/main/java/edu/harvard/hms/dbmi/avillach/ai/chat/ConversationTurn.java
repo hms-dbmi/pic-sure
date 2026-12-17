@@ -28,7 +28,8 @@ public record ConversationTurn(String message, String reply, List<ToolOutput> to
      * @param toolName the tool that ran
      * @param argumentsJson the arguments it was called with
      * @param content its result, after the service's own additions (such as the empty {@code list_facets} note). For {@code run_code} only
-     *        {@code succeeded}, {@code errored} or {@code timed_out}, as the workbench reported: the cell is kept, not what it printed
+     *        {@code succeeded}, {@code errored} or {@code timed_out}, as the workbench reported, and the cell's id: the cell is kept, not
+     *        what it printed
      */
     public record ToolOutput(String toolName, String argumentsJson, String content) {
     }
