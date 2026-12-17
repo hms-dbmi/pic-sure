@@ -23,8 +23,20 @@ public record WorkbenchProperties(
     @DefaultValue("60s") Duration restartTimeout, @DefaultValue("5s") Duration killGrace, @DefaultValue("30s") Duration reapInterval,
     @DefaultValue("true") boolean sweepOnStart, @DefaultValue("256") int pidsLimit, @DefaultValue("1g") String memory,
     @DefaultValue("1.0") String cpus, @DefaultValue("") String seccompProfile, @DefaultValue("4194304") int maxLineBytes,
-    @DefaultValue("16777216") long maxOutputBytes, @DefaultValue("50") int viewsPerOwner, @DefaultValue Gate gate
+    @DefaultValue("16777216") long maxOutputBytes, @DefaultValue("50") int viewsPerOwner, @DefaultValue Gate gate,
+    @DefaultValue View view
 ) {
+
+    /** What the browser may be shown and how much of it is kept; see {@link ViewRenderer.Limits}. */
+    public record View(
+        @DefaultValue("5242880") int maxImageBytes, @DefaultValue("10000") int maxTableRows, @DefaultValue("1000000") int maxTextChars,
+        @DefaultValue("134217728") long bytesPerOwner
+    ) {
+
+        public ViewRenderer.Limits limits() {
+            return new ViewRenderer.Limits(maxImageBytes, maxTableRows, maxTextChars);
+        }
+    }
 
     /** What the model may see of a run; see {@link ModelViewGate.Limits}. */
     public record Gate(

@@ -76,8 +76,14 @@ picsure:
       # The longest line the sandbox may send (sized for the largest figure as base64), and the most output kept per cell.
       max-line-bytes: ${AI_WORKBENCH_MAX_LINE_BYTES:4194304}
       max-output-bytes: ${AI_WORKBENCH_MAX_OUTPUT_BYTES:16777216}
-      # Full views kept in memory per owner for the browser (ui-view-delivery replaces the store).
+      # Full views kept in memory per owner for the browser (ui-view-delivery); the oldest go first past either limit.
       views-per-owner: ${AI_WORKBENCH_VIEWS_PER_OWNER:50}
+      # What the browser may be shown of a view (ui-view-delivery). Placeholder limits for spike-bdc-readiness to set.
+      view:
+        max-image-bytes: ${AI_WORKBENCH_VIEW_MAX_IMAGE_BYTES:5242880}
+        max-table-rows: ${AI_WORKBENCH_VIEW_MAX_TABLE_ROWS:10000}
+        max-text-chars: ${AI_WORKBENCH_VIEW_MAX_TEXT_CHARS:1000000}
+        bytes-per-owner: ${AI_WORKBENCH_VIEW_BYTES_PER_OWNER:134217728}
       # What the model may see of a run (gate-model-view).
       gate:
         table-row-limit: ${AI_WORKBENCH_GATE_TABLE_ROW_LIMIT:25}

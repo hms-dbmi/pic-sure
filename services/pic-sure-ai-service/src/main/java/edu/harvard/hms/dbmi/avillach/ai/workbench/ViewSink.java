@@ -13,6 +13,9 @@ public interface ViewSink {
      */
     String put(String owner, String sessionId, UiView view);
 
+    /** The view only if it is the owner's and has not been dropped, evicted or ended with its session. */
+    java.util.Optional<UiView> get(String owner, String ref);
+
     /** Drops every view of that session of the owner. Called when the session ends in any way. Never throws. */
     void dropAll(String owner, String sessionId);
 }

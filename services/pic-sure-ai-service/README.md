@@ -102,6 +102,12 @@ test-run logs: the two services are developed in the same tree and have drifted 
 A request that asks for open access is refused with 403. So is, with 400, a `conversationId` that is not 1 to 128 letters, digits, `.`,
 `:`, `_` or `-`, because it names a kernel in the sandbox.
 
+`GET /ai/workbench/view/{viewRef}` returns what one cell produced, for the reference a reply's `cells[].viewRef` / `views[]` carries:
+`{"items": [...]}` in the order produced. Each item is one of `text` (`stream?`, `text`), `table` (`columns[{name,dtype}]`, `rows`,
+`totalRows`, `truncated`), `figure` (`png` base64, `alt?`), `error` (`ename`, `evalue`, `traceback[]`, whole) or `withheld` (`type`,
+`reason`, never content). Only those kinds leave the sandbox; HTML, SVG, scripts and widgets are `withheld`. A reference that is unknown,
+another caller's, evicted, or whose session ended answers 404. Views are held in memory only and sent `Cache-Control: no-store`.
+
 ### Who can use it
 
 Two things gate the workbench: `AI_WORKBENCH_ENABLED`, a per-deployment switch (off answers 404 and offers no tools), and the
@@ -192,7 +198,11 @@ rootless Podman). The classes are in `ai.workbench`; the settings are in the tab
 | `AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN` | no, default `2` | Most `load_cohort` calls in one turn, failed ones included. At least 1. |
 | `AI_WORKBENCH_LOAD_MAX_ROWS` / `AI_WORKBENCH_LOAD_MAX_BYTES` | no, defaults `1000000` / `67108864` | The most data rows and CSV bytes one cohort may hold. A larger result is refused before copying when the query service reports its size, else the load stops when the stream passes the cap. Either way nothing is loaded and the session's earlier data is untouched. Keep `AI_WORKBENCH_LOAD_MAX_BYTES` well below `AI_WORKBENCH_MEMORY`: pandas needs several times a CSV's size to read it, and the 64 MiB default is sized for the 1g default. |
 | `AI_WORKBENCH_LOAD_SUBMIT_TIMEOUT` / `_POLL_TIMEOUT` / `_POLL_INTERVAL` / `_FETCH_TIMEOUT` | no, defaults `20s` / `120s` / `2s` / `60s` | The submit call's wait; the whole wait for the query to finish (a status call never outlasts what is left of it, and a 5xx answer is retried until then); the first poll wait, which must be 10ms to 10s (startup fails otherwise) and doubles up to 10s; the result call's wait without receiving data. |
-| `AI_WORKBENCH_VIEWS_PER_OWNER` | no, default `50` | Full views kept in memory per caller until `ui-view-delivery` replaces the store. |
+| `AI_WORKBENCH_VIEWS_PER_OWNER` | no, default `50` | Full views kept in memory per caller; the oldest go first past this or the byte budget below. |
+| `AI_WORKBENCH_VIEW_BYTES_PER_OWNER` | no, default `134217728` | Characters of views kept in memory per caller (a rough size); the newest view is always kept. |
+| `AI_WORKBENCH_VIEW_MAX_IMAGE_BYTES` | no, default `5242880` | Largest PNG the browser is shown; a larger one is withheld. |
+| `AI_WORKBENCH_VIEW_MAX_TABLE_ROWS` | no, default `10000` | Most table rows served; the rest are cut and the table says so. |
+| `AI_WORKBENCH_VIEW_MAX_TEXT_CHARS` | no, default `1000000` | Most characters of one text item or one traceback served. |
 | `AI_WORKBENCH_GATE_*` | no | What the model may see of a run: `TABLE_ROW_LIMIT` 25, `TABLE_EDGE_ROWS` 5, `MAX_COLUMNS` 100, `MAX_CELL_CHARS` 100, `MAX_OUTPUT_CHARS` 8000, `MAX_ERROR_CHARS` 4000, `MAX_RESULTS` 10, `MAX_IMAGE_BYTES` 2000000, `INCLUDE_IMAGES` true. |
 | `AI_MCP_MODE` | no, default `gateway` | `gateway` (a real MCP client against `pic-sure-mcp`). |
 | `AI_SERVICE_TOKEN` | yes, if `AI_ENABLED=true` and `AI_MCP_MODE=gateway` | Shared secret sent as `X-PIC-SURE-AI-TOKEN` on every `/mcp` call, so the gateway admits the assistant by `ASSISTED_SEARCH` and not `PIC_SURE_MCP`. Must equal the gateway's `AI_SERVICE_TOKEN`. |

@@ -25,7 +25,13 @@ class WorkbenchConfig {
     @Bean
     @ConditionalOnMissingBean(ViewSink.class)
     ViewSink viewSink(WorkbenchProperties properties) {
-        return new InMemoryViewSink(properties.viewsPerOwner());
+        return new InMemoryViewSink(properties.viewsPerOwner(), properties.view().bytesPerOwner());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ViewRenderer.class)
+    ViewRenderer viewRenderer(WorkbenchProperties properties) {
+        return new ViewRenderer(properties.view().limits());
     }
 
     @Bean(destroyMethod = "close")
