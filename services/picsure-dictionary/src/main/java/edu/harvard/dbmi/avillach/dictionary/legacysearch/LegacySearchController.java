@@ -1,6 +1,6 @@
 package edu.harvard.dbmi.avillach.dictionary.legacysearch;
 
-import edu.harvard.dbmi.avillach.dictionary.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.dictionary.filter.Filter;
 import edu.harvard.dbmi.avillach.dictionary.legacysearch.model.LegacyResponse;
 import edu.harvard.dbmi.avillach.dictionary.legacysearch.model.LegacySearchCriteria;

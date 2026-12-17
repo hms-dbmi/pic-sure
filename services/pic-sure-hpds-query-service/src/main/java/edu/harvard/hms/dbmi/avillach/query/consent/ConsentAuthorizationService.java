@@ -1,5 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.query.consent;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -46,8 +47,46 @@ public class ConsentAuthorizationService {
             return;
         }
         requireAuthorizationHeader(authorizationHeader);
-        Query query = request.getQuery() instanceof Query typed ? typed : MAPPER.convertValue(request.getQuery(), Query.class);
-        request.setQuery(query.setUserConsents(asUserConsents(client.fetch(authorizationHeader))));
+        request.setQuery(typed(request).setUserConsents(asUserConsents(client.fetch(authorizationHeader))));
+    }
+
+    /**
+     * Returns the consents the caller holds right now, in the form a query row stores them.
+     *
+     * @param backend the ingress {@code {backend}} segment
+     * @param authorizationHeader the caller's {@code Authorization} header
+     * @return the consent values, sorted; empty, and read from nowhere, when consent authorization is off or the backend is not
+     *         {@code auth}
+     * @throws PicsureException 403 {@code consent_denied} when the caller holds no consents; 502 {@code consent_lookup_failed} when the
+     *         header is missing or the lookup fails
+     */
+    public List<String> currentConsents(String backend, String authorizationHeader) {
+        if (!enabled || !"auth".equals(backend)) {
+            return List.of();
+        }
+        requireAuthorizationHeader(authorizationHeader);
+        return asUserConsents(client.fetch(authorizationHeader)).stream().map(UserConsent::value).sorted().toList();
+    }
+
+    /**
+     * Scopes the query of a request exactly as {@link #scopeQuery} does, with consents the caller of this method already fetched through
+     * {@link #currentConsents}. A route that also stores the consents uses it so that the consents it sends and the consents it stores come
+     * from one lookup.
+     *
+     * @param backend the ingress {@code {backend}} segment
+     * @param request the envelope whose query is replaced by the scoped one; left as it is when consent authorization is off or the backend
+     *        is not {@code auth}
+     * @param consents the caller's consents as {@link #currentConsents} returned them
+     */
+    public void scopeWithConsents(String backend, QueryRequest request, List<String> consents) {
+        if (!enabled || !"auth".equals(backend)) {
+            return;
+        }
+        request.setQuery(typed(request).setUserConsents(asUserConsents(Set.copyOf(consents))));
+    }
+
+    private static Query typed(QueryRequest request) {
+        return request.getQuery() instanceof Query typed ? typed : MAPPER.convertValue(request.getQuery(), Query.class);
     }
 
     public void verifyReadAccess(String backend, StoredQuery stored, String authorizationHeader) {
@@ -65,7 +104,7 @@ public class ConsentAuthorizationService {
         Set<UserConsent> userConsents = consents.stream().filter(Objects::nonNull).filter(consent -> !consent.isBlank())
             .map(UserConsent::new).collect(Collectors.toSet());
         if (userConsents.isEmpty()) {
-            throw consentDenied();
+            throw new PicsureException(HttpStatus.FORBIDDEN, "consent_denied", "Consent does not permit this request");
         }
         return userConsents;
     }

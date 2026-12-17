@@ -27,19 +27,20 @@ jobs:
         with:
           fetch-depth: 0
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: .github/scripts/risk/package-lock.json
       - name: Install jscpd
         run: npm ci --prefix .github/scripts/risk --ignore-scripts --no-audit --no-fund
-      # Fails only on clones origin/${BASE_REF} doesn't have (--baseline-from-ref needs fetch-depth: 0).
+      # jscpd marks clones origin/${BASE_REF} doesn't have as new (--baseline-from-ref needs fetch-depth: 0).
       # --fail-on-empty catches filters that match no files.
       # --ignore-pattern skips import lines. Many files import the same classes, so any new import can break one
       # long matching run of imports into shorter pieces, and each piece is then reported as a new clone.
-      # jscpd writes only a JSON report (no console dump). duplication-report.mjs turns the new clones into a
-      # job summary plus inline annotations, then the step fails with jscpd's own exit code.
+      # jscpd writes only a JSON report (no console dump). duplication-report.mjs fails the step on new clones that
+      # include code this PR adds (from the diff below), or when jscpd itself fails. A new clone with no added code
+      # inside it only moved the boundaries of duplication the base already had, so it is listed without failing.
       - name: Check for new duplicated code
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -51,15 +52,15 @@ jobs:
             --ignore-pattern '(?m)^\s*import\s+[^;]+;' \
             --min-lines 6 --min-tokens 60 \
             --baseline-from-ref "origin/${BASE_REF}" \
-            --fail-on-new-clones 0 \
             --fail-on-empty \
             --skip-comments \
             --reporters json --output "$RUNNER_TEMP/jscpd" --silent \
             . || status=$?
-          if [ -f "$RUNNER_TEMP/jscpd/jscpd-report.json" ]; then
-            node .github/scripts/risk/duplication-report.mjs "$RUNNER_TEMP/jscpd/jscpd-report.json" "$status"
+          if [ ! -f "$RUNNER_TEMP/jscpd/jscpd-report.json" ]; then
+            exit "$status"
           fi
-          exit "$status"
+          git diff --unified=0 --find-renames "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/pr.diff"
+          node .github/scripts/risk/duplication-report.mjs "$RUNNER_TEMP/jscpd/jscpd-report.json" "$status" "$RUNNER_TEMP/pr.diff"
       # The summary lists only the first few clones; the artifact has all of them.
       - name: Upload duplication report
         if: failure()

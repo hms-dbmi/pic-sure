@@ -8,10 +8,13 @@ import java.util.List;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.CsvWriter;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.ResultWriter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
 
 public class ResultStoreStream extends InputStream {
+
+    private static final Logger log = LoggerFactory.getLogger(ResultStoreStream.class);
 
     private ResultWriter writer;
     private InputStream in;
@@ -117,8 +120,31 @@ public class ResultStoreStream extends InputStream {
         return writer.getFile().length();
     }
 
+    /**
+     * Prepares the writer, as {@link ResultWriter#prepare()} describes it, runs the work that appends this stream's rows, and logs how long
+     * the run took.
+     *
+     * @param fill appends the rows, typically a processor running the query
+     * @param startTime when the run started, in epoch milliseconds
+     * @return the row count afterwards, as {@link #getNumRows()} reports it
+     */
+    public int prepareAndFill(Runnable fill, long startTime) {
+        writer.prepare();
+        fill.run();
+        long durationMs = System.currentTimeMillis() - startTime;
+        log.info("Ran Query in {}ms for {} rows and {} columns", durationMs, numRows, originalHeader.length);
+        return numRows;
+    }
+
     public void closeWriter() {
         writer.close();
+    }
+
+    /**
+     * Releases the writer of a result that will never be read, as {@link ResultWriter#abandon()} describes it.
+     */
+    public void abandonWriter() {
+        writer.abandon();
     }
 
     public File getFile() {
