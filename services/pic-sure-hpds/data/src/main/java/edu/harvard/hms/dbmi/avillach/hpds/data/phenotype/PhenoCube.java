@@ -123,12 +123,12 @@ public class PhenoCube<V extends Comparable<V>> implements Serializable {
             maxIndex = seekForMaxIndex(maxSearchIndex, maxKeyAndValue, sortedByValue);
         }
 
-        return Arrays.copyOfRange(sortedByValue, minIndex, maxIndex);
+        return Arrays.copyOfRange(sortedByValue, minIndex, Math.max(minIndex, maxIndex));
     }
 
     private int seekForMinIndex(int minSearchIndex, KeyAndValue<V> minEntry, KeyAndValue<V>[] sortedByValue) {
-
-        minSearchIndex--;
+        // The insertion point of a value above every entry is past the end of the array.
+        minSearchIndex = Math.min(minSearchIndex - 1, sortedByValue.length - 1);
 
         Comparator<KeyAndValue<V>> comparator = (a, b) -> {
             return a.value.compareTo(b.value);
