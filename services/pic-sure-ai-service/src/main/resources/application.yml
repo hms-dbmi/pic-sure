@@ -37,6 +37,10 @@ picsure:
       max-runs-per-turn: ${AI_WORKBENCH_MAX_RUNS_PER_TURN:5}
       # The longest one cell may run. Passed to the workbench, which enforces it and reports a timeout to the model.
       cell-timeout: ${AI_WORKBENCH_CELL_TIMEOUT:30s}
+      # save_notebook and rerun_all run the kept cells again from a clean start, to check the download reproduces.
+      replay:
+        # Most cells one replay runs; more is refused before the sandbox is asked. A replay counts as one run toward max-runs-per-turn.
+        max-cells: ${AI_WORKBENCH_REPLAY_MAX_CELLS:50}
       # load_cohort: rows reach the session through the gateway's /hpds/auth/query (submit, poll, fetch) as the researcher. The query service
       # reads a whole result into memory, so keep the caps below what its heap handles. Placeholder defaults until spike-bdc-readiness sets them; max-bytes is sized so pandas can read a full file within the sandbox memory limit (AI_WORKBENCH_MEMORY, 1g).
       load:
@@ -73,11 +77,20 @@ picsure:
       cpus: ${AI_WORKBENCH_CPUS:1.0}
       # Blank uses the runtime's default seccomp profile.
       seccomp-profile: ${AI_WORKBENCH_SECCOMP_PROFILE:}
-      # The longest line the sandbox may send (sized for the largest figure as base64), and the most output kept per cell.
-      max-line-bytes: ${AI_WORKBENCH_MAX_LINE_BYTES:4194304}
+      # The longest line the sandbox may send, and the most output kept per cell. A longer line ends the session, so the line limit must
+      # cover the largest figure as base64 (view.max-image-bytes times 4/3, plus 64 KiB); startup fails if it does not.
+      max-line-bytes: ${AI_WORKBENCH_MAX_LINE_BYTES:8388608}
       max-output-bytes: ${AI_WORKBENCH_MAX_OUTPUT_BYTES:16777216}
-      # Full views kept in memory per owner for the browser (ui-view-delivery replaces the store).
+      # Full views kept in memory per owner for the browser (ui-view-delivery); the oldest go first past either limit.
       views-per-owner: ${AI_WORKBENCH_VIEWS_PER_OWNER:50}
+      # What the browser may be shown of a view (ui-view-delivery). Placeholder limits for spike-bdc-readiness to set.
+      view:
+        max-image-bytes: ${AI_WORKBENCH_VIEW_MAX_IMAGE_BYTES:5242880}
+        max-table-rows: ${AI_WORKBENCH_VIEW_MAX_TABLE_ROWS:10000}
+        max-text-chars: ${AI_WORKBENCH_VIEW_MAX_TEXT_CHARS:1000000}
+        max-image-pixels: ${AI_WORKBENCH_VIEW_MAX_IMAGE_PIXELS:25000000}
+        # Counted in characters of the views' text, not bytes of heap: a rough size, so leave room under the container's memory.
+        bytes-per-owner: ${AI_WORKBENCH_VIEW_BYTES_PER_OWNER:134217728}
       # What the model may see of a run (gate-model-view).
       gate:
         table-row-limit: ${AI_WORKBENCH_GATE_TABLE_ROW_LIMIT:25}

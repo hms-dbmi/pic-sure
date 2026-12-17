@@ -64,9 +64,7 @@ public record ChatResponse(
         this(response, query, facets, search, notice, views, cohortLoads, null);
     }
 
-    public ChatResponse(
-        String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views
-    ) {
+    public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views) {
         this(response, query, facets, search, notice, views, null);
     }
 
@@ -93,8 +91,8 @@ public record ChatResponse(
     /** @return this response carrying the cohorts the turn loaded; an empty list is left out */
     public ChatResponse withCohortLoads(List<CohortLoad> cohortLoads) {
         return new ChatResponse(
-            response, query, facets, search, notice, views,
-            cohortLoads == null || cohortLoads.isEmpty() ? null : List.copyOf(cohortLoads), cells
+            response, query, facets, search, notice, views, cohortLoads == null || cohortLoads.isEmpty() ? null : List.copyOf(cohortLoads),
+            cells
         );
     }
 

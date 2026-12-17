@@ -91,8 +91,14 @@ class LoadCohortTest {
         return loader(1000, 1_000_000, Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(2));
     }
 
+    private final CellLogStore logs = new CellLogStore(Duration.ofHours(1), 100);
+
     private WorkbenchTools tools(CohortLoader loader) {
-        return new WorkbenchTools(workbench, JSON, 5, Duration.ofSeconds(30), 3, loader, 2);
+        return new WorkbenchTools(workbench, JSON, 5, Duration.ofSeconds(30), 3, loader, 2, logs);
+    }
+
+    private List<String> loggedFiles() {
+        return logs.forKey(new ConversationStore.Key(CALLER.owner(), "conv-1")).files();
     }
 
     private void stubHappyPath(String csv) {
@@ -546,6 +552,35 @@ class LoadCohortTest {
         assertEquals(List.of(file), List.copyOf(workbench.files.keySet()), "no second copy");
         assertEquals(0, state.cohortLoadAttempts);
         assertTrue(state.cohortLoads.isEmpty());
+    }
+
+    @Test
+    void aLoadNotesTheCohortFileInTheConversationsCellLogForTheDownloadHeader() {
+        stubHappyPath(CSV);
+
+        tools(loader()).call("load_cohort", args("{}"), CALLER, turn());
+
+        assertEquals(List.of(submittedFile()), loggedFiles());
+    }
+
+    @Test
+    void askingForTheSameQueryAgainNotesTheFileOnce() {
+        stubHappyPath(CSV);
+        WorkbenchTools tools = tools(loader());
+        tools.call("load_cohort", args("{}"), CALLER, turn());
+
+        tools.call("load_cohort", args("{}"), CALLER, turn());
+
+        assertEquals(List.of(submittedFile()), loggedFiles());
+    }
+
+    @Test
+    void aFailedLoadNotesNoFile() {
+        server.stubFor(post(urlEqualTo("/hpds/auth/query")).willReturn(aResponse().withStatus(500)));
+
+        tools(loader()).call("load_cohort", args("{}"), CALLER, turn());
+
+        assertEquals(List.of(), loggedFiles());
     }
 
     @Test

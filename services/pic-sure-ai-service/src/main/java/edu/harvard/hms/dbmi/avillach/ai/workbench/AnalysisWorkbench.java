@@ -95,6 +95,26 @@ public interface AnalysisWorkbench {
     void resetKernel(String owner, String conversationId);
 
     /**
+     * Runs cells again from a clean start, to check that they reproduce: restarts the conversation's kernel, clears the session's scratch
+     * folder except the loaded cohort files, then runs the cells in order and keeps only a hash of each cell's output. Nothing computed
+     * during the replay is stored, shown or logged. It stops at the first cell that does not succeed.
+     *
+     * <p>The scratch folder is shared by the owner's conversations, so clearing it removes files another conversation's cells wrote there
+     * (not their variables, and not the cohort files).
+     *
+     * @param owner the session's owner
+     * @param conversationId the conversation whose kernel is restarted and runs the cells
+     * @param cells the cells to run, in order
+     * @param timeout the longest each cell may run, as for {@link #run}
+     * @param maxKernelsPerOwner as for {@link #run}
+     * @return how each cell ended and the hashes of its output
+     * @throws WorkbenchException when the workbench itself fails; a failure that ends the session removes its data
+     */
+    default ReplayResult replay(String owner, String conversationId, List<ReplayCell> cells, Duration timeout, int maxKernelsPerOwner) {
+        throw new WorkbenchException("This workbench cannot replay cells.");
+    }
+
+    /**
      * Ends every session and deletes everything they hold. Called when the service shuts down, which is how switching the workbench off (a
      * restart) closes the sessions. A no-op when there are none, and it must not throw.
      */

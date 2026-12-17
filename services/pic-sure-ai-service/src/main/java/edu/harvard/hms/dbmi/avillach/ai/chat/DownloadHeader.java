@@ -1,0 +1,31 @@
+package edu.harvard.hms.dbmi.avillach.ai.chat;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ScratchStorage;
+
+/**
+ * The note at the top of a downloaded file. It comes from the service's own records of the cohort files the session loaded, never from the
+ * model's text, so a file name is checked against the plain scratch-file rule and anything else is left out.
+ */
+final class DownloadHeader {
+
+    static final String TITLE = "Analysis code from PIC-SURE";
+    static final String NO_OUTPUTS = "This file holds the code only. Outputs are not included: no tables, figures or printed text.";
+    static final String RUN_IT = "To run it, export the same cohort from PIC-SURE and save it beside this file as:";
+    static final String NO_FILE = "No cohort file was recorded for this analysis.";
+
+    private DownloadHeader() {}
+
+    /** @return the names that are plain scratch-file names, in the order given */
+    static List<String> usableFiles(List<String> names) {
+        List<String> usable = new ArrayList<>();
+        for (String name : names) {
+            if (ScratchStorage.isValidFileName(name) && !usable.contains(name)) {
+                usable.add(name);
+            }
+        }
+        return usable;
+    }
+}

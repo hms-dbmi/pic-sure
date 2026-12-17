@@ -93,7 +93,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         "The authorized count tools give exact counts, limited to the studies and consents the researcher can access. A count of zero is a real result: report it as zero and do not guess why. If a count is refused for lack of access, say so and that they may need to request access to that data. You have no open-access counts here; if they ask for an open-access number or a feasibility check beyond their access, say the Discover page gives those."
     );
 
-    private static final Pattern WORKBENCH_CONVERSATION_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
+    static final Pattern WORKBENCH_CONVERSATION_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
 
     private static final String WORKBENCH_PROMPT = loadPrompt("/prompts/workbench-prompt.txt");
 
@@ -271,6 +271,10 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
      * again is the expensive part.
      */
     private void resetKernelAfterFailedTurn(String owner, String conversationId, TurnStats stats) {
+        if (stats.cellLogCheckpoint != null && workbenchTools != null) {
+            // The retry runs the same cells again, so what the failed turn logged (cells, drops, files) must not stay.
+            workbenchTools.rollBack(owner, conversationId, stats.cellLogCheckpoint);
+        }
         if (stats.codeRan && workbenchTools != null) {
             workbenchTools.resetKernel(owner, conversationId);
         }
@@ -314,6 +318,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         String systemPrompt = isAuthorized(caller) ? AUTHORIZED_PROMPT : OPEN_PROMPT;
         tools.add(proposeQueryTool.definition());
         if (workbench) {
+            stats.cellLogCheckpoint = workbenchTools.checkpoint(owner, request.conversationId());
             tools.addAll(workbenchTools.definitions());
             systemPrompt = systemPrompt + " " + WORKBENCH_PROMPT;
         }
@@ -396,8 +401,9 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             proposeCountedQuery(turn.text(), history, caller, state, stats);
         }
 
-        ChatResponse response = respond(turn.hasToolCalls() ? null : turn.text(), state, request).withViews(state.viewRefs)
-            .withCohortLoads(state.cohortLoads).withCells(state.cells);
+        ChatResponse response =
+            respond(turn.hasToolCalls() ? null : turn.text(), state, request).withViews(state.viewRefs).withCohortLoads(state.cohortLoads)
+                .withCells(workbench ? workbenchTools.withChanges(owner, request.conversationId(), state.cells) : state.cells);
         List<String> proposed = new ArrayList<>();
         if (response.query() != null) {
             proposed.add("query");
@@ -595,8 +601,12 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             if (WorkbenchTools.RUN_CODE.equals(call.name()) && state.cellOutcome != null) {
                 // Only a cell the kernel ran is kept, with how it ended. Its output is not: that is derived from patient data and nothing
                 // reads it back. A workbench failure says nothing about the cell, so it keeps nothing.
+                // The cell id goes with it so a later turn can name the cell in replaces, drop_cell or save_notebook.
                 state.toolOutputs.add(
-                    new ConversationTurn.ToolOutput(call.name(), call.argumentsJson(), state.cellOutcome.name().toLowerCase(Locale.ROOT))
+                    new ConversationTurn.ToolOutput(
+                        call.name(), call.argumentsJson(),
+                        state.cellOutcome.name().toLowerCase(Locale.ROOT) + " (cell_id: " + state.cells.getLast().cellId() + ")"
+                    )
                 );
             }
             if (!result.error()) {
