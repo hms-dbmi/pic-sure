@@ -6,6 +6,7 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.PhenoCube;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.dictionary.DictionaryService;
+import edu.harvard.hms.dbmi.avillach.hpds.processing.dictionary.DictionaryUnavailableException;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.PfbWriter;
 import org.apache.avro.Schema;
 import org.apache.avro.file.DataFileReader;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -35,7 +37,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -129,6 +133,52 @@ class MultiValueQueryV3ProcessorSampleTest {
         assertEquals(List.of("inside sample"), texts(patients.get(0), "_phs123_lab_"));
         assertEquals(List.of("84"), texts(patients.get(1), "_demographics_age_"));
         assertEquals(List.of(), texts(patients.get(1), "_phs123_lab_"));
+    }
+
+    /**
+     * Runs a sample PFB export as a job. The dictionary must be asked before the cohort is computed or sampled, and the file must still
+     * hold the sampled participants.
+     */
+    @Test
+    void samplePfbJobAsksTheDictionaryBeforeComputingTheCohort() throws IOException {
+        Query query = new Query(List.of(AGE_PATH), List.of(), null, List.of(), ResultType.DATAFRAME_PFB, null, UUID.randomUUID(), true);
+        Set<Integer> cohort = new TreeSet<>(Set.of(1, 2, 3));
+        when(queryExecutor.getPatientSubsetForQuery(query)).thenReturn(cohort);
+        when(cohortSampler.sample(query, cohort)).thenReturn(new TreeSet<>(Set.of(2)));
+        givenColumns(query);
+        givenCube(cube(AGE_PATH, new KeyAndValue<>(1, "81"), new KeyAndValue<>(2, "82"), new KeyAndValue<>(3, "83")));
+        when(dictionaryService.getConcepts(query.select())).thenReturn(List.of());
+        File avroFile = tempDir.resolve("result.avro").toFile();
+        AsyncResult job = new AsyncResult(query, processor, new PfbWriter(avroFile, query.id().toString(), dictionaryService))
+            .setId(query.id().toString());
+
+        job.run();
+
+        assertEquals(AsyncResult.Status.SUCCESS, job.getStatus());
+        InOrder order = inOrder(dictionaryService, queryExecutor, cohortSampler);
+        order.verify(dictionaryService).getConcepts(query.select());
+        order.verify(queryExecutor).getPatientSubsetForQuery(query);
+        order.verify(cohortSampler).sample(query, cohort);
+        assertEquals(List.of("2"), patientRows(avroFile).stream().map(patient -> patient.get("patient_id").toString()).toList());
+    }
+
+    /**
+     * A PFB job whose dictionary call fails must end in error without computing the cohort or reading a cube, and must leave no Avro
+     * content behind.
+     */
+    @Test
+    void pfbJobWithAFailingDictionaryEndsInErrorBeforeAnyCohortWork() {
+        Query pfbQuery = new Query(List.of(AGE_PATH), List.of(), null, List.of(), ResultType.DATAFRAME_PFB, null, UUID.randomUUID(), true);
+        when(dictionaryService.getConcepts(pfbQuery.select())).thenThrow(new DictionaryUnavailableException("dictionary is down"));
+        File avroFile = tempDir.resolve("result.avro").toFile();
+        AsyncResult job = new AsyncResult(pfbQuery, processor, new PfbWriter(avroFile, pfbQuery.id().toString(), dictionaryService))
+            .setId(pfbQuery.id().toString());
+
+        job.run();
+
+        assertEquals(AsyncResult.Status.ERROR, job.getStatus());
+        verifyNoInteractions(queryExecutor, phenotypicObservationStore, cohortSampler);
+        assertTrue(!avroFile.exists() || avroFile.length() == 0);
     }
 
     private void givenColumns(Query query) {

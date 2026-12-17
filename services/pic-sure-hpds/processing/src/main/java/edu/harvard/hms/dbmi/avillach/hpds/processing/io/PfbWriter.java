@@ -70,7 +70,7 @@ public class PfbWriter implements ResultWriter {
     private DataFileWriter<GenericRecord> dataFileWriter;
 
     /**
-     * Creates a writer for one export. Nothing is fetched or written until rows arrive or the writer is closed.
+     * Creates a writer for one export. Nothing is fetched or written until the writer is prepared, rows arrive, or the writer is closed.
      *
      * @param tempFile the file the Avro content is written to
      * @param queryId the query id, used in the patient and data dictionary node names
@@ -85,7 +85,8 @@ public class PfbWriter implements ResultWriter {
     }
 
     /**
-     * Records the fields of this export. Nothing is fetched or written until the first rows arrive or the writer is closed.
+     * Records the fields of this export. Nothing is fetched or written until the writer is prepared, the first rows arrive, or the writer
+     * is closed.
      *
      * @param data the concept paths to export, in column order
      */
@@ -93,6 +94,18 @@ public class PfbWriter implements ResultWriter {
     public void writeHeader(String[] data) {
         originalFields = List.of(data);
         formattedFields = uniqueFieldNames(originalFields);
+    }
+
+    /**
+     * Fetches the concept details and writes the metadata and data dictionary records, so a dictionary failure ends the export before any
+     * cohort or row work. Rows written and a close afterwards reuse this header. Calling it again after it succeeded does nothing.
+     *
+     * @throws DictionaryUnavailableException if the concept details cannot be fetched
+     * @throws UncheckedIOException if the Avro file cannot be created or written
+     */
+    @Override
+    public void prepare() {
+        ensureHeaderWritten();
     }
 
     private void ensureHeaderWritten() {

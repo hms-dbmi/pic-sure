@@ -47,6 +47,12 @@ public class DictionaryService {
     static final int MAX_BATCH_SIZE = 5000;
 
     /**
+     * Number of concept paths sent in one request when {@code dictionary.batch-size} is not set. It equals {@link #MAX_BATCH_SIZE}, so an
+     * export of up to that many columns makes a single request.
+     */
+    static final int DEFAULT_BATCH_SIZE = MAX_BATCH_SIZE;
+
+    /**
      * Header that carries the shared internal token. The value equals {@code InternalTokenFilter.HEADER} in pic-sure-spring-commons, which
      * this module does not depend on.
      */
@@ -83,7 +89,8 @@ public class DictionaryService {
     public DictionaryService(
         @Value("${dictionary.url:}") String dictionaryUrl, @Value("${picsure.internal.token:}") String internalToken,
         @Value("${dictionary.connect-timeout-ms:5000}") int connectTimeoutMs,
-        @Value("${dictionary.read-timeout-ms:30000}") int readTimeoutMs, @Value("${dictionary.batch-size:1000}") int batchSize
+        @Value("${dictionary.read-timeout-ms:30000}") int readTimeoutMs,
+        @Value("${dictionary.batch-size:" + DEFAULT_BATCH_SIZE + "}") int batchSize
     ) {
         this(dictionaryUrl, internalToken, batchSize, restTemplateWithTimeouts(connectTimeoutMs, readTimeoutMs));
     }

@@ -437,7 +437,7 @@ class QueryV3ServiceResultMapTest {
         }
         finishAllJobs();
         verify(multiValueProcessor, times(1)).runQuery(any(), any());
-        verifyNoInteractions(dictionaryService);
+        verify(dictionaryService, times(1)).getConcepts(any());
     }
 
     @Test

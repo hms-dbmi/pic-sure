@@ -240,11 +240,9 @@ public class AsyncResult implements Runnable, Comparable<AsyncResult> {
         );
 
         try {
-            processor.runQuery(query, this);
+            this.numRows = stream.prepareAndFill(() -> processor.runQuery(query, this), startTime);
             this.numColumns = this.headerRow.length;
-            this.numRows = stream.getNumRows();
             long durationMs = System.currentTimeMillis() - startTime;
-            log.info("Ran Query in " + durationMs + "ms for " + numRows + " rows and " + numColumns + " columns");
             this.status = AsyncResult.Status.SUCCESS;
 
             sendEvent(
