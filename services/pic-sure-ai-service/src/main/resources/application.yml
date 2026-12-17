@@ -37,6 +37,20 @@ picsure:
       max-runs-per-turn: ${AI_WORKBENCH_MAX_RUNS_PER_TURN:5}
       # The longest one cell may run. Passed to the workbench, which enforces it and reports a timeout to the model.
       cell-timeout: ${AI_WORKBENCH_CELL_TIMEOUT:30s}
+      # load_cohort: rows reach the session through the gateway's /hpds/auth/query (submit, poll, fetch) as the researcher. The query service
+      # reads a whole result into memory, so keep the caps below what its heap handles. Placeholder defaults until spike-bdc-readiness sets them; max-bytes is sized so pandas can read a full file within the sandbox memory limit (AI_WORKBENCH_MEMORY, 1g).
+      load:
+        # Most load_cohort calls in one turn, failed ones included.
+        max-loads-per-turn: ${AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN:2}
+        # Most data rows (without the header) and bytes one cohort may hold; a load past either stops and loads nothing.
+        max-rows: ${AI_WORKBENCH_LOAD_MAX_ROWS:1000000}
+        max-bytes: ${AI_WORKBENCH_LOAD_MAX_BYTES:67108864}
+        # Per step: the submit waits at most submit-timeout; the whole wait for AVAILABLE is poll-timeout (a status call never outlasts what is left of it), polling every
+        # poll-interval (10ms to 10s, else startup fails) at first and doubling up to 10s; the result call waits at most fetch-timeout without receiving data.
+        submit-timeout: ${AI_WORKBENCH_LOAD_SUBMIT_TIMEOUT:20s}
+        poll-timeout: ${AI_WORKBENCH_LOAD_POLL_TIMEOUT:120s}
+        poll-interval: ${AI_WORKBENCH_LOAD_POLL_INTERVAL:2s}
+        fetch-timeout: ${AI_WORKBENCH_LOAD_FETCH_TIMEOUT:60s}
       # The container runtime that starts sandboxes: docker or podman (the same CLI arguments). Its API socket must be reachable by this service.
       runtime: ${AI_WORKBENCH_RUNTIME:docker}
       # Required when the workbench is on. The pinned sandbox image, by image ID (sha256:...): a tarball loaded with `docker load` has no registry digest.

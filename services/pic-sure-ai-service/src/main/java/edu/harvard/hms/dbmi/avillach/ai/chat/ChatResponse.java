@@ -46,25 +46,63 @@ public record ChatResponse(
         description = "Workbench turns only: an opaque reference for each view (table or figure) the turn's code produced, in order, for the "
             + "browser to fetch. Never the view's content. Absent outside the workbench or when the turn showed nothing.",
         example = "[\"view-1\"]"
-    ) List<String> views
+    ) List<String> views,
+    @Schema(
+        description = "Workbench turns only: one entry for each cohort the turn loaded into the analysis session, in order, with the counts "
+            + "of its rows and columns. Absent outside the workbench or when the turn loaded nothing."
+    ) List<CohortLoad> cohortLoads,
+    @Schema(
+        description = "Workbench turns only: each cell of code the turn ran, in run order, with the model's own code and how it ended. "
+            + "Absent outside the workbench or when the turn ran no code."
+    ) List<CellEntry> cells
 ) {
 
+    public ChatResponse(
+        String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views,
+        List<CohortLoad> cohortLoads
+    ) {
+        this(response, query, facets, search, notice, views, cohortLoads, null);
+    }
+
+    public ChatResponse(
+        String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views
+    ) {
+        this(response, query, facets, search, notice, views, null);
+    }
+
     public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search, String notice) {
-        this(response, query, facets, search, notice, null);
+        this(response, query, facets, search, notice, null, null);
     }
 
     public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search) {
-        this(response, query, facets, search, null, null);
+        this(response, query, facets, search, null, null, null);
     }
 
     /** @return this response carrying the notice */
     public ChatResponse withNotice(String notice) {
-        return new ChatResponse(response, query, facets, search, notice, views);
+        return new ChatResponse(response, query, facets, search, notice, views, cohortLoads, cells);
     }
 
     /** @return this response carrying the view references; an empty list is left out */
     public ChatResponse withViews(List<String> views) {
-        return new ChatResponse(response, query, facets, search, notice, views == null || views.isEmpty() ? null : List.copyOf(views));
+        return new ChatResponse(
+            response, query, facets, search, notice, views == null || views.isEmpty() ? null : List.copyOf(views), cohortLoads, cells
+        );
+    }
+
+    /** @return this response carrying the cohorts the turn loaded; an empty list is left out */
+    public ChatResponse withCohortLoads(List<CohortLoad> cohortLoads) {
+        return new ChatResponse(
+            response, query, facets, search, notice, views,
+            cohortLoads == null || cohortLoads.isEmpty() ? null : List.copyOf(cohortLoads), cells
+        );
+    }
+
+    /** @return this response carrying the cells the turn ran; an empty list is left out */
+    public ChatResponse withCells(List<CellEntry> cells) {
+        return new ChatResponse(
+            response, query, facets, search, notice, views, cohortLoads, cells == null || cells.isEmpty() ? null : List.copyOf(cells)
+        );
     }
 
     /**

@@ -396,7 +396,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             proposeCountedQuery(turn.text(), history, caller, state, stats);
         }
 
-        ChatResponse response = respond(turn.hasToolCalls() ? null : turn.text(), state, request).withViews(state.viewRefs);
+        ChatResponse response = respond(turn.hasToolCalls() ? null : turn.text(), state, request).withViews(state.viewRefs)
+            .withCohortLoads(state.cohortLoads).withCells(state.cells);
         List<String> proposed = new ArrayList<>();
         if (response.query() != null) {
             proposed.add("query");
@@ -717,7 +718,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             }
             if (WorkbenchTools.NAMES.contains(call.name())) {
                 // Before the concept-path guards: model-written code may hold anything, and is not a dictionary lookup.
-                return state.workbenchOffered && workbenchTools != null ? workbenchTools.call(call.name(), arguments, state.owner, state)
+                return state.workbenchOffered && workbenchTools != null ? workbenchTools.call(call.name(), arguments, caller, state)
                     : ToolResult.failure("Unknown tool: " + call.name());
             }
             // A concept path the model was never shown is invented (small models copy the placeholder paths in tool examples), and
