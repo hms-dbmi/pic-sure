@@ -41,6 +41,13 @@ public class AsyncResult implements Runnable, Comparable<AsyncResult> {
         stream.closeWriter();
     }
 
+    /**
+     * Releases the writer of a job that will never run, without completing its result file.
+     */
+    public void abandonWriter() {
+        stream.abandonWriter();
+    }
+
     private final MediaType responseType;
 
     public MediaType getResponseType() {
@@ -239,11 +246,9 @@ public class AsyncResult implements Runnable, Comparable<AsyncResult> {
         sendEvent("QUERY", "query.execution.started", Map.of("query_id", id, "result_type", String.valueOf(query.expectedResultType())));
 
         try {
-            processor.runQuery(query, this);
+            this.numRows = stream.prepareAndFill(() -> processor.runQuery(query, this), startTime);
             this.numColumns = this.headerRow.length;
-            this.numRows = stream.getNumRows();
             long durationMs = System.currentTimeMillis() - startTime;
-            log.info("Ran Query in " + durationMs + "ms for " + numRows + " rows and " + numColumns + " columns");
             this.status = Status.SUCCESS;
 
             sendEvent(

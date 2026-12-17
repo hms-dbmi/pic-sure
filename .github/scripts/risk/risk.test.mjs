@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  mergeClones, escapeCommandProperty, globToRegExp, parsePatch, bumpLevel, extractBumps, evaluate, parseJacoco, jacocoSourceRoot, parseLcov, diffCoverage, renderReport, checkRunPayload, reviewDecision,
+  mergeClones, addedCodeLines, partitionByAddedCode, touchedCloneWarning, linesStartingInBlockComment, escapeCommandProperty, globToRegExp, parsePatch, bumpLevel, extractBumps, evaluate, parseJacoco, jacocoSourceRoot, parseLcov, diffCoverage, renderReport, checkRunPayload, reviewDecision,
 } from './lib.mjs';
 
 const policy = JSON.parse(readFileSync(new URL('../../risk/policy.json', import.meta.url), 'utf8'));
@@ -349,4 +349,142 @@ test('mergeClones merges across an interleaved clone for the same file pair', ()
 
 test('annotation properties escape commas and colons', () => {
   assert.equal(escapeCommandProperty('a,b:c\n'), 'a%2Cb%3Ac%0A');
+});
+
+const diffOf = (path, hunks, { from = path, deleted = false } = {}) =>
+  [
+    `diff --git a/${from} b/${path}`,
+    `--- a/${from}`,
+    `+++ ${deleted ? '/dev/null' : `b/${path}`}`,
+    ...hunks.flatMap(({ at, removed = 0, added = [] }) => [
+      `@@ -${at},${removed} +${at},${added.length} @@`,
+      ...Array.from({ length: removed }, () => '-old'),
+      ...added.map((l) => `+${l}`),
+    ]),
+  ].join('\n');
+const code = (n) => Array.from({ length: n }, (_, i) => `    int v${i} = compute(${i});`);
+const failing = (clones, diff, sources = {}) => partitionByAddedCode(clones, addedCodeLines(diff, (p) => sources[p] ?? null)).failing.length;
+const sourceWith = (length, lines) => Array.from({ length }, (_, i) => lines[i + 1] ?? `    int v${i} = compute(${i});`).join('\n');
+
+test('addedCodeLines keeps only added code on the new side', () => {
+  const diff = diffOf('A.java', [{ at: 3, removed: 1, added: ['import a.B;', '', '// note', '/**', ' * doc', ' */', 'int x = 1;'] }, { at: 20, removed: 2 }]);
+  const source = sourceWith(20, { 3: 'import a.B;', 4: '', 5: '// note', 6: '/**', 7: ' * doc', 8: ' */', 9: 'int x = 1;' });
+  assert.deepEqual([...addedCodeLines(diff, () => source).get('A.java').code], [9]);
+});
+
+test('linesStartingInBlockComment ignores comment markers in literals and line comments', () => {
+  const source = ['String a = "/*";', "char c = '\"';", '// /* not a block', '/* open', ' * inside', ' */ int x = 1;', 'String t = """', '  /* text', '  """;', 'int y = 2;'].join('\n');
+  assert.deepEqual([...linesStartingInBlockComment(source)], [5, 6]);
+});
+
+test('code after a block comment closes on a line counts as added code', () => {
+  const diff = diffOf('A.java', [{ at: 2, added: [' * doc', ' */ int x = 1;'] }, { at: 5, added: [' */'] }]);
+  const source = ['/**', ' * doc', ' */ int x = 1;', '/*', ' */'].join('\n');
+  assert.deepEqual([...addedCodeLines(diff, () => source).get('A.java').code], [3]);
+});
+
+test('addedCodeLines ignores deleted files and counts only changed lines of a rename', () => {
+  const diff = [diffOf('Gone.java', [{ at: 1, removed: 3 }], { deleted: true }), diffOf('New.java', [{ at: 4, removed: 1, added: ['int y = 2;'] }], { from: 'Old.java' })].join('\n');
+  const added = addedCodeLines(diff);
+  assert.equal(added.has('Gone.java'), false);
+  assert.equal(added.has('/dev/null'), false);
+  assert.deepEqual([...added.get('New.java').code], [4]);
+});
+
+test('an empty diff fails no clone', () => {
+  assert.equal(failing([clone([1, 20], [1, 20])], ''), 0);
+});
+
+test('an edit inside old duplication that only moves the clone edges does not fail', () => {
+  const diff = diffOf('A.java', [{ at: 11, removed: 1, added: ['    int v10 = other();'] }]);
+  const r = partitionByAddedCode([clone([1, 11], [1, 11]), clone([11, 20], [11, 20])], addedCodeLines(diff));
+  assert.equal(r.failing.length, 0);
+  assert.equal(r.skipped.length, 2);
+});
+
+test('imports and comments added inside an old clone do not fail it', () => {
+  const diff = diffOf('A.java', [{ at: 3, added: ['import static a.B.c;', ''] }, { at: 28, removed: 1, added: [' * more doc', ' * {@link B}'] }]);
+  const source = sourceWith(55, { 3: 'import static a.B.c;', 4: '', 27: '    /**', 28: ' * more doc', 29: ' * {@link B}', 30: '     */' });
+  assert.equal(failing([clone([1, 55], [1, 43])], diff, { 'A.java': source }), 0);
+});
+
+test('a Javadoc block added inside an old clone does not fail it', () => {
+  const javadoc = ['    /**', '     * Computes the value.', '     *', '     * @return the value', '     */'];
+  const diff = diffOf('A.java', [{ at: 10, added: javadoc }]);
+  const source = sourceWith(40, Object.fromEntries(javadoc.map((l, i) => [10 + i, l])));
+  assert.equal(failing([clone([1, 40], [1, 35])], diff, { 'A.java': source }), 0);
+});
+
+test('a new copy whose interior lines are wrapped expressions starting with * fails', () => {
+  const copy = ['    return base', '        * factor', '        * weight', '        * ratio', '        * bias;', '    }'];
+  const diff = diffOf('A.java', [{ at: 20, added: copy }]);
+  const source = sourceWith(40, Object.fromEntries(copy.map((l, i) => [20 + i, l])));
+  assert.equal(failing([clone([20, 25], [100, 105])], diff, { 'A.java': source }), 1);
+});
+
+test('lines starting with * count as code when the file cannot be read', () => {
+  const diff = diffOf('A.java', [{ at: 5, added: ['        * factor);'] }]);
+  assert.deepEqual([...addedCodeLines(diff).get('A.java').code], [5]);
+});
+
+test('a newly added copy of existing code fails', () => {
+  const diff = diffOf('A.java', [{ at: 40, added: code(15) }]);
+  assert.equal(failing([clone([40, 54], [100, 114])], diff), 1);
+});
+
+test('a clone fails when only its second fragment has added code', () => {
+  const diff = diffOf('B.java', [{ at: 100, added: code(15) }]);
+  assert.equal(failing([clone([40, 54], [100, 114])], diff), 1);
+});
+
+test('two added blocks that copy each other fail', () => {
+  const diff = [diffOf('A.java', [{ at: 1, added: code(10) }]), diffOf('B.java', [{ at: 1, added: code(10) }])].join('\n');
+  assert.equal(failing([clone([1, 10], [1, 10])], diff), 1);
+});
+
+test('added code in another file or outside the clone does not fail it', () => {
+  const diff = [diffOf('C.java', [{ at: 5, added: code(10) }]), diffOf('A.java', [{ at: 30, added: code(3) }])].join('\n');
+  assert.equal(failing([clone([1, 20], [1, 20])], diff), 0);
+});
+
+const edgeClone = (a, b, { startColumn, endColumn }) => {
+  const c = clone(a, b);
+  for (const side of [c.firstFile, c.secondFile]) {
+    side.startLoc.column = startColumn;
+    side.endLoc.column = endColumn;
+  }
+  return c;
+};
+
+test('a line appended to both copies of an old clone that the clone fully covers fails', () => {
+  const line = '        exportQueue.offer(request, timeoutSeconds, TimeUnit.SECONDS);';
+  const diff = [diffOf('A.java', [{ at: 21, added: [line] }]), diffOf('B.java', [{ at: 41, added: [line] }])].join('\n');
+  assert.equal(failing([edgeClone([10, 21], [30, 41], { startColumn: 4, endColumn: line.length })], diff), 1);
+});
+
+test('a line added before one copy that the clone starts partway into does not fail', () => {
+  const line = '        LOG.debug("submitting {}", query.getId());';
+  const diff = diffOf('A.java', [{ at: 10, added: [line] }]);
+  assert.equal(failing([edgeClone([10, 21], [30, 41], { startColumn: line.indexOf(');'), endColumn: 77 })], diff), 0);
+});
+
+test('a closing brace of a newly added method at a clone edge does not fail', () => {
+  const method = ['    private void audit(String id) {', '        log(id);', '    }'];
+  const diff = diffOf('A.java', [{ at: 198, added: method }]);
+  assert.equal(failing([edgeClone([200, 206], [205, 211], { startColumn: 4, endColumn: 85 })], diff), 0);
+});
+
+test('an edited edge line does not fail even when the clone fully covers it', () => {
+  const line = '        exportQueue.offer(request, timeoutSeconds, TimeUnit.SECONDS);';
+  const diff = [diffOf('A.java', [{ at: 21, removed: 1, added: [line] }]), diffOf('B.java', [{ at: 41, removed: 1, added: [line] }])].join('\n');
+  assert.equal(failing([edgeClone([10, 21], [30, 41], { startColumn: 4, endColumn: line.length })], diff), 0);
+});
+
+test('a touched clone that does not fail gets a warning naming both fragments', () => {
+  const [d] = mergeClones([clone([11, 20], [31, 40])]);
+  d.firstFile.name = 'src/main/java/A,B.java';
+  assert.equal(
+    touchedCloneWarning(d),
+    '::warning file=src/main/java/A%2CB.java,line=11,endLine=20,title=Duplicated code touched::src/main/java/A,B.java:11-20 and B.java:31-40 are duplicated code that this PR edits next to. No added code is inside the duplicated block, so the check does not fail.',
+  );
 });

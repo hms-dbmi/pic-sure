@@ -1,118 +1,59 @@
 package edu.harvard.dbmi.avillach.visualization.logging;
 
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
-import edu.harvard.dbmi.avillach.logging.LoggingEvent;
-import edu.harvard.dbmi.avillach.logging.RequestInfo;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AbstractAuditLoggingFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
-import org.springframework.web.filter.OncePerRequestFilter;
 
-import java.io.IOException;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Audits the visualization routes {@code /auth/distributions}, {@code /open/distributions} and {@code /bin/continuous}. Every request
+ * through those routes carries a request id: the incoming {@code X-Request-Id} header when present, else a new UUID. The id is stored as
+ * the {@link AuditLoggingContext#REQUEST_ID_ATTR} request attribute, echoed in the {@code X-Request-Id} response header and put in the
+ * {@code requestId} MDC entry while the request runs.
+ */
 @Component
-public class AuditLoggingFilter extends OncePerRequestFilter {
+public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
 
-    private static final Logger logger = LoggerFactory.getLogger(AuditLoggingFilter.class);
     private static final String REQUEST_ID_HEADER = "X-Request-Id";
-    private static final String SESSION_ID_HEADER = "X-Session-Id";
-    private static final String CLIENT_TYPE_HEADER = "X-Client-Type";
+    private static final String REQUEST_ID_MDC_KEY = "requestId";
 
-    private final LoggingClient loggingClient;
-
+    /**
+     * Creates the filter. No destination is configured, so the request's local address and port are reported.
+     *
+     * @param loggingClient the client audit events are sent through
+     */
     public AuditLoggingFilter(LoggingClient loggingClient) {
-        this.loggingClient = loggingClient;
+        super(loggingClient, null, null);
     }
 
+    /**
+     * Skips every route except the three visualization routes.
+     *
+     * @param request the incoming request
+     * @return false for {@code /auth/distributions}, {@code /open/distributions} and {@code /bin/continuous}, true otherwise
+     */
     @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) {
+    protected boolean skip(HttpServletRequest request) {
         return switch (request.getRequestURI()) {
             case "/auth/distributions", "/open/distributions", "/bin/continuous" -> false;
             default -> true;
         };
     }
 
+    /**
+     * Derives the action from the request path when the handler carries no {@code @AuditEvent}.
+     *
+     * @param request the request being served
+     * @return {@code visualization.distributions}, {@code visualization.bin_continuous}, or {@code visualization.request} for any other
+     *         path
+     */
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
-        throws ServletException, IOException {
-        String requestId = resolveRequestId(request);
-        String sessionId = request.getHeader(SESSION_ID_HEADER);
-        long startTime = System.currentTimeMillis();
-        Exception failure = null;
-
-        request.setAttribute(AuditLoggingContext.START_TIME_ATTR, startTime);
-        request.setAttribute(AuditLoggingContext.REQUEST_ID_ATTR, requestId);
-        request.setAttribute(AuditLoggingContext.AUTHORIZATION_ATTR, request.getHeader("Authorization"));
-        request.setAttribute(AuditLoggingContext.SESSION_ID_ATTR, sessionId);
-        response.setHeader(REQUEST_ID_HEADER, requestId);
-        MDC.put("requestId", requestId);
-
-        try {
-            filterChain.doFilter(request, response);
-        } catch (ServletException | IOException | RuntimeException e) {
-            failure = e;
-            throw e;
-        } finally {
-            long duration = System.currentTimeMillis() - startTime;
-            try {
-                sendEvent(request, response, requestId, sessionId, duration, failure);
-            } finally {
-                MDC.remove("requestId");
-            }
-        }
-    }
-
-    private void sendEvent(
-        HttpServletRequest request, HttpServletResponse response, String requestId, String sessionId, long duration, Exception failure
-    ) {
-        try {
-            LoggingEvent.Builder builder = LoggingEvent.builder(eventType(request)).action(action(request)).sessionId(sessionId)
-                .request(requestInfo(request, response, requestId, duration)).metadata(AuditLoggingContext.metadata(request));
-
-            String caller = request.getHeader(CLIENT_TYPE_HEADER);
-            if (caller != null && !caller.isEmpty()) {
-                builder.caller(caller);
-            }
-
-            Map<String, Object> error = errorMap(response.getStatus(), failure);
-            if (!error.isEmpty()) {
-                builder.error(error);
-            }
-
-            loggingClient.send(builder.build(), request.getHeader("Authorization"), requestId);
-        } catch (Exception e) {
-            logger.debug("Failed to send audit log event: {}", e.getMessage());
-        }
-    }
-
-    /**
-     * The event type from the handler's {@code @AuditEvent}, or {@code UNLABELED} when no handler label reached the request.
-     *
-     * @param request the completed request
-     * @return the audit event type
-     */
-    private static String eventType(HttpServletRequest request) {
-        return request.getAttribute(AuditLoggingContext.EVENT_TYPE_ATTR) instanceof String type ? type : "UNLABELED";
-    }
-
-    /**
-     * The action from the handler's {@code @AuditEvent}, or one derived from the request path when the handler carries none.
-     *
-     * @param request the completed request
-     * @return the audit action
-     */
-    private static String action(HttpServletRequest request) {
-        if (request.getAttribute(AuditLoggingContext.ACTION_ATTR) instanceof String action) {
-            return action;
-        }
+    protected String fallbackAction(HttpServletRequest request) {
         return switch (request.getRequestURI()) {
             case "/auth/distributions", "/open/distributions" -> "visualization.distributions";
             case "/bin/continuous" -> "visualization.bin_continuous";
@@ -120,26 +61,57 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
         };
     }
 
-    private static RequestInfo requestInfo(HttpServletRequest request, HttpServletResponse response, String requestId, long duration) {
-        return RequestInfo.builder().requestId(requestId).method(request.getMethod()).url(request.getRequestURI())
-            .queryString(request.getQueryString()).srcIp(sourceIp(request)).httpUserAgent(request.getHeader("User-Agent"))
-            .httpContentType(request.getContentType()).status(response.getStatus()).duration(duration)
-            .referrer(request.getHeader("Referer")).build();
+    /**
+     * Resolves the request id and publishes it on the request attribute, the response header and the MDC.
+     *
+     * @param request the request being served
+     * @param response the response being built
+     */
+    @Override
+    protected void beforeChain(HttpServletRequest request, HttpServletResponse response) {
+        String requestId = resolveRequestId(request);
+        request.setAttribute(AuditLoggingContext.REQUEST_ID_ATTR, requestId);
+        response.setHeader(REQUEST_ID_HEADER, requestId);
+        MDC.put(REQUEST_ID_MDC_KEY, requestId);
     }
 
-    private static Map<String, Object> errorMap(int status, Exception failure) {
-        Map<String, Object> error = new LinkedHashMap<>();
-        if (status >= 400) {
-            error.put("status", status);
-            error.put("error_type", status >= 500 ? "server_error" : "client_error");
+    /**
+     * Removes the request id from the MDC.
+     *
+     * @param request the request being served
+     * @param response the response being built
+     */
+    @Override
+    protected void afterChain(HttpServletRequest request, HttpServletResponse response) {
+        MDC.remove(REQUEST_ID_MDC_KEY);
+    }
+
+    /**
+     * Returns the request id resolved in {@link #beforeChain(HttpServletRequest, HttpServletResponse)}.
+     *
+     * @param request the request being served
+     * @return the {@link AuditLoggingContext#REQUEST_ID_ATTR} attribute
+     */
+    @Override
+    protected String requestId(HttpServletRequest request) {
+        return AuditLoggingContext.requestId(request);
+    }
+
+    /**
+     * Adds the thrown exception's simple class name as {@code exception} and its message, when present, as {@code message}.
+     *
+     * @param error the error map
+     * @param failure the exception the chain threw, or null
+     */
+    @Override
+    protected void addErrorDetails(Map<String, Object> error, Exception failure) {
+        if (failure == null) {
+            return;
         }
-        if (failure != null) {
-            error.put("exception", failure.getClass().getSimpleName());
-            if (failure.getMessage() != null) {
-                error.put("message", failure.getMessage());
-            }
+        error.put("exception", failure.getClass().getSimpleName());
+        if (failure.getMessage() != null) {
+            error.put("message", failure.getMessage());
         }
-        return error;
     }
 
     private static String resolveRequestId(HttpServletRequest request) {
@@ -148,13 +120,5 @@ public class AuditLoggingFilter extends OncePerRequestFilter {
             return headerValue;
         }
         return UUID.randomUUID().toString();
-    }
-
-    private static String sourceIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
     }
 }

@@ -63,7 +63,7 @@ public class FileSharingServiceTest {
         Mockito.when(queryService.getResultFor(uuid)).thenReturn(result);
         Mockito.when(fileWriter.writeResultToFile("phenotypic_data.csv", result, picsureId.toString())).thenReturn(true);
 
-        boolean actual = subject.createPhenotypicData(query);
+        boolean actual = subject.createPhenotypicData(query, result);
 
         assertTrue(actual);
     }
@@ -81,7 +81,7 @@ public class FileSharingServiceTest {
 
         Mockito.when(queryService.getResultFor(uuid)).thenReturn(result);
 
-        boolean actual = subject.createPhenotypicData(query);
+        boolean actual = subject.createPhenotypicData(query, result);
 
         assertFalse(actual);
     }
@@ -116,7 +116,7 @@ public class FileSharingServiceTest {
         Mockito.when(queryService.getResultFor(uuid)).thenReturn(result);
         Mockito.when(fileWriter.writeResultToFile("patients.txt", result, picsureId.toString())).thenReturn(true);
 
-        boolean actual = subject.createPatientList(query);
+        boolean actual = subject.createPatientList(query, result);
 
         Assertions.assertTrue(actual);
     }

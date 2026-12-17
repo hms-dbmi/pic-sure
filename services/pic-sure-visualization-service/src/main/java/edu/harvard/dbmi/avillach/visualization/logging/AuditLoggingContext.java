@@ -3,27 +3,18 @@ package edu.harvard.dbmi.avillach.visualization.logging;
 import edu.harvard.dbmi.avillach.visualization.model.CategoricalDistributionData;
 import edu.harvard.dbmi.avillach.visualization.model.ContinuousDistributionData;
 import edu.harvard.dbmi.avillach.visualization.model.VisualizationResponse;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 public final class AuditLoggingContext {
 
-    public static final String START_TIME_ATTR = "vizStartTime";
     public static final String REQUEST_ID_ATTR = "vizRequestId";
-    public static final String METADATA_ATTR = "vizAuditMetadata";
     public static final String ACCESS_TYPE_ATTR = "vizAccessType";
-    public static final String AUTHORIZATION_ATTR = "vizAuthorization";
-    public static final String SESSION_ID_ATTR = "vizSessionId";
-    /** Event type from the handler's {@code @AuditEvent}, set by {@link AuditInterceptor} and read by {@link AuditLoggingFilter}. */
-    public static final String EVENT_TYPE_ATTR = "vizAuditEventType";
-    /** Action from the handler's {@code @AuditEvent}, set by {@link AuditInterceptor} and read by {@link AuditLoggingFilter}. */
-    public static final String ACTION_ATTR = "vizAuditAction";
 
     private AuditLoggingContext() {}
 
@@ -32,10 +23,16 @@ public final class AuditLoggingContext {
         return value != null ? value.toString() : null;
     }
 
+    /**
+     * Adds one entry to the request's audit metadata, which {@link AuditLoggingFilter} reports on the event. Does nothing when the value is
+     * null.
+     *
+     * @param request the request being served
+     * @param key the metadata key
+     * @param value the metadata value
+     */
     public static void addMetadata(HttpServletRequest request, String key, Object value) {
-        if (value != null) {
-            metadata(request).put(key, value);
-        }
+        AuditAttributes.putMetadata(request, key, value);
     }
 
     public static void addDistributionRequestMetadata(
@@ -82,17 +79,6 @@ public final class AuditLoggingContext {
     public static void addBinningResponseMetadata(HttpServletRequest request, Map<String, Map<String, Integer>> output) {
         addMetadata(request, "output_variable_count", output.size());
         addMetadata(request, "output_point_count", pointCount(output));
-    }
-
-    @SuppressWarnings("unchecked")
-    static Map<String, Object> metadata(HttpServletRequest request) {
-        Object value = request.getAttribute(METADATA_ATTR);
-        if (value instanceof Map<?, ?> map) {
-            return (Map<String, Object>) map;
-        }
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        request.setAttribute(METADATA_ATTR, metadata);
-        return metadata;
     }
 
     static List<String> selectedConceptPaths(Query query) {

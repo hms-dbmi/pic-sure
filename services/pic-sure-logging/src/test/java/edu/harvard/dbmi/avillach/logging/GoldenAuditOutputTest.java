@@ -45,7 +45,8 @@ class GoldenAuditOutputTest {
     @BeforeEach
     void setUp() {
         LoggingProperties config = new LoggingProperties(
-            "test-key", "myapp", "myplatform", "staging", "myhost", "*", Map.of("sub", "subject", "email", "user_email", "roles", "roles")
+            "test-key", "myapp", "myplatform", "staging", "myhost", null, null, "*",
+            Map.of("sub", "subject", "email", "user_email", "roles", "roles")
         );
         service = new AuditLogService(config, new JwtDecodeService(config.jwtClaimMapping()), new SimpleMeterRegistry());
 
@@ -132,7 +133,8 @@ class GoldenAuditOutputTest {
     void customJwtClaimsFollowConfiguredOrderInEncodedAuditJson() throws Exception {
         Map<String, String> claimMapping = new JwtClaimMappingConverter()
             .convert("{\"claim_c\":\"custom_c\",\"claim_a\":\"custom_a\",\"claim_d\":\"custom_d\",\"claim_b\":\"custom_b\"}");
-        LoggingProperties config = new LoggingProperties("test-key", "myapp", "myplatform", "staging", "myhost", "*", claimMapping);
+        LoggingProperties config =
+            new LoggingProperties("test-key", "myapp", "myplatform", "staging", "myhost", null, null, "*", claimMapping);
         service = new AuditLogService(config, new JwtDecodeService(config.jwtClaimMapping()), new SimpleMeterRegistry());
         String token = TestJwtBuilder.buildToken(Map.of("claim_a", "a", "claim_b", "b", "claim_c", "c", "claim_d", "d"));
 
