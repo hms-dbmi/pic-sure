@@ -63,6 +63,8 @@ public class AggregateService {
         ResultType.CONTINUOUS_CROSS_COUNT, ResultType.AGGREGATE_VCF_EXCERPT, ResultType.VCF_EXCERPT
     );
 
+    private static final String STUDIES_CONSENTS_KEY = "\\_studies_consents\\";
+
     private final Logger logger = LoggerFactory.getLogger(getClass());
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -136,6 +138,9 @@ public class AggregateService {
         boolean crossCountShaped = obfuscate && (expectedResultType == ResultType.CROSS_COUNT || expectedResultType == ResultType.COUNT);
         Query dispatched = crossCountShaped ? openCrossCount(query) : query;
         ResponseEntity<String> backendResp = backend.querySync(envelope(dispatched));
+        if (crossCountShaped) {
+            logOpenCrossCountProblems(dispatched, backendResp.getBody());
+        }
         String responseString = obfuscate ? getExpectedResponse(expectedResultType, backendResp.getBody(), query) : backendResp.getBody();
 
         ResponseEntity.BodyBuilder out = ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON);
@@ -182,6 +187,29 @@ public class AggregateService {
         Set<String> concepts = new LinkedHashSet<>();
         objectMapper.readTree(categoricalJson).fieldNames().forEachRemaining(concepts::add);
         return conceptMetadata.categoryValues(concepts);
+    }
+
+    /** Logs why an open cross count would come back empty. Only keys are logged, never the unobfuscated counts. */
+    private void logOpenCrossCountProblems(Query dispatched, String body) {
+        int selected = dispatched.select() == null ? 0 : dispatched.select().size();
+        if (selected == 0) {
+            logger.warn("Open cross count dispatched with an empty select: no study-consents paths were found on the open HPDS");
+        }
+        try {
+            Map<String, Object> counts = body == null ? null : objectMapper.readValue(body, new TypeReference<Map<String, Object>>() {});
+            if (counts == null || counts.isEmpty()) {
+                logger.warn("Open HPDS returned an empty cross count for {} selected paths", selected);
+            } else if (!counts.containsKey(STUDIES_CONSENTS_KEY)) {
+                logger.warn(
+                    "Open HPDS cross count has {} keys but no {} total; the obfuscated response will be empty. Selected {} paths",
+                    counts.size(), STUDIES_CONSENTS_KEY, selected
+                );
+            } else if (Integer.valueOf(-1).equals(counts.get(STUDIES_CONSENTS_KEY))) {
+                logger.warn("Open HPDS failed to count {} (returned -1); see the open HPDS log", STUDIES_CONSENTS_KEY);
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            logger.warn("Open HPDS cross count response is not a JSON object ({} chars)", body.length(), e);
+        }
     }
 
     /** No matter the type, fetch the CROSS_COUNT incl. ALL study consents (used for chart suppression). */

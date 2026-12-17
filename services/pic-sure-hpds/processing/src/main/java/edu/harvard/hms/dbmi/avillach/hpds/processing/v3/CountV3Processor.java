@@ -89,19 +89,27 @@ public class CountV3Processor implements HpdsV3Processor {
      */
     public Map<String, Integer> runCrossCounts(Query query) {
         ConcurrentHashMap<String, Integer> counts = new ConcurrentHashMap<>();
+        if (query.select().isEmpty()) {
+            log.warn("Cross count requested with an empty select; returning no counts");
+        }
         Set<Integer> baseQueryPatientSet = queryExecutor.getPatientSubsetForQuery(query);
         query.select().parallelStream().forEach((String concept) -> {
             try {
                 Query safeCopy = new Query(
-                    List.of(), List.of(), query.userConsents(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, concept, null, null, null, null),
-                    List.of(), null, null, null
+                    List.of(), List.of(), query.userConsents(),
+                    new PhenotypicFilter(PhenotypicFilterType.REQUIRED, concept, null, null, null, null), List.of(), null, null, null
                 );
                 int matchingPatients = Sets.intersection(queryExecutor.getPatientSubsetForQuery(safeCopy), baseQueryPatientSet).size();
                 counts.put(concept, matchingPatients);
             } catch (Exception e) {
+                log.warn("Cross count failed for concept {}; reporting -1", concept, e);
                 counts.put(concept, -1);
             }
         });
+        log.info(
+            "Cross count: {} selected concepts, {} consents, base patient set {}", query.select().size(), query.userConsents().size(),
+            baseQueryPatientSet.size()
+        );
         return counts;
     }
 

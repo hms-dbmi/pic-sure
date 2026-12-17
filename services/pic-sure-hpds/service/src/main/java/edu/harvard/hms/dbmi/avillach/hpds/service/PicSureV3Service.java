@@ -98,6 +98,9 @@ public class PicSureV3Service {
             return entry.getKey().toLowerCase(Locale.ENGLISH).contains(lowerCaseSearchTerm) || (entry.getValue().isCategorical()
                 && entry.getValue().getCategoryValues().stream().map(String::toLowerCase).toList().contains(lowerCaseSearchTerm));
         }).collect(Collectors.toMap(Entry::getKey, Entry::getValue)) : allColumns;
+        if (phenotypeResults instanceof Map<?, ?> matches) {
+            log.info("Search for '{}' matched {} of {} phenotype concepts", searchJson.getQuery(), matches.size(), allColumns.size());
+        }
 
         // Info Values
         Map<String, Map<String, Object>> infoResults = new TreeMap<>();

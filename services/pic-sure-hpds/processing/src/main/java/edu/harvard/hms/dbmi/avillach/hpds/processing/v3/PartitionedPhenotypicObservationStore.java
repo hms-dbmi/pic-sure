@@ -80,6 +80,21 @@ public class PartitionedPhenotypicObservationStore {
             log.info("Loaded phenotypic partitions: {}", partitions.keySet());
         }
 
+        if (partitions.isEmpty()) {
+            log.warn("No phenotypic partitions found in {}; every phenotypic query will match no patients", hpdsDataDirectory);
+        }
+        partitions.forEach((name, store) -> {
+            int concepts = store.getMetaStore().size();
+            int patients = store.getPatientIds().size();
+            if (concepts == 0 || patients == 0) {
+                log.warn(
+                    "Partition {} has {} concepts and {} patients; check that its columnMeta.javabin loaded", name, concepts, patients
+                );
+            } else {
+                log.info("Partition {}: {} concepts, {} patients", name, concepts, patients);
+            }
+        });
+
         this.phenotypicPartitions = Map.copyOf(partitions);
         this.allPartitionMetaStore = createAllPartitionMetaStore();
     }
