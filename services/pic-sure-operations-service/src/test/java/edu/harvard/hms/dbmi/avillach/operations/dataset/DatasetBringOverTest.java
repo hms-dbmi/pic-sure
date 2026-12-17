@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
 
 import jakarta.persistence.EntityManagerFactory;
 
@@ -32,7 +31,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -54,10 +52,10 @@ import edu.harvard.hms.dbmi.avillach.operations.query.QueryRepository;
 
 /**
  * Covers the step that files a caller's datasets under the general query of their stored query when they are read, through the two reads of
- * {@link NamedDatasetService}, on H2 with the step turned on. No test transaction is open, so every read and every write commits or rolls
- * back as it does in the deployed service, and each test deletes the rows it committed.
+ * {@link NamedDatasetService}, on H2. No test transaction is open, so every read and every write commits or rolls back as it does in the
+ * deployed service, and each test deletes the rows it committed.
  */
-@SpringBootTest(properties = "picsure.operations.dataset-bring-over.enabled=true")
+@SpringBootTest
 @ExtendWith(OutputCaptureExtension.class)
 @Timeout(120)
 class DatasetBringOverTest {
@@ -221,96 +219,34 @@ class DatasetBringOverTest {
         assertThat(output.getAll().split("Brought dataset ", -1)).hasSize(2);
     }
 
-    @Test
-    void aSettledCallerCostsNoMoreStatementsThanWithTheStepTurnedOff() {
-        datasetOn(storedOwnerless(STORED_BODY));
-        service.listForUser(ALICE);
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        statistics.setStatisticsEnabled(true);
-        try {
-            statistics.clear();
-            List<NamedDatasetDto> withTheStepOn = service.listForUser(ALICE);
-            long statementsWithTheStepOn = statistics.getPrepareStatementCount();
-            statistics.clear();
-            List<NamedDatasetDto> withTheStepOff = serviceWith(datasets, false).listForUser(ALICE);
-
-            assertThat(statementsWithTheStepOn).isEqualTo(statistics.getPrepareStatementCount()).isPositive();
-            assertThat(withTheStepOn).isEqualTo(withTheStepOff);
-        } finally {
-            statistics.setStatisticsEnabled(false);
-        }
-    }
-
-    @Test
-    void withTheStepTurnedOffAReadWritesNothing() {
-        Query ownerless = storedOwnerless(STORED_BODY);
-        UUID dataset = datasetOn(ownerless);
-        Map<String, List<Map<String, Object>>> before = everyRow();
-        NamedDatasetService turnedOff = serviceWith(datasets, false);
-
-        assertThat(turnedOff.listForUser(ALICE)).singleElement().satisfies(answer -> {
-            assertThat(answer.query().uuid()).isEqualTo(ownerless.getUuid());
-            assertThat(answer.queries()).isEmpty();
-        });
-        assertThat(turnedOff.getForUser(ALICE, dataset).query().uuid()).isEqualTo(ownerless.getUuid());
-
-        assertThat(everyRow()).isEqualTo(before);
-    }
-
     /**
-     * Before the step existed a read was one read-only transaction: the finder for the caller's datasets, and nothing more for a dataset
-     * with no general query. With the step turned off a read of a caller who has a dataset the step would bring over is that and no more:
-     * the same number of statements as that plain read, the one finder as the only repository call, and no row written. So it takes no
-     * lock, writes nothing and reads nothing a second time.
+     * A read of a caller whose datasets are all settled is decided from the entities: one read-only transaction, the one finder as the only
+     * repository call, and no row written.
      */
     @Test
-    void withTheStepTurnedOffAReadOfAnUnsettledDatasetCostsWhatAPlainReadCosts() {
-        UUID dataset = datasetOn(storedOwnerless(STORED_BODY));
-        Map<String, List<Map<String, Object>>> before = everyRow();
+    void aReadOfASettledCallerTakesNoLockAndWritesNothing() {
+        datasetOn(storedOwnerless(STORED_BODY));
+        List<NamedDatasetDto> first = service.listForUser(ALICE);
+        Map<String, List<Map<String, Object>>> afterTheFirst = everyRow();
         List<String> datasetCalls = new ArrayList<>();
-        List<String> queryCalls = new ArrayList<>();
         NamedDatasetRepository recordedDatasets = InterceptedRepository.of(NamedDatasetRepository.class, datasets, (methodName, call) -> {
             datasetCalls.add(methodName);
             return call.proceed();
         });
-        QueryRepository recordedQueries = InterceptedRepository.of(QueryRepository.class, queries, (methodName, call) -> {
-            queryCalls.add(methodName);
-            return call.proceed();
-        });
-        DatasetBringOver turnedOffStep =
-            new DatasetBringOver(recordedDatasets, queryPersistence, transactionManager, new DatasetBringOverProperties(false));
-        NamedDatasetService turnedOff =
-            new NamedDatasetService(recordedDatasets, recordedQueries, new NamedDatasetMapper(), turnedOffStep, transactionManager);
-        NamedDatasetMapper mapper = new NamedDatasetMapper();
-        TransactionTemplate readOnly = new TransactionTemplate(transactionManager);
-        readOnly.setReadOnly(true);
         Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         statistics.setStatisticsEnabled(true);
         try {
-            long plainList = statementsOf(
-                statistics,
-                () -> readOnly
-                    .execute(status -> datasets.findByUser(ALICE_EMAIL).stream().map(found -> mapper.toDto(found, List.of())).toList())
-            );
-            long list = statementsOf(statistics, () -> turnedOff.listForUser(ALICE));
-            long writesOfTheList = writesCounted(statistics);
-            long plainGet = statementsOf(
-                statistics,
-                () -> readOnly.execute(status -> mapper.toDto(datasets.findByUuidAndUser(dataset, ALICE_EMAIL).orElseThrow(), List.of()))
-            );
-            long get = statementsOf(statistics, () -> turnedOff.getForUser(ALICE, dataset));
-            long writesOfTheGet = writesCounted(statistics);
+            statistics.clear();
+            List<NamedDatasetDto> second = serviceWith(recordedDatasets).listForUser(ALICE);
 
-            assertThat(list).isEqualTo(plainList).isPositive();
-            assertThat(get).isEqualTo(plainGet).isPositive();
-            assertThat(writesOfTheList).isZero();
-            assertThat(writesOfTheGet).isZero();
+            assertThat(second).isEqualTo(first);
+            assertThat(statistics.getTransactionCount()).isEqualTo(1);
+            assertThat(writesCounted(statistics)).isZero();
         } finally {
             statistics.setStatisticsEnabled(false);
         }
-        assertThat(datasetCalls).containsExactly("findByUser", "findByUuidAndUser");
-        assertThat(queryCalls).isEmpty();
-        assertThat(everyRow()).isEqualTo(before);
+        assertThat(datasetCalls).containsExactly("findByUser");
+        assertThat(everyRow()).isEqualTo(afterTheFirst);
     }
 
     @Test
@@ -592,28 +528,13 @@ class DatasetBringOverTest {
     }
 
     @Test
-    void withTheStepTurnedOffADatasetMovedUnderneathListsNoQueriesOfTheQueryItPointedAtBefore() {
-        MovedUnderneath moved = datasetMovedUnderneathWithVariantsUnderBothQueries();
-        Map<String, List<Map<String, Object>>> before = everyRow();
-        NamedDatasetService turnedOff = serviceWith(datasets, false);
-
-        NamedDatasetDto read = turnedOff.getForUser(ALICE, moved.dataset());
-
-        assertThat(read.query().uuid()).isEqualTo(moved.movedTo().getUuid());
-        assertThat(read.queries()).isEmpty();
-        assertThat(turnedOff.listForUser(ALICE)).singleElement().isEqualTo(read);
-        assertThat(everyRow()).isEqualTo(before);
-        assertThat(rowOf("named_dataset", moved.dataset())).containsEntry("query_to_variant_uuid", hex(GENERAL_ID));
-    }
-
-    @Test
-    void withTheStepTurnedOffADatasetUnderItsDerivedGeneralQueryStillListsItsQueries() {
+    void aDatasetUnderItsDerivedGeneralQueryListsItsQueries() {
         Query ownerless = storedOwnerless(STORED_BODY);
         UUID dataset = datasetOn(ownerless);
         service.listForUser(ALICE);
         saveAsTheQueryServiceDoes(OWNED_ID, false, "DATAFRAME");
 
-        NamedDatasetDto read = serviceWith(datasets, false).getForUser(ALICE, dataset);
+        NamedDatasetDto read = service.getForUser(ALICE, dataset);
 
         assertThat(read.queries()).containsExactly(new LinkedQueryDto(OWNED_ID, false, "DATAFRAME"));
     }
@@ -629,7 +550,7 @@ class DatasetBringOverTest {
             return call.proceed();
         });
 
-        NamedDatasetDto read = serviceWith(refusingTheWrite, true).getForUser(ALICE, moved.dataset());
+        NamedDatasetDto read = serviceWith(refusingTheWrite).getForUser(ALICE, moved.dataset());
 
         assertThat(read.query().uuid()).isEqualTo(moved.movedTo().getUuid());
         assertThat(read.queries()).isEmpty();
@@ -651,20 +572,26 @@ class DatasetBringOverTest {
 
         assertThat(read.query().uuid()).isEqualTo(bobs.getUuid());
         assertThat(read.queries()).isEmpty();
-        assertThat(serviceWith(datasets, false).getForUser(ALICE, dataset).queries()).isEmpty();
+        assertThat(service.getForUser(ALICE, dataset).queries()).isEmpty();
         assertThat(everyRow()).isEqualTo(before);
     }
 
     @Test
-    void withTheStepTurnedOffADatasetOnTheCallersRowListsTheQueriesOfThatRowWhateverItIsFiledUnder() {
+    void whenTheWriteFailsADatasetOnTheCallersRowListsTheQueriesOfThatRowWhateverItIsFiledUnder() {
         UUID general = QueryFixtures.storedGeneralQuery(jdbc, ALICE_ID);
         UUID stale = QueryFixtures.storedGeneralQuery(jdbc, ALICE_ID);
         Query own = queries.save(QueryFixtures.variant(ALICE_ID, general, false, "DATAFRAME"));
         Query underTheStaleOne = queries.save(QueryFixtures.variant(ALICE_ID, stale, false, "COUNT"));
         UUID dataset = datasetOn(own);
         jdbc.update("UPDATE named_dataset SET query_to_variant_uuid = ? WHERE uuid = ?", bytes(stale), bytes(dataset));
+        NamedDatasetRepository refusingTheWrite = InterceptedRepository.of(NamedDatasetRepository.class, datasets, (methodName, call) -> {
+            if ("saveAndFlush".equals(methodName)) {
+                throw new DataIntegrityViolationException("refused");
+            }
+            return call.proceed();
+        });
 
-        NamedDatasetDto read = serviceWith(datasets, false).getForUser(ALICE, dataset);
+        NamedDatasetDto read = serviceWith(refusingTheWrite).getForUser(ALICE, dataset);
 
         assertThat(read.queries()).containsExactly(new LinkedQueryDto(own.getUuid(), false, "DATAFRAME"))
             .doesNotContain(new LinkedQueryDto(underTheStaleOne.getUuid(), false, "COUNT"));
@@ -684,17 +611,15 @@ class DatasetBringOverTest {
             datasetCalls.add(methodName);
             return call.proceed();
         });
-        NamedDatasetService turnedOn = serviceWith(recordedDatasets, true);
-        NamedDatasetService turnedOff = serviceWith(datasets, false);
+        NamedDatasetService recorded = serviceWith(recordedDatasets);
         Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         statistics.setStatisticsEnabled(true);
         try {
-            long withTheStepOff = statementsOf(statistics, () -> turnedOff.listForUser(BOB_WITH_ALICES_EMAIL));
-            long withTheStepOn = statementsOf(statistics, () -> turnedOn.listForUser(BOB_WITH_ALICES_EMAIL));
+            statistics.clear();
+            recorded.listForUser(BOB_WITH_ALICES_EMAIL);
             long transactionsOfTheRead = statistics.getTransactionCount();
             long writes = writesCounted(statistics);
 
-            assertThat(withTheStepOn).isEqualTo(withTheStepOff + 1);
             assertThat(transactionsOfTheRead).isEqualTo(1);
             assertThat(writes).isZero();
         } finally {
@@ -714,7 +639,7 @@ class DatasetBringOverTest {
             }
             return call.proceed();
         });
-        NamedDatasetService failing = serviceWith(refusingTheWrite, true);
+        NamedDatasetService failing = serviceWith(refusingTheWrite);
 
         List<NamedDatasetDto> listed = failing.listForUser(ALICE);
         NamedDatasetDto read = failing.getForUser(ALICE, dataset);
@@ -742,7 +667,7 @@ class DatasetBringOverTest {
                 return call.proceed();
             });
 
-        List<NamedDatasetDto> listed = serviceWith(refusingTheFirstWrite, true).listForUser(ALICE);
+        List<NamedDatasetDto> listed = serviceWith(refusingTheFirstWrite).listForUser(ALICE);
 
         assertThat(writes).hasValue(2);
         assertThat(listed).hasSize(2);
@@ -782,17 +707,9 @@ class DatasetBringOverTest {
         assertThat(output.getAll()).doesNotContain("Could not bring dataset").doesNotContain("Brought dataset ");
     }
 
-    private NamedDatasetService serviceWith(NamedDatasetRepository datasetRepository, boolean stepTurnedOn) {
-        DatasetBringOver bringOver =
-            new DatasetBringOver(datasetRepository, queryPersistence, transactionManager, new DatasetBringOverProperties(stepTurnedOn));
+    private NamedDatasetService serviceWith(NamedDatasetRepository datasetRepository) {
+        DatasetBringOver bringOver = new DatasetBringOver(datasetRepository, queryPersistence, transactionManager);
         return new NamedDatasetService(datasetRepository, queries, new NamedDatasetMapper(), bringOver, transactionManager);
-    }
-
-    /** Counts the JDBC statements one piece of work prepares. */
-    private static long statementsOf(Statistics statistics, Supplier<?> work) {
-        statistics.clear();
-        work.get();
-        return statistics.getPrepareStatementCount();
     }
 
     /** Counts the entity rows inserted, updated and deleted since the statistics were last cleared. */

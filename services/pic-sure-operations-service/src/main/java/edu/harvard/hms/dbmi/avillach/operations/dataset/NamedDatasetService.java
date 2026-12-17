@@ -70,10 +70,10 @@ import edu.harvard.hms.dbmi.avillach.operations.query.QueryVariantRow;
  * read-only transaction and answers from it. When {@link DatasetBringOver#isNotSettled} finds work for datasets that transaction loaded,
  * the read transaction ends first, {@link DatasetBringOver#settle} then handles each of them in a write transaction of its own, and when
  * that changed anything the read is made once more and answered from the new state. That step writes the general query of a dataset and
- * never its {@code queryId}. A caller whose gateway user id is not a UUID is never passed to that step, and with the step turned off, which
- * is the default, it has work for no dataset: a read is then one read-only transaction and writes nothing. A dataset the step cannot file
- * is answered as it was read. The two reads are called with no transaction open, as the controller calls them. Inside a caller's
- * transaction the read and the writes would all join it, and one dataset that fails would leave that whole transaction to roll back.
+ * never its {@code queryId}. A caller whose gateway user id is not a UUID is never passed to that step, and a read of such a caller, or of
+ * a caller whose datasets are all settled, is one read-only transaction and writes nothing. A dataset the step cannot file is answered as
+ * it was read. The two reads are called with no transaction open, as the controller calls them. Inside a caller's transaction the read and
+ * the writes would all join it, and one dataset that fails would leave that whole transaction to roll back.
  */
 @Service
 public class NamedDatasetService {
