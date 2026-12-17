@@ -41,7 +41,7 @@
         <!-- Ahead of the 4.1.135.Final that the Spring BOM manages. 4.1.141.Final fixes
              remotely reachable flaws in the HTTP/1.1, HTTP/2, RTSP and DNS codecs and
              the TLS handler; drop this override once the Spring BOM catches up. -->
-        <netty.version>4.1.141.Final</netty.version>
+        <netty.version>4.2.22.Final</netty.version>
         <log4j2.version>2.26.1</log4j2.version>
         <postgresql.version>42.7.15</postgresql.version>
         <bouncycastle.version>1.84</bouncycastle.version>
