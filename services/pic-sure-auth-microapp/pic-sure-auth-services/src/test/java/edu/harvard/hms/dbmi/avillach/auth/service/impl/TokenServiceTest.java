@@ -14,6 +14,9 @@ import edu.harvard.hms.dbmi.avillach.auth.repository.UserRepository;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authorization.AuthorizationService;
 import edu.harvard.hms.dbmi.avillach.auth.utils.AuthNaming;
 import edu.harvard.hms.dbmi.avillach.auth.utils.JWTUtil;
+import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenInspectionResponse.TokenStatus;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +29,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.*;
@@ -54,6 +58,7 @@ public class TokenServiceTest {
     private UserService userService;
 
     private JWTUtil jwtUtil;
+    private String secret;
 
     @Mock
     private SecurityContext securityContext;
@@ -70,7 +75,8 @@ public class TokenServiceTest {
     @BeforeEach
     public void setUp() {
         SecurityContextHolder.setContext(securityContext);
-        jwtUtil = new JWTUtil(generate256Base64Secret(), true);
+        secret = generate256Base64Secret();
+        jwtUtil = new JWTUtil(secret, true);
         tokenService = new TokenService(authorizationService, userRepository, 1000L * 60 * 60, jwtUtil, sessionService, userService);
     }
 
@@ -282,6 +288,27 @@ public class TokenServiceTest {
 
         Map<String, Object> response = tokenService.inspectToken(inputMap);
         assertEquals("user doesn't exist", response.get("message"));
+        assertEquals(TokenStatus.SIGNED, response.get("tokenStatus"));
+    }
+
+    @Test
+    public void testInspectToken_reportsAnExpiredTokenApartFromAForgedOne() {
+        String expired = Jwts.builder().subject("expired-subject").issuedAt(new Date(System.currentTimeMillis() - 120_000))
+            .expiration(new Date(System.currentTimeMillis() - 60_000)).signWith(Keys.hmacShaKeyFor(new String(Base64.getDecoder().decode(secret)).getBytes(StandardCharsets.UTF_8)))
+            .compact();
+        String forged = new JWTUtil(generate256Base64Secret(), true)
+            .createJwtToken("whatever", "edu.harvard.hms.dbmi.psama", new HashMap<>(), "forged-subject", testTokenExpiration);
+
+        Map<String, Object> expiredInput = new HashMap<>(Map.of("token", expired));
+        Map<String, Object> forgedInput = new HashMap<>(Map.of("token", forged));
+        Map<String, Object> expiredResponse = tokenService.inspectToken(expiredInput);
+        Map<String, Object> forgedResponse = tokenService.inspectToken(forgedInput);
+
+        assertEquals(false, expiredResponse.get("active"));
+        assertEquals(TokenStatus.EXPIRED, expiredResponse.get("tokenStatus"));
+        assertNull(expiredResponse.get("sub"));
+        assertEquals(false, forgedResponse.get("active"));
+        assertEquals(TokenStatus.INVALID, forgedResponse.get("tokenStatus"));
     }
 
     @Test

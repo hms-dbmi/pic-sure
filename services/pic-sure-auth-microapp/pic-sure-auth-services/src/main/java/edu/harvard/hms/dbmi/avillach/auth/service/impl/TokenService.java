@@ -8,6 +8,7 @@ import edu.harvard.hms.dbmi.avillach.auth.entity.Role;
 import edu.harvard.hms.dbmi.avillach.auth.entity.User;
 import edu.harvard.hms.dbmi.avillach.auth.exceptions.NotAuthorizedException;
 import edu.harvard.hms.dbmi.avillach.auth.model.*;
+import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenInspectionResponse.TokenStatus;
 import edu.harvard.hms.dbmi.avillach.auth.repository.UserRepository;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authorization.AuthorizationService;
 import edu.harvard.hms.dbmi.avillach.auth.utils.AuthNaming;
@@ -114,8 +115,14 @@ public class TokenService {
             logger.error("_inspectToken() the token is invalid with exception: {}", ex.getMessage());
             tokenInspection.setMessage(ex.getMessage());
             tokenInspection.addField("active", false);
+            // An expired token still parses once expiry is ignored, which tells the gateway's audit an expired token from a forged one
+            tokenInspection.addField(
+                "tokenStatus",
+                jwtUtil.parseTokenAllowingExpiration(token).isPresent() ? TokenStatus.EXPIRED : TokenStatus.INVALID
+            );
             return tokenInspection;
         }
+        tokenInspection.addField("tokenStatus", TokenStatus.SIGNED);
 
         Application application;
         try {

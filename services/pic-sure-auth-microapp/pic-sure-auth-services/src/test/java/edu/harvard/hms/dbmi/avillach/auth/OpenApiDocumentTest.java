@@ -302,7 +302,7 @@ class OpenApiDocumentTest {
         OpenApiDocumentAssertions.assertSchemaHasFields(document, "TokenInspectionRequest", "token", "request");
         OpenApiDocumentAssertions.assertSchemaHasFields(
             document, "TokenInspectionResponse", "active", "uuid", "sub", "email", "roles", "privileges", "tokenRefreshed", "token",
-            "message"
+            "message", "tokenStatus"
         );
         OpenApiDocumentAssertions
             .assertSchemaDocumented(document, "TokenInspectionRequest", "TokenInspectionResponse", "RefreshedTokenResponse");

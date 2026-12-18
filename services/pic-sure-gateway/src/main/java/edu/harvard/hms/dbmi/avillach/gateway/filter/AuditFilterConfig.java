@@ -18,11 +18,9 @@ import edu.harvard.hms.dbmi.avillach.commons.audit.AuditLoggingFilter;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditRoute;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditRouteTable;
 import edu.harvard.hms.dbmi.avillach.commons.audit.ClientTypeAllowlist;
-import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.commons.net.ClientIp;
 import edu.harvard.hms.dbmi.avillach.commons.net.ClientIpResolver;
 import edu.harvard.hms.dbmi.avillach.commons.net.UnresolvablePeerException;
-import edu.harvard.hms.dbmi.avillach.gateway.auth.ApiKeyBearer;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitProperties;
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -87,14 +85,10 @@ public class AuditFilterConfig {
         // The base filter skips paths ending in /system/status or /openapi.json and paths containing /info/,
         // /bin/continuous, or /logging. Gateway-local actuator and API-documentation paths are also skipped.
         List<String> skipContains = List.of("/info/", "/bin/continuous", "/logging", "/actuator", "/openapi", "/swagger-ui");
-        Function<HttpServletRequest, AuditIdentity> auditIdentity = request -> {
-            if (ApiKeyBearer.extract(request.getHeader("Authorization")) != null) {
-                return AuditIdentity.WITHHELD;
-            }
-            return GatewayUserResolver.ACCESS_TYPE_AUTHORIZED.equals(request.getAttribute(GatewayUserResolver.HEADER_ACCESS_TYPE))
-                ? AuditIdentity.VERIFIED
+        Function<HttpServletRequest, AuditIdentity> auditIdentity =
+            request -> request.getAttribute(PsamaIntrospectionFilter.ATTR_AUDIT_IDENTITY) instanceof AuditIdentity identity
+                ? identity
                 : AuditIdentity.UNVERIFIED;
-        };
         AuditLoggingFilter filter = rateLimit.trustedProxies().isEmpty()
             ? new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity)
             : new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity, request -> {
