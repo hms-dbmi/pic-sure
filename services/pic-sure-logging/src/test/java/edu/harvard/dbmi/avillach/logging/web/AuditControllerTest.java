@@ -136,11 +136,11 @@ class AuditControllerTest {
     void auditIdentityHeaderReachesTheService() {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-API-Key", API_KEY);
-        headers.set("X-Audit-Identity", "rejected");
+        headers.set("X-Audit-Identity", "withheld");
         headers.setBearerAuth(TestJwtBuilder.buildToken(Map.of("sub", "user123")));
         rest.exchange("/audit", HttpMethod.POST, new HttpEntity<>("{\"event_type\":\"TEST\"}", headers), String.class);
 
-        assertThat(soleAuditLine()).contains("identity_status=rejected").doesNotContain("user123");
+        assertThat(soleAuditLine()).contains("identity_status=withheld").doesNotContain("user123");
     }
 
     @Test

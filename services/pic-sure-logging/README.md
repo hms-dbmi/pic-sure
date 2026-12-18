@@ -57,7 +57,7 @@ Accepts an audit event, enriches it with JWT claims and platform config, and sub
 | `Content-Type` | No | Optional for valid JSON; `application/json` is recommended |
 | `Authorization` | No | `Bearer <jwt>` -- claims are extracted and included in the log, as governed by `X-Audit-Identity` |
 | `X-Request-Id` | No | Fallback request ID if not provided in the body |
-| `X-Audit-Identity` | No | The sender's verdict on the token: `verified`, `signed`, `rejected`, `unverified` or `anonymous`. See [Identity](#identity) |
+| `X-Audit-Identity` | No | The sender's verdict on the token: `verified`, `signed`, `rejected`, `unverified`, `anonymous` or `withheld`. See [Identity](#identity) |
 
 **Request body:**
 
@@ -215,13 +215,13 @@ The service decodes JWTs from the `Authorization: Bearer <token>` header but **d
 | `X-Audit-Identity` | Claims | `logged_in` | `identity_status` |
 |---|---|---|---|
 | `verified` or `signed` | top-level user fields | `true` if the token decodes | the header value |
-| `rejected` or `anonymous` | not decoded | `false` | the header value |
-| `unverified` | nested under `claimed_identity`, never top-level | `false` | `unverified` |
+| `rejected` or `unverified` | nested under `claimed_identity`, never top-level | `false` | the header value |
+| `anonymous` or `withheld` | not decoded | `false` | the header value |
 | absent, `client_type=frontend` | as `unverified` | `false` | `unverified` |
 | absent, any other `client_type` | top-level user fields (senders that predate the header) | `true` if the token decodes | omitted |
 | any other value | as `unverified`; `identity_status` is added to `invalid_fields` | `false` | `unverified` |
 
-`verified` means the sender authenticated the request, session included. `signed` means only that PSAMA issued the token for this user, whatever its expiry or session state. The frontend's log proxy sends `signed`, `rejected`, `unverified` or `anonymous`. Backend services send `verified` for authenticated requests and `unverified` otherwise; when a service withholds the token (HPDS, and requests made with an open-access key), it sends neither the token nor the header.
+`verified` means the sender authenticated the request, session included. `signed` means only that PSAMA issued the token for this user, whatever its expiry or session state. `rejected` means the token's signature failed, so its claims are kept for investigation but never trusted. The frontend's log proxy sends `signed`, `rejected`, `unverified` or `anonymous`. Backend services send `verified` for authenticated requests. The gateway sends `signed` when PSAMA confirmed the signature but refused the request (an expired token, an ended session, an unknown user or an access rule) and `rejected` when the signature failed. Other requests with a token are `unverified`. A service that deliberately holds back a credential sends `withheld` without the token: HPDS, whose callers present service credentials rather than the user's token, and any service handed an API or open-access key. An event with no token at all carries no header.
 
 The header-absent `client_type=frontend` rule only labels events from an older frontend honestly. `client_type` comes from the event body, so it protects nothing if the frontend proxy passes the browser's body through; only a proxy that sets `client_type` and `X-Audit-Identity` itself does.
 
