@@ -232,15 +232,26 @@ class LoggingClientTest {
         assertEquals(identity == AuditIdentity.WITHHELD ? null : "Bearer test-token", req.authorization);
         assertEquals(switch (identity) {
             case VERIFIED -> "verified";
+            case SIGNED -> "signed";
+            case REJECTED -> "rejected";
             case UNVERIFIED -> "unverified";
-            case WITHHELD -> null;
+            case WITHHELD -> "withheld";
         }, req.auditIdentity);
     }
 
     @ParameterizedTest
-    @EnumSource(AuditIdentity.class)
+    @EnumSource(value = AuditIdentity.class, mode = EnumSource.Mode.EXCLUDE, names = "WITHHELD")
     void absentTokenOmitsBothIdentityHeaders(AuditIdentity identity) throws Exception {
         createClient().send(LoggingEvent.builder("ACCESS").build(), null, "request-identity", identity);
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertNull(received.get(0).authorization);
+        assertNull(received.get(0).auditIdentity);
+    }
+
+    @Test
+    void eventWithoutARequestCarriesNoIdentityHeader() throws Exception {
+        createClient().send(LoggingEvent.builder("AUTH").action("session.start").build());
 
         assertTrue(latch.await(5, TimeUnit.SECONDS));
         assertNull(received.get(0).authorization);

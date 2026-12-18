@@ -126,4 +126,17 @@ class AuditLoggingFilterTest {
         );
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"picsure_u_user-key", "picsure_p_platform-key", "picsure_s_session-token"})
+    void picsureKeysAreWithheldEvenFromAnAuthorizedRequest(String key) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/concepts");
+        request.addHeader("Authorization", "Bearer " + key);
+        request.addHeader("X-Request-Id", "request-identity");
+        request.addHeader("X-Picsure-Access-Type", "authorized");
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(loggingClient).send(any(LoggingEvent.class), isNull(), eq("request-identity"), eq(AuditIdentity.WITHHELD));
+    }
+
 }

@@ -6,7 +6,6 @@ import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomApplicationDetails;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
-import edu.harvard.hms.dbmi.avillach.auth.service.impl.ApiKeyService;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AbstractAuditLoggingFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
@@ -102,12 +101,11 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
     }
 
     /**
-     * Trusts the token when PSAMA authenticated the request as a user or an application. Otherwise an API or open-session key is withheld,
-     * since it is a credential rather than a token the logging service can read claims from.
+     * Trusts the token when PSAMA authenticated the request as a user or an application. API and open-session keys never get here: the base
+     * filter withholds them.
      *
      * @param request the request being served
-     * @return {@link AuditIdentity#VERIFIED} for an authenticated user or application, {@link AuditIdentity#WITHHELD} for an
-     *         unauthenticated PIC-SURE key, else {@link AuditIdentity#UNVERIFIED}
+     * @return {@link AuditIdentity#VERIFIED} for an authenticated user or application, else {@link AuditIdentity#UNVERIFIED}
      */
     @Override
     protected AuditIdentity auditIdentity(HttpServletRequest request) {
@@ -118,16 +116,6 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
                     || authentication.getPrincipal() instanceof CustomApplicationDetails)
         ) {
             return AuditIdentity.VERIFIED;
-        }
-        String authHeader = request.getHeader("Authorization");
-        if (authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            String token = authHeader.substring(7).trim();
-            if (
-                token.startsWith(ApiKeyService.USER_KEY_PREFIX) || token.startsWith(ApiKeyService.PLATFORM_KEY_PREFIX)
-                    || token.startsWith(ApiKeyService.OPEN_SESSION_KEY_PREFIX)
-            ) {
-                return AuditIdentity.WITHHELD;
-            }
         }
         return AuditIdentity.UNVERIFIED;
     }

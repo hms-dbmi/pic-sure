@@ -59,7 +59,7 @@ public class LoggingClient implements AutoCloseable {
      * @param event the logging event to send
      */
     public void send(LoggingEvent event) {
-        send(event, null, null, AuditIdentity.WITHHELD);
+        send(event, null, null, AuditIdentity.UNVERIFIED);
     }
 
     /**
@@ -74,8 +74,9 @@ public class LoggingClient implements AutoCloseable {
     }
 
     /**
-     * Sends an event with the sender's authentication verdict. WITHHELD omits both identity headers; otherwise a non-empty token is
-     * accompanied by its verdict. A null verdict is treated as UNVERIFIED.
+     * Sends an event with the sender's authentication verdict. WITHHELD sends {@code X-Audit-Identity: withheld} and never the token, so use
+     * it only when the request carried a credential the sender chose not to forward. Any other verdict accompanies a non-empty token, and
+     * neither header is sent without one. A null verdict is treated as UNVERIFIED.
      *
      * @param event the logging event to send
      * @param bearerToken optional Authorization header value

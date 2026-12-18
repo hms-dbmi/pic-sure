@@ -91,7 +91,7 @@ client.send(LoggingEvent.builder("QUERY")
 
 ### With an identity verdict and request correlation
 
-Pass the request authentication verdict with its token. Use `VERIFIED` only after authenticating the caller, `UNVERIFIED` when authentication was not established, and `WITHHELD` for credentials that must not reach the logging service. `VERIFIED` and `UNVERIFIED` attach `X-Audit-Identity` when a token is present; `WITHHELD` sends neither identity header. The three-argument overload defaults to `UNVERIFIED`. The logging service must support these verdicts in the same release as the senders:
+Pass the request authentication verdict with its token. Use `VERIFIED` only after authenticating the caller, `SIGNED` when PSAMA confirmed the token's signature but did not admit the request, `REJECTED` when the signature failed, `UNVERIFIED` when nobody checked the token, and `WITHHELD` for a credential that must not reach the logging service. Every verdict but `WITHHELD` attaches `X-Audit-Identity` only when a token is present; `WITHHELD` sends `X-Audit-Identity: withheld` and never the token, so use it only when the request carried one. The three-argument overload defaults to `UNVERIFIED`, and the one-argument overload sends no identity header. The logging service must support these verdicts in the same release as the senders:
 
 ```java
 client.send(

@@ -17,6 +17,8 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -277,6 +279,41 @@ class AbstractAuditLoggingFilterTest {
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
         verify(client).send(any(LoggingEvent.class), isNull(), eq("req-1"), eq(AuditIdentity.WITHHELD));
+    }
+
+    @Test
+    void aWithheldVerdictWithoutAnAuthorizationHeaderIsNotReportedAsWithheld() throws Exception {
+        when(client.isEnabled()).thenReturn(true);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/thing");
+        request.addHeader("X-Request-Id", "req-1");
+        PlainFilter filter = new PlainFilter(client) {
+            @Override
+            protected AuditIdentity auditIdentity(HttpServletRequest request) {
+                return AuditIdentity.WITHHELD;
+            }
+        };
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(client).send(any(LoggingEvent.class), isNull(), eq("req-1"), eq(AuditIdentity.UNVERIFIED));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Bearer picsure_u_key", "bearer picsure_p_key", "Bearer   picsure_s_token"})
+    void aPicsureKeyIsWithheldWhateverTheServiceVerdict(String authorization) throws Exception {
+        when(client.isEnabled()).thenReturn(true);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/thing");
+        request.addHeader("Authorization", authorization);
+        PlainFilter filter = new PlainFilter(client) {
+            @Override
+            protected AuditIdentity auditIdentity(HttpServletRequest request) {
+                return AuditIdentity.VERIFIED;
+            }
+        };
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(client).send(any(LoggingEvent.class), isNull(), isNull(), eq(AuditIdentity.WITHHELD));
     }
 
     @Test

@@ -467,7 +467,7 @@ class AuditLoggingFilterTest {
 
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
-        verify(loggingClient).send(any(LoggingEvent.class));
+        verify(loggingClient).send(any(LoggingEvent.class), isNull(), isNull(), eq(AuditIdentity.WITHHELD));
     }
 
 }
