@@ -21,6 +21,7 @@
         <module>services/pic-sure-visualization-service</module>
         <module>services/pic-sure-auth-microapp</module>
         <module>services/pic-sure-logging</module>
+        <module>services/pic-sure-secret-scanning</module>
         <module>services/pic-sure-hpds</module>
         <module>services/picsure-dictionary</module>
         <module>services/picsure-dictionary/aggregate</module>

@@ -1,0 +1,10 @@
+.git
+target/*
+!target/pic-sure-secret-scanning-*.jar
+*.md
+.idea/
+*.iml
+.DS_Store
+.claude/
+.env
+.env.*
