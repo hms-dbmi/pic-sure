@@ -22,6 +22,8 @@ The configuration rules read every `@Value` in every module, on fields, methods,
 
 `base-images-pinned` reads files instead of classes. Every git-tracked file named `Dockerfile`, `Dockerfile.*` or `*.Dockerfile` (such as `bdc.Dockerfile` or `dev.Dockerfile`) in the repository must pin each external base image by digest, as `FROM amazoncorretto:25-alpine@sha256:<digest>`, keeping the tag for readability. A floating tag builds from whatever the registry points it at on build day. A `FROM` that names a stage declared earlier in the same file, such as `FROM builder`, is exempt, and so is `FROM scratch`. `--platform=...` flags are skipped. To satisfy it, copy the digest another Dockerfile in the reactor already uses for the same image, or read it with `docker buildx imagetools inspect <image:tag>`. `base-images-pinned` does not check `USER` or `HEALTHCHECK`; some images declare `HEALTHCHECK NONE` on purpose. It lists files with `git ls-files`, so it needs a git checkout and fails if it finds no Dockerfile at all.
 
+`secretsmanager-urls-have-no-autoreconnect` reads files too. On every git-tracked `*.properties`, `*.yml` or `*.yaml` file, a line that holds a `jdbc-secretsmanager:` URL must not mention `autoReconnect`, matched without regard to case, so `autoReconnectForPools` fails as well. The AWS Secrets Manager JDBC wrapper fetches the password again only when a connection attempt fails with an authentication error. `autoReconnect` makes the MySQL connector retry on its own and hide that error, so after the weekly rotation the wrapper keeps offering the cached password and the service refuses new connections until the cache expires, up to an hour. The rule applies to every URL that goes through the wrapper, whatever the database. To satisfy it, drop `autoReconnect=true` and `autoReconnectForPools=true` from the URL; the connection pool already replaces dead connections. A URL split across lines, or built from a placeholder that carries the flag, is not seen.
+
 `request-mapping-names-method` checks every module for a handler method that carries `@RequestMapping` itself with no `method`. Such a mapping answers every HTTP verb, so an endpoint meant for POST also answers GET, PUT, PATCH, DELETE, HEAD and OPTIONS, and the published document lists all seven. Use a composed annotation (`@GetMapping`, `@PostMapping` and the rest), or set `method` to the verbs the endpoint serves, for example `method = {RequestMethod.GET, RequestMethod.POST}`. A class-level `@RequestMapping` only sets a path prefix and is out of scope.
 
 `get-has-no-consumes` covers every module. A handler that answers GET, through `@GetMapping` or a `@RequestMapping` whose `method` includes GET or is left empty, sets no `consumes` other than `*/*`. A GET carries no body, so clients send no `Content-Type`, and Spring never matches such a request to the handler. It answers 415, or hands the request to another mapping that fits the path: PSAMA's `GET /accessRule/allTypes` fell through to `GET /accessRule/{accessRuleId}` and answered 400 `Invalid UUID string: allTypes`. A `consumes` on the class's `@RequestMapping` counts too, since Spring applies it to every handler that does not declare its own. To satisfy the rule, drop `consumes` from the GET handler, or set `consumes = "*/*"` when a class level value would otherwise reach it.
@@ -91,6 +93,10 @@ Request mappings, over the modules marked `documented`:
 Docker images, over every git-tracked Dockerfile:
 
 - `base-images-pinned`: every `FROM` that names an external image pins it by an `@sha256:` digest.
+
+Configuration files, over every git-tracked `*.properties`, `*.yml` and `*.yaml` file:
+
+- `secretsmanager-urls-have-no-autoreconnect`: no line that holds a `jdbc-secretsmanager:` URL sets `autoReconnect` or `autoReconnectForPools`.
 
 Persistence, over every compiled module:
 

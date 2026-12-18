@@ -1,9 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.conventions;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -18,18 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DockerfileConventionsTest {
 
     @Test
-    void everyExternalBaseImageIsPinnedByDigest() throws IOException {
+    void everyExternalBaseImageIsPinnedByDigest() {
         Path root = Path.of(System.getProperty("reactor.root"));
         List<String> dockerfiles = DockerfileRules.trackedDockerfiles(root);
         assertFalse(dockerfiles.isEmpty(), () -> "base-images-pinned found no tracked Dockerfile under " + root.toAbsolutePath().normalize());
 
-        List<String> violations = new ArrayList<>();
-        for (String dockerfile : dockerfiles) {
-            Path file = root.resolve(dockerfile);
-            if (Files.isRegularFile(file)) {
-                violations.addAll(DockerfileRules.baseImagesArePinned(dockerfile, Files.readString(file)));
-            }
-        }
+        List<String> violations = TrackedFiles.check(root, dockerfiles, DockerfileRules::baseImagesArePinned);
 
         assertTrue(
             violations.isEmpty(),
