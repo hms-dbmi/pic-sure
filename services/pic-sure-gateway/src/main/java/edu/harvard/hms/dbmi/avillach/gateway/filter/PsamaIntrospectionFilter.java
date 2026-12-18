@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.util.UrlPathHelper;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditContext;
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
@@ -29,7 +30,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * handled entirely upstream by {@code OpenAccessFilter}); the introspection request sends the decoded path that Spring resolved as the
  * root-level {@code "Target Service"}. It does not send or mutate the request body. On success this filter stashes {@code X-User-*} request
  * attributes, including privileges, for {@code IdentityPropagationFilter} to turn into outbound headers. On token refresh it stashes
- * {@link #ATTR_REFRESHED_TOKEN} for {@code TokenRefreshResponseFilter}. An {@code active:false} response denies access. Introspection
+ * {@link #ATTR_REFRESHED_TOKEN} for {@code TokenRefreshResponseFilter}. An {@code active:false} response denies access. Once PSAMA has
+ * answered, {@link #ATTR_AUDIT_IDENTITY} records what it said about the token for the audit event. Introspection
  * infrastructure failures ({@link PicsureException}, or any transport error) fail closed: the mapped error is written and the request is
  * never forwarded.
  */
@@ -38,6 +40,12 @@ public class PsamaIntrospectionFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(PsamaIntrospectionFilter.class);
 
     public static final String ATTR_REFRESHED_TOKEN = "refreshedToken";
+
+    /**
+     * The {@link AuditIdentity} PSAMA's answer supports: VERIFIED for an admitted token, SIGNED for a refused token whose signature held,
+     * REJECTED for one whose signature failed. Unset when PSAMA was not asked or could not say.
+     */
+    public static final String ATTR_AUDIT_IDENTITY = PsamaIntrospectionFilter.class.getName() + ".auditIdentity";
 
     private final PsamaClient psama;
     private final AuditContext audit;
@@ -107,14 +115,25 @@ public class PsamaIntrospectionFilter extends OncePerRequestFilter {
             return;
         }
 
+        // PSAMA names the subject only after the signature held, so a refusal that names one is a signed token.
         if (intro != null && !intro.active() && intro.sub() != null && intro.message() != null && !intro.message().isBlank()) {
+            req.setAttribute(ATTR_AUDIT_IDENTITY, AuditIdentity.SIGNED);
             forbidden(resp, intro.message());
             return;
         }
         if (intro == null || !intro.active()) {
-            denied(resp, "invalid_token", "Token invalid or expired.");
+            String tokenStatus = intro == null ? null : intro.tokenStatus();
+            if (IntrospectionResponse.TOKEN_SIGNED.equals(tokenStatus) || IntrospectionResponse.TOKEN_EXPIRED.equals(tokenStatus)) {
+                req.setAttribute(ATTR_AUDIT_IDENTITY, AuditIdentity.SIGNED);
+            } else if (IntrospectionResponse.TOKEN_INVALID.equals(tokenStatus)) {
+                req.setAttribute(ATTR_AUDIT_IDENTITY, AuditIdentity.REJECTED);
+            }
+            denied(
+                resp, IntrospectionResponse.TOKEN_EXPIRED.equals(tokenStatus) ? "token_expired" : "invalid_token", "Token invalid or expired."
+            );
             return;
         }
+        req.setAttribute(ATTR_AUDIT_IDENTITY, AuditIdentity.VERIFIED);
 
         req.setAttribute(GatewayUserResolver.HEADER_USER_ID, intro.userId());
         req.setAttribute(GatewayUserResolver.HEADER_USER_SUBJECT, intro.sub());

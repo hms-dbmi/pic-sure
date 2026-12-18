@@ -40,7 +40,8 @@ final class JdkHttpSender implements Sender {
 
     @Override
     public void send(
-        byte[] body, URI auditEndpoint, LoggingClientConfig config, LoggingEvent resolved, String bearerToken, String requestId
+        byte[] body, URI auditEndpoint, LoggingClientConfig config, LoggingEvent resolved, String bearerToken, String requestId,
+        AuditIdentity identity
     ) {
 
         if (!inFlight.tryAcquire()) {
@@ -52,8 +53,11 @@ final class JdkHttpSender implements Sender {
             .timeout(config.getRequestTimeout()).header("Content-Type", "application/json").header("X-API-Key", config.getApiKey())
             .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body));
 
-        if (bearerToken != null && !bearerToken.isEmpty()) {
+        if (identity == AuditIdentity.WITHHELD) {
+            requestBuilder.header("X-Audit-Identity", identity.headerValue());
+        } else if (bearerToken != null && !bearerToken.isEmpty()) {
             requestBuilder.header("Authorization", bearerToken);
+            requestBuilder.header("X-Audit-Identity", (identity == null ? AuditIdentity.UNVERIFIED : identity).headerValue());
         }
         if (requestId != null && !requestId.isEmpty()) {
             requestBuilder.header("X-Request-Id", requestId);

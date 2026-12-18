@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.auth.model.response;
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonValue;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.LinkedHashMap;
@@ -13,7 +14,7 @@ import java.util.Set;
  * the reader of these members. Every other claim of the introspected token ({@code iss}, {@code iat}, {@code exp}, {@code jti},
  * {@code sid}, {@code name}, {@code idp} and the RAS claims) is written beside them through {@link #claims()}.
  *
- * <p>A rejected token carries only {@code active} and {@code message}. An accepted token carries {@code active}, the claims, {@code roles},
+ * <p>A rejected token carries only {@code active}, {@code message} and, once a token was presented, {@code tokenStatus}. An accepted token carries {@code active}, the claims, {@code roles},
  * {@code privileges}, and either {@code tokenRefreshed} with a replacement {@code token} or {@code tokenRefreshed} false. A member that is
  * {@code null} is left off the wire.</p>
  *
@@ -21,6 +22,7 @@ import java.util.Set;
  * @param message why the token was rejected, or {@code null}
  * @param token a replacement token issued because the presented one is about to expire, or {@code null}
  * @param tokenRefreshed whether a replacement token was issued, or {@code null} when the verdict did not get that far
+ * @param tokenStatus what the signature check found, or {@code null} when no token was presented
  * @param uuid the user's row identifier, from the token
  * @param sub the token's subject
  * @param email the user's email, from the token
@@ -44,6 +46,9 @@ public record TokenInspectionResponse(
         example = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmZW5jZXwxMjM0NSJ9.sflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
     ) String token,
     @Schema(description = "Whether a replacement token was issued. Absent when the token was rejected.") Boolean tokenRefreshed,
+    @Schema(
+        description = "What the signature check found, whether or not the request was authorized. Absent when no token was presented."
+    ) TokenStatus tokenStatus,
     @Schema(description = "Row identifier of the user, from the token.", example = "8694e3d4-5cb4-410f-8431-993445e6d3f6") String uuid,
     @Schema(description = "Subject of the token.", example = "fence|12345") String sub,
     @Schema(description = "Email address of the user, from the token.", example = "researcher@example.org") String email,
@@ -57,8 +62,33 @@ public record TokenInspectionResponse(
     ) Map<String, Object> claims
 ) {
 
+    /** What the signature check found, whether or not the request was authorized. */
+    @Schema(description = "What the signature check found, whether or not the request was authorized.")
+    public enum TokenStatus {
+
+        @Schema(description = "The signature held and the token has not expired.")
+        SIGNED("signed"),
+
+        @Schema(description = "The signature held but the token has expired.")
+        EXPIRED("expired"),
+
+        @Schema(description = "The signature or structure could not be verified.")
+        INVALID("invalid");
+
+        private final String value;
+
+        TokenStatus(String value) {
+            this.value = value;
+        }
+
+        @JsonValue
+        public String value() {
+            return value;
+        }
+    }
+
     private static final Set<String> NAMED =
-        Set.of("active", "message", "token", "tokenRefreshed", "uuid", "sub", "email", "roles", "privileges");
+        Set.of("active", "message", "token", "tokenRefreshed", "tokenStatus", "uuid", "sub", "email", "roles", "privileges");
 
     /**
      * Returns the claims that are not named members, so Jackson writes them beside the named ones.
@@ -88,7 +118,7 @@ public record TokenInspectionResponse(
         });
         return new TokenInspectionResponse(
             Boolean.TRUE.equals(result.get("active")), (String) result.get("message"), (String) result.get("token"),
-            (Boolean) result.get("tokenRefreshed"), (String) result.get("uuid"), (String) result.get("sub"), (String) result.get("email"),
+            (Boolean) result.get("tokenRefreshed"), (TokenStatus) result.get("tokenStatus"), (String) result.get("uuid"), (String) result.get("sub"), (String) result.get("email"),
             (String) result.get("roles"), (Set<String>) result.get("privileges"), others
         );
     }

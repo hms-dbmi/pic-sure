@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.commons.audit;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -9,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.RequestInfo;
@@ -34,6 +36,8 @@ import jakarta.servlet.http.HttpServletResponse;
 public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
 
     private static final Logger logger = LoggerFactory.getLogger(AbstractAuditLoggingFilter.class);
+
+    private static final List<String> PICSURE_KEY_PREFIXES = List.of("picsure_u_", "picsure_p_", "picsure_s_");
 
     /** Event type reported when no {@link AuditAttributes#EVENT_TYPE} attribute is set. */
     public static final String UNLABELED = "UNLABELED";
@@ -197,13 +201,15 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Returns the {@code Authorization} value passed to the client with the event, which the logging service reads user claims from.
+     * Returns this service's verdict on the request's {@code Authorization} value, which is sent with the event so the logging service
+     * knows whether to trust the claims it reads from the token. Called after the chain, so authentication the chain performed can be read,
+     * and only for a request that carries an {@code Authorization} header other than a PIC-SURE key, which is always withheld.
      *
      * @param request the request being served
-     * @return the {@code Authorization} header by default, or null when none was sent, so the event is sent without one
+     * @return {@link AuditIdentity#UNVERIFIED} by default; {@link AuditIdentity#WITHHELD} sends the event without the token
      */
-    protected String authorization(HttpServletRequest request) {
-        return request.getHeader("Authorization");
+    protected AuditIdentity auditIdentity(HttpServletRequest request) {
+        return AuditIdentity.UNVERIFIED;
     }
 
     /**
@@ -265,12 +271,35 @@ public abstract class AbstractAuditLoggingFilter extends OncePerRequestFilter {
         }
         LoggingEvent event = eventBuilder.build();
 
-        String authHeader = authorization(request);
-        if (authHeader != null || requestId != null) {
-            client.send(event, authHeader, requestId);
+        String authHeader = request.getHeader("Authorization");
+        AuditIdentity identity;
+        if (authHeader == null) {
+            identity = AuditIdentity.UNVERIFIED;
+        } else if (isPicsureKey(authHeader)) {
+            identity = AuditIdentity.WITHHELD;
+        } else {
+            identity = auditIdentity(request);
+        }
+        if (identity == AuditIdentity.WITHHELD) {
+            authHeader = null;
+        }
+        if (authHeader != null || requestId != null || identity == AuditIdentity.WITHHELD) {
+            client.send(event, authHeader, requestId, identity);
         } else {
             client.send(event);
         }
+    }
+
+    /**
+     * PSAMA's API keys and open-access session tokens arrive as bearer values, but they are live credentials with no claims to read, so no
+     * service forwards one. These are the prefixes PSAMA's {@code ApiKeyService} issues.
+     */
+    private static boolean isPicsureKey(String authorization) {
+        if (!authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return false;
+        }
+        String token = authorization.substring(7).trim();
+        return PICSURE_KEY_PREFIXES.stream().anyMatch(token::startsWith);
     }
 
     /**

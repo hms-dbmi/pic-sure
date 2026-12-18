@@ -63,7 +63,7 @@ class PaddedForwardedForAuditTest {
 
     private LoggingEvent emitted() {
         ArgumentCaptor<LoggingEvent> event = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(logging).send(event.capture(), any(), any());
+        verify(logging).send(event.capture(), any(), any(), any());
         return event.getValue();
     }
 

@@ -88,7 +88,7 @@ class AuditDestinationUnusableSettingsTest {
 
         assertThat(response.getBody()).isEqualTo("hpds-ok");
         ArgumentCaptor<LoggingEvent> emitted = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient, timeout(5000)).send(emitted.capture(), any(), any());
+        verify(loggingClient, timeout(5000)).send(emitted.capture(), any(), any(), any());
         assertThat(emitted.getValue().getRequest().getDestIp()).isEqualTo("127.0.0.1");
         assertThat(emitted.getValue().getRequest().getDestPort()).isEqualTo(port);
         assertThat(emitted.getValue().getRequest().getBytes()).isEqualTo(7);

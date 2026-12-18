@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.hpds.processing.audit;
 
 import java.util.Map;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AbstractAuditLoggingFilter;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
@@ -41,5 +42,16 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
             metadata.put("api_version", "v3");
         }
         super.addMetadata(request, metadata);
+    }
+
+    /**
+     * Withholds the token: callers reach HPDS with service credentials, not the user's token.
+     *
+     * @param request the request being served
+     * @return {@link AuditIdentity#WITHHELD}
+     */
+    @Override
+    protected AuditIdentity auditIdentity(HttpServletRequest request) {
+        return AuditIdentity.WITHHELD;
     }
 }

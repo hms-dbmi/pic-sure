@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
-import java.util.function.Predicate;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.hms.dbmi.avillach.commons.net.ClientIpResolver;
 import edu.harvard.hms.dbmi.avillach.commons.request.RoutedRequestPath;
@@ -38,7 +38,7 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
     private final AuditContext audit;
     private final List<String> skipContains;
     private final ClientTypeAllowlist clientTypes;
-    private final Predicate<String> forwardAuthorization;
+    private final Function<HttpServletRequest, AuditIdentity> auditIdentity;
     private final Function<HttpServletRequest, String> sourceIp;
 
     /**
@@ -87,7 +87,7 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
         String destIp, Integer destPort
     ) {
-        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, authorization -> true);
+        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, request -> AuditIdentity.UNVERIFIED);
     }
 
     /**
@@ -98,14 +98,13 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
      * @param clientTypes see the five-argument constructor
      * @param destIp as for the seven-argument constructor
      * @param destPort as for the seven-argument constructor
-     * @param forwardAuthorization whether a request's {@code Authorization} value is passed on to the logging service, which reads user
-     *        claims from it; a rejected value is dropped and the event is sent without one
+     * @param auditIdentity the authentication verdict evaluated after the request chain completes; WITHHELD drops the token
      */
     public AuditLoggingFilter(
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
-        String destIp, Integer destPort, Predicate<String> forwardAuthorization
+        String destIp, Integer destPort, Function<HttpServletRequest, AuditIdentity> auditIdentity
     ) {
-        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, forwardAuthorization, AuditLoggingFilter::resolveSourceIp);
+        this(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity, AuditLoggingFilter::resolveSourceIp);
     }
 
     /**
@@ -116,19 +115,20 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
      * @param clientTypes see the five-argument constructor
      * @param destIp as for the seven-argument constructor
      * @param destPort as for the seven-argument constructor
-     * @param forwardAuthorization as for the eight-argument constructor
+     * @param auditIdentity as for the eight-argument constructor
      * @param sourceIp the client address recorded as the event's {@code srcIp}, which also seeds the fallback session id
      */
     public AuditLoggingFilter(
         LoggingClient client, AuditRouteTable routes, AuditContext audit, List<String> skipContains, ClientTypeAllowlist clientTypes,
-        String destIp, Integer destPort, Predicate<String> forwardAuthorization, Function<HttpServletRequest, String> sourceIp
+        String destIp, Integer destPort, Function<HttpServletRequest, AuditIdentity> auditIdentity,
+        Function<HttpServletRequest, String> sourceIp
     ) {
         super(client, destIp, destPort);
         this.routes = routes;
         this.audit = audit;
         this.skipContains = skipContains != null ? List.copyOf(skipContains) : List.of();
         this.clientTypes = clientTypes;
-        this.forwardAuthorization = Objects.requireNonNull(forwardAuthorization, "forwardAuthorization");
+        this.auditIdentity = Objects.requireNonNull(auditIdentity, "auditIdentity");
         this.sourceIp = Objects.requireNonNull(sourceIp, "sourceIp");
     }
 
@@ -243,15 +243,14 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
     }
 
     /**
-     * Returns the {@code Authorization} header when the {@code forwardAuthorization} predicate accepts it.
+     * Returns the verdict the configured {@code auditIdentity} function gives.
      *
      * @param request the request being served
-     * @return the header, or null when it is absent or rejected
+     * @return the verdict for the request's token
      */
     @Override
-    protected String authorization(HttpServletRequest request) {
-        String authorization = super.authorization(request);
-        return authorization != null && forwardAuthorization.test(authorization) ? authorization : null;
+    protected AuditIdentity auditIdentity(HttpServletRequest request) {
+        return auditIdentity.apply(request);
     }
 
     /**

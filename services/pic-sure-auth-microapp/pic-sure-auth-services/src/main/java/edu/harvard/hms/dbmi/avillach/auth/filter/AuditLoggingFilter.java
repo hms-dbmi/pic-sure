@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.auth.filter;
 
 import java.util.Map;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomApplicationDetails;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
@@ -97,5 +98,25 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
             return path.substring(contextPath.length());
         }
         return path;
+    }
+
+    /**
+     * Trusts the token when PSAMA authenticated the request as a user or an application. API and open-session keys never get here: the base
+     * filter withholds them.
+     *
+     * @param request the request being served
+     * @return {@link AuditIdentity#VERIFIED} for an authenticated user or application, else {@link AuditIdentity#UNVERIFIED}
+     */
+    @Override
+    protected AuditIdentity auditIdentity(HttpServletRequest request) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (
+            authentication != null && authentication.isAuthenticated()
+                && (authentication.getPrincipal() instanceof CustomUserDetails
+                    || authentication.getPrincipal() instanceof CustomApplicationDetails)
+        ) {
+            return AuditIdentity.VERIFIED;
+        }
+        return AuditIdentity.UNVERIFIED;
     }
 }

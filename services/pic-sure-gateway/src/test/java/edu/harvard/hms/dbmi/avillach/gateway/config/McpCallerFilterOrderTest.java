@@ -144,7 +144,7 @@ class McpCallerFilterOrderTest {
     void validTokenIsReadBeforeTheSanitizerRunsAndTheRequestStillIntrospects() throws Exception {
         PsamaClient psama = mock(PsamaClient.class);
         when(psama.introspect(eq("some.user.jwt"), any()))
-            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "user@example.org", "USER", List.of(), false, null, null));
+            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "user@example.org", "USER", List.of(), false, null, null, null));
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
         request.addHeader("Authorization", "Bearer some.user.jwt");
         request.addHeader(McpCallerFilter.TOKEN_HEADER, SECRET);
