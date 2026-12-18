@@ -30,15 +30,17 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import edu.harvard.hms.dbmi.avillach.gateway.filter.OpenAccessFilter;
 
 /**
- * The open-access session refresh must reach the browser on a real proxied response. The proxied response is already committed when the
- * filter chain returns, even for a small body, so a mock-only filter test can't show this: a header set after the chain looks fine there
- * and is dropped here. Full context, with WireMock standing in for PSAMA's validate endpoint and for operations-service.
+ * A refreshed session must reach the browser on a real proxied response, both the open-access session header and the refreshed user token
+ * in {@code Authorization}. The proxied response is already committed when the filter chain returns, even for a small body, so a mock-only
+ * filter test can't show this: a header set after the chain looks fine there and is dropped here. Full context, with WireMock standing in
+ * for PSAMA's validate and introspection endpoints and for operations-service.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SessionRefreshRouteTest {
 
     private static final String SESSION_ID = "7c5e0618-5a3f-4d1b-9f0e-2b6c1d8a4e10";
     private static final String REFRESHED = "picsure_s_refreshed.session.token";
+    private static final String REFRESHED_USER_TOKEN = "eyJhbGciOiJIUzI1NiJ9.refreshed.user";
 
     static WireMockServer operationsStub;
     static WireMockServer psamaStub;
@@ -98,6 +100,48 @@ class SessionRefreshRouteTest {
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth("picsure_s_current.session.token");
         return rest.exchange(url(path), HttpMethod.GET, new HttpEntity<>(headers), String.class);
+    }
+
+    private void psamaIntrospects(boolean tokenRefreshed, String token) {
+        String refreshedToken = token == null ? "null" : "\"" + token + "\"";
+        psamaStub.stubFor(
+            post(urlEqualTo("/auth/token/inspect")).willReturn(
+                okJson(
+                    "{\"active\":true,\"uuid\":\"u-1\",\"sub\":\"s-1\",\"email\":\"a@b\",\"roles\":\"USER\",\"tokenRefreshed\":"
+                        + tokenRefreshed + ",\"token\":" + refreshedToken + "}"
+                )
+            )
+        );
+    }
+
+    private ResponseEntity<String> authenticatedRequest(String path) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth("eyJhbGciOiJIUzI1NiJ9.current.user");
+        return rest.exchange(url(path), HttpMethod.GET, new HttpEntity<>(headers), String.class);
+    }
+
+    /** The refreshed user token PSAMA returns from introspection is sent back to the browser as {@code Authorization: Bearer}. */
+    @ParameterizedTest
+    @ValueSource(strings = {"/operations/small", "/operations/large"})
+    void refreshedUserTokenReachesTheClient(String path) {
+        psamaIntrospects(true, REFRESHED_USER_TOKEN);
+
+        ResponseEntity<String> response = authenticatedRequest(path);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getHeaders().getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + REFRESHED_USER_TOKEN);
+    }
+
+    /** No {@code Authorization} header comes back when introspection did not refresh the token. */
+    @ParameterizedTest
+    @ValueSource(strings = {"/operations/small", "/operations/large"})
+    void noAuthorizationHeaderWhenTokenWasNotRefreshed(String path) {
+        psamaIntrospects(false, null);
+
+        ResponseEntity<String> response = authenticatedRequest(path);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)).isFalse();
     }
 
     @ParameterizedTest
