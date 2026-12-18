@@ -1,5 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.auth.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.hms.dbmi.avillach.auth.entity.*;
 import edu.harvard.hms.dbmi.avillach.auth.exceptions.NotAuthorizedException;
@@ -654,6 +655,21 @@ public class UserServiceTest {
         byte[] secret = new byte[32];
         random.nextBytes(secret);
         return Base64.getEncoder().encodeToString(secret);
+    }
+
+    @Test
+    public void rasUserIsNotCreatedWithoutAUsablePreferredUsername() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        Connection connection = new Connection();
+        connection.setSubPrefix("okta-ras|");
+
+        for (
+            String response : List
+                .of("{}", "{\"preferred_username\":null}", "{\"preferred_username\":42}", "{\"preferred_username\":\"  \"}")
+        ) {
+            assertTrue(userService.createRasUser(mapper.readTree(response), connection).isEmpty(), response);
+        }
+        verifyNoInteractions(userRepository);
     }
 
 }

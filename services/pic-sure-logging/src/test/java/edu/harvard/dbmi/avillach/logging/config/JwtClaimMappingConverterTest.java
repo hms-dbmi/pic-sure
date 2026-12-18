@@ -29,7 +29,7 @@ class JwtClaimMappingConverterTest {
     @Test
     void defaultMappingPreservesDocumentedDeclarationOrder() {
         assertThat(JwtClaimMappingConverter.DEFAULT_MAPPING.keySet()).containsExactly(
-            "sub", "email", "name", "userid", "preferred_username", "org", "country_name", "nih_ico", "eRA_commons_id",
+            "sub", "email", "name", "userid", "preferred_username", "org", "country_name", "nih_ico", "era_commons_id", "txn",
             "user_permission_group", "uuid", "roles", "idp", "cadr_name"
         );
     }

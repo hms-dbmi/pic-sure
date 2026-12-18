@@ -8,6 +8,7 @@ import edu.harvard.hms.dbmi.avillach.openapi.PublicEndpoint.Access;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.PICSUREResponse;
 import edu.harvard.hms.dbmi.avillach.auth.service.AuthenticationService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authentication.AuthenticationServiceRegistry;
+import edu.harvard.hms.dbmi.avillach.auth.filter.AuditLoggingFilter;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import io.swagger.v3.oas.annotations.Operation;
@@ -104,6 +105,7 @@ public class AuthenticationController {
         logger.info("authentication() User authenticated successfully.");
         AuditAttributes.putMetadata(request, "login_result", "success");
         AuditAttributes.putMetadata(request, "user_id", authenticate.get("userId"));
+        request.setAttribute(AuditLoggingFilter.ISSUED_TOKEN, authenticate.get("token"));
         return PICSUREResponse.success(AuthenticationResponse.from(authenticate));
     }
 }

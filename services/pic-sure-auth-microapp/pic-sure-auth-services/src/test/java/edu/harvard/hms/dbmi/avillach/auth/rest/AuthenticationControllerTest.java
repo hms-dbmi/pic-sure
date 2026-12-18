@@ -8,7 +8,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -21,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 
+import edu.harvard.hms.dbmi.avillach.auth.filter.AuditLoggingFilter;
 import edu.harvard.hms.dbmi.avillach.auth.exceptions.PicSureResponseException;
 import edu.harvard.hms.dbmi.avillach.auth.service.AuthenticationService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authentication.AuthenticationServiceRegistry;
@@ -73,6 +76,24 @@ class AuthenticationControllerTest {
 
         mockMvc.perform(post("/authentication/{idp}", "ras").contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"abc\"}"))
             .andExpect(status().isOk()).andExpect(content().string(wire(login)));
+    }
+
+    @Test
+    void aSuccessfulLoginHandsTheIssuedTokenToTheAuditFilter() throws Exception {
+        when(registry.getAuthenticationService("ras")).thenReturn(provider);
+        when(provider.authenticate(anyMap(), any())).thenReturn(login("researcher@example.org"));
+
+        mockMvc.perform(post("/authentication/{idp}", "ras").contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"abc\"}"))
+            .andExpect(status().isOk()).andExpect(request().attribute(AuditLoggingFilter.ISSUED_TOKEN, "signed-session-token"));
+    }
+
+    @Test
+    void aRejectedLoginHandsNoTokenToTheAuditFilter() throws Exception {
+        when(registry.getAuthenticationService("ras")).thenReturn(provider);
+        when(provider.authenticate(anyMap(), any())).thenReturn(null);
+
+        mockMvc.perform(post("/authentication/{idp}", "ras").contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"abc\"}"))
+            .andExpect(status().isUnauthorized()).andExpect(request().attribute(AuditLoggingFilter.ISSUED_TOKEN, nullValue()));
     }
 
     @Test

@@ -15,7 +15,7 @@ import java.util.Map;
 @ConfigurationPropertiesBinding
 public class JwtClaimMappingConverter implements Converter<String, Map<String, String>> {
 
-    /** Must match the historic AppConfig.DEFAULT_JWT_CLAIM_MAPPING exactly. */
+    /** Claim mapping used when {@code JWT_CLAIM_MAPPING} is unset or blank, in the order the claims are written to a record. */
     public static final Map<String, String> DEFAULT_MAPPING;
 
     static {
@@ -28,7 +28,8 @@ public class JwtClaimMappingConverter implements Converter<String, Map<String, S
         defaultMapping.put("org", "user_org");
         defaultMapping.put("country_name", "user_country_name");
         defaultMapping.put("nih_ico", "nih_ico");
-        defaultMapping.put("eRA_commons_id", "eRA_commons_id");
+        defaultMapping.put("era_commons_id", "eRA_commons_id");
+        defaultMapping.put("txn", "txn");
         defaultMapping.put("user_permission_group", "user_permission_group");
         defaultMapping.put("uuid", "uuid");
         defaultMapping.put("roles", "roles");
