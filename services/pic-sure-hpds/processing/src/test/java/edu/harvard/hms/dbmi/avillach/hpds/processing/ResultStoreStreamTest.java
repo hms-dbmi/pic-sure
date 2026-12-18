@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing;
 
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.CsvWriter;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.ResultWriter;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,7 @@ class ResultStoreStreamTest {
         ColumnMeta age = new ColumnMeta().setName("age").setCategorical(false).setWidthInBytes(Double.BYTES);
         TreeSet<Integer> ids = new TreeSet<>();
         IntStream.rangeClosed(1, patients).forEach(ids::add);
-        ResultStore store = new ResultStore("test", List.of(sex, age), ids);
+        ResultStore store = new ResultStore("test", List.of(new SummaryColumnMeta(sex), new SummaryColumnMeta(age)), ids);
         for (int row = 0; row < patients; row++) {
             store.writeField(1, row, (row % 2 == 0 ? "female" : "male").getBytes(StandardCharsets.UTF_8));
             store.writeField(2, row, ByteBuffer.allocate(Double.BYTES).putDouble(20 + row).array());

@@ -12,7 +12,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -54,11 +53,10 @@ import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class QueryPersistenceCommittedTest {
 
-    private static final String CONSENTS = "\\_consents\\";
-    private static final Map<String, List<String>> TWO_STUDIES = Map.of(CONSENTS, List.of("phs1.c1", "phs2.c1"));
+    private static final List<String> TWO_STUDIES = List.of("phs1.c1", "phs2.c1");
     private static final SQLException DEADLOCK =
         new SQLException("Deadlock found when trying to get lock; try restarting transaction", "40001", 1213);
-    private static final Map<String, List<String>> ONE_STUDY = Map.of(CONSENTS, List.of("phs1.c1"));
+    private static final List<String> ONE_STUDY = List.of("phs1.c1");
     private static final int RESAVE_ROUNDS = 10;
     private static final String LONGER_THAN_THE_RESULT_TYPE_COLUMN =
         "DATAFRAME_DATAFRAME_DATAFRAME_DATAFRAME_DATAFRAME_DATAFRAME_DATAFRAME";
@@ -178,7 +176,7 @@ class QueryPersistenceCommittedTest {
         UUID picsureId = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
         Clock stopped = Clock.fixed(Instant.now().truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
-        service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs0.c1")), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, owner, List.of("phs0.c1"), "FIRST_SUBMIT"));
 
         for (int round = 1; round <= RESAVE_ROUNDS; round++) {
             List<SaveQueryRequest> requests =
@@ -366,7 +364,7 @@ class QueryPersistenceCommittedTest {
     void fullyOwnedSaveWithAnEmptyConsentMapIsStored() {
         UUID picsureId = UUID.randomUUID();
 
-        service.save(owned(picsureId, UUID.randomUUID(), Map.of(), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, UUID.randomUUID(), List.of(), "FIRST_SUBMIT"));
 
         assertThat(service.get(picsureId).consents()).isEmpty();
         assertThat(runsOf(picsureId)).singleElement().satisfies(run -> assertThat(run.getConsents()).isEmpty());
@@ -600,7 +598,7 @@ class QueryPersistenceCommittedTest {
         });
     }
 
-    private static SaveQueryRequest owned(UUID picsureId, UUID owner, Map<String, List<String>> consents, String trigger) {
+    private static SaveQueryRequest owned(UUID picsureId, UUID owner, List<String> consents, String trigger) {
         return new SaveQueryRequest(
             "{\"q\":1}", picsureId.toString(), "QUEUED", "3", null, picsureId, owner, consents, trigger, UUID.randomUUID(), false, "COUNT"
         );

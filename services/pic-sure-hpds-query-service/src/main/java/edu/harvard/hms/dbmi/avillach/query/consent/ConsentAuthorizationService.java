@@ -1,11 +1,9 @@
 package edu.harvard.hms.dbmi.avillach.query.consent;
 
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,9 +18,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.harvard.dbmi.avillach.domain.QueryRequest;
 import edu.harvard.dbmi.avillach.domain.StoredQuery;
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
-import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.AuthorizationFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.UserConsent;
 
+/**
+ * Scopes auth-backend queries to the caller's consents. The caller's own {@code userConsents} are never trusted: whatever the body carries
+ * is replaced with the set PSAMA reports for the bearer token, which HPDS then uses to pick the phenotypic partitions it reads (see
+ * {@code PartitionedPhenotypicObservationStore}). The deprecated {@code authorizationFilters} are left untouched — they no longer carry
+ * authorization, so a client-supplied one can only narrow its own result.
+ */
 @Service
 public class ConsentAuthorizationService {
 
@@ -30,14 +34,10 @@ public class ConsentAuthorizationService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final PsamaConsentClient client;
-    private final ConsentFilterBuilder filterBuilder;
     private final boolean enabled;
 
-    public ConsentAuthorizationService(
-        PsamaConsentClient client, ConsentFilterBuilder filterBuilder, @Value("${consent.based.authorization.enabled:true}") boolean enabled
-    ) {
+    public ConsentAuthorizationService(PsamaConsentClient client, @Value("${consent.based.authorization.enabled:true}") boolean enabled) {
         this.client = client;
-        this.filterBuilder = filterBuilder;
         this.enabled = enabled;
         logger.info("Consent-based authorization enabled: {}", enabled);
     }
@@ -47,7 +47,7 @@ public class ConsentAuthorizationService {
             return;
         }
         requireAuthorizationHeader(authorizationHeader);
-        request.setQuery(filterBuilder.apply(typed(request), client.fetch(authorizationHeader)));
+        request.setQuery(typed(request).setUserConsents(asUserConsents(client.fetch(authorizationHeader))));
     }
 
     /**
@@ -55,43 +55,34 @@ public class ConsentAuthorizationService {
      *
      * @param backend the ingress {@code {backend}} segment
      * @param authorizationHeader the caller's {@code Authorization} header
-     * @return the consents as consent concept path to consent values, ordered by path with each value list sorted; empty, and read from
-     *         nowhere, when consent authorization is off or the backend is not {@code auth}
+     * @return the consent values, sorted; empty, and read from nowhere, when consent authorization is off or the backend is not
+     *         {@code auth}
      * @throws PicsureException 403 {@code consent_denied} when the caller holds no consents; 502 {@code consent_lookup_failed} when the
      *         header is missing or the lookup fails
      */
-    public Map<String, List<String>> currentConsents(String backend, String authorizationHeader) {
+    public List<String> currentConsents(String backend, String authorizationHeader) {
         if (!enabled || !"auth".equals(backend)) {
-            return Map.of();
+            return List.of();
         }
         requireAuthorizationHeader(authorizationHeader);
-        Map<String, Set<String>> held = client.fetch(authorizationHeader);
-        if (held == null || held.isEmpty()) {
-            throw new PicsureException(HttpStatus.FORBIDDEN, "consent_denied", "Consent does not permit this request");
-        }
-        Map<String, List<String>> sorted = new TreeMap<>();
-        held.forEach((conceptPath, values) -> sorted.put(conceptPath, values == null ? List.of() : values.stream().sorted().toList()));
-        return sorted;
+        return asUserConsents(client.fetch(authorizationHeader)).stream().map(UserConsent::value).sorted().toList();
     }
 
     /**
      * Scopes the query of a request exactly as {@link #scopeQuery} does, with consents the caller of this method already fetched through
-     * {@link #currentConsents}. A route that also stores the consents uses it so that the filters it sends and the consents it stores come
+     * {@link #currentConsents}. A route that also stores the consents uses it so that the consents it sends and the consents it stores come
      * from one lookup.
      *
      * @param backend the ingress {@code {backend}} segment
      * @param request the envelope whose query is replaced by the scoped one; left as it is when consent authorization is off or the backend
      *        is not {@code auth}
      * @param consents the caller's consents as {@link #currentConsents} returned them
-     * @throws PicsureException 403 {@code consent_denied} when the consents do not cover a filter the query needs
      */
-    public void scopeWithConsents(String backend, QueryRequest request, Map<String, List<String>> consents) {
+    public void scopeWithConsents(String backend, QueryRequest request, List<String> consents) {
         if (!enabled || !"auth".equals(backend)) {
             return;
         }
-        Map<String, Set<String>> held = new HashMap<>();
-        consents.forEach((conceptPath, values) -> held.put(conceptPath, new HashSet<>(values)));
-        request.setQuery(filterBuilder.apply(typed(request), held));
+        request.setQuery(typed(request).setUserConsents(asUserConsents(Set.copyOf(consents))));
     }
 
     private static Query typed(QueryRequest request) {
@@ -103,25 +94,37 @@ public class ConsentAuthorizationService {
             return;
         }
         requireAuthorizationHeader(authorizationHeader);
-        List<AuthorizationFilter> savedFilters = savedFilters(stored);
-        Map<String, Set<String>> currentConsents = client.fetch(authorizationHeader);
-        boolean stillAuthorized = savedFilters.stream().allMatch(saved -> {
-            Set<String> currentValues = currentConsents.get(saved.conceptPath());
-            return saved.values() != null && !saved.values().isEmpty() && currentValues != null
-                && currentValues.containsAll(saved.values());
-        });
-        if (!stillAuthorized) {
+        Set<String> savedConsents = savedConsents(stored);
+        if (!client.fetch(authorizationHeader).containsAll(savedConsents)) {
             throw consentDenied();
         }
     }
 
-    private static List<AuthorizationFilter> savedFilters(StoredQuery stored) {
+    private static Set<UserConsent> asUserConsents(Set<String> consents) {
+        Set<UserConsent> userConsents = consents.stream().filter(Objects::nonNull).filter(consent -> !consent.isBlank())
+            .map(UserConsent::new).collect(Collectors.toSet());
+        if (userConsents.isEmpty()) {
+            throw new PicsureException(HttpStatus.FORBIDDEN, "consent_denied", "Consent does not permit this request");
+        }
+        return userConsents;
+    }
+
+    /**
+     * The consents the query was scoped to when it was stored. A saved query with none of them predates consent scoping or was written by
+     * something that bypassed it, so it is not readable rather than readable by anyone.
+     */
+    private static Set<String> savedConsents(StoredQuery stored) {
         try {
-            JsonNode filters = MAPPER.readTree(stored.query()).path("query").path("authorizationFilters");
-            if (!filters.isArray() || filters.isEmpty()) {
+            JsonNode consents = MAPPER.readTree(stored.query()).path("query").path("userConsents");
+            if (!consents.isArray() || consents.isEmpty()) {
                 throw consentDenied();
             }
-            return MAPPER.convertValue(filters, new TypeReference<>() {});
+            Set<String> values = MAPPER.convertValue(consents, new TypeReference<Set<UserConsent>>() {}).stream().map(UserConsent::value)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+            if (values.isEmpty()) {
+                throw consentDenied();
+            }
+            return values;
         } catch (PicsureException error) {
             throw error;
         } catch (Exception error) {

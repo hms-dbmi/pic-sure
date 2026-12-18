@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Writes a bash script that does what an adapter would with plain REST calls through {@code curl} and {@code jq}. The v3 query is
@@ -178,7 +179,7 @@ public final class BashGenerator implements LanguageGenerator {
         PhenotypicClause clause = query.phenotypicClause() == null ? null : clause(query.phenotypicClause());
         List<GenomicFilter> genomic =
             query.genomicFilters().stream().map(filter -> new GenomicFilter(filter.key(), filter.values(), null, null)).toList();
-        return new Query(query.includeConcepts(), List.of(), clause, genomic, query.resultKind().resultType(), null, null);
+        return new Query(query.includeConcepts(), List.of(), Set.of(), clause, genomic, query.resultKind().resultType(), null, null);
     }
 
     private static PhenotypicClause clause(AdapterQuery.Clause clause) {

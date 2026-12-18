@@ -63,7 +63,7 @@ public record QueryInput(
             : select.stream().map(path -> ToolArguments.requireText("select", path, MAX_CONCEPT_PATH_LENGTH)).toList();
         PhenotypicClause clause = phenotypicClause == null ? null : phenotypicClause.toClause();
         List<GenomicFilter> genomic = genomicFilters == null ? null : genomicFilters.stream().map(QueryInput::checkGenomic).toList();
-        return new Query(selected, List.of(), clause, genomic, expectedResultType, null, null);
+        return new Query(selected, List.of(), Set.of(), clause, genomic, expectedResultType, null, null);
     }
 
     private static GenomicFilter checkGenomic(GenomicFilter filter) {

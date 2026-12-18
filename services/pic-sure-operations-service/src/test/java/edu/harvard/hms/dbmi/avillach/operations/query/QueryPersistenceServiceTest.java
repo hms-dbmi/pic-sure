@@ -9,7 +9,6 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -58,8 +57,6 @@ class QueryPersistenceServiceTest {
     @Autowired
     private TestEntityManager entityManager;
 
-    private static final String CONSENTS = "\\_consents\\";
-    private static final String TOPMED = "\\_topmed_consents\\";
 
     @Test
     void saveThenGetRoundTripsTheGzipQueryStatusAndVersion() {
@@ -287,7 +284,7 @@ class QueryPersistenceServiceTest {
         UUID owner = UUID.randomUUID();
 
         UUID saved = service
-            .save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs2.c1", "phs1.c2"), TOPMED, List.of("phs9.c1")), "FIRST_SUBMIT"));
+            .save(owned(picsureId, owner, List.of("phs2.c1", "phs9.c1", "phs1.c2", "phs2.c1"), "FIRST_SUBMIT"));
         entityManager.flush();
         entityManager.clear();
 
@@ -295,8 +292,7 @@ class QueryPersistenceServiceTest {
         StoredQuery stored = service.get(picsureId);
         assertThat(stored.picsureId()).isEqualTo(picsureId);
         assertThat(stored.userUuid()).isEqualTo(owner);
-        assertThat(stored.consents())
-            .containsExactlyInAnyOrderEntriesOf(Map.of(CONSENTS, List.of("phs1.c2", "phs2.c1"), TOPMED, List.of("phs9.c1")));
+        assertThat(stored.consents()).containsExactly("phs1.c2", "phs2.c1", "phs9.c1");
         assertThat(stored.query()).isEqualTo("{\"q\":1}");
         assertThat(stored.resourceResultId()).isEqualTo(picsureId.toString());
         assertThat(stored.status()).isEqualTo("QUEUED");
@@ -308,7 +304,7 @@ class QueryPersistenceServiceTest {
     void saveReadsTheIdFromTheRequest() {
         UUID picsureId = UUID.randomUUID();
 
-        UUID saved = service.save(owned(picsureId, UUID.randomUUID(), Map.of(), "FIRST_SUBMIT"));
+        UUID saved = service.save(owned(picsureId, UUID.randomUUID(), List.of(), "FIRST_SUBMIT"));
 
         assertThat(saved).isEqualTo(picsureId);
         assertThat(repo.findById(picsureId)).isPresent();
@@ -319,7 +315,7 @@ class QueryPersistenceServiceTest {
         UUID picsureId = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
         UUID someoneElse = UUID.randomUUID();
-        service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, owner, List.of("phs1.c1"), "FIRST_SUBMIT"));
         entityManager.flush();
         entityManager.clear();
 
@@ -341,7 +337,7 @@ class QueryPersistenceServiceTest {
         UUID owner = UUID.randomUUID();
         service.save(
             new SaveQueryRequest(
-                "{\"q\":1}", "first-result", "QUEUED", "3", encoded("first"), picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")),
+                "{\"q\":1}", "first-result", "QUEUED", "3", encoded("first"), picsureId, owner, List.of("phs1.c1"),
                 "FIRST_SUBMIT", UUID.randomUUID(), false, "COUNT"
             )
         );
@@ -355,7 +351,7 @@ class QueryPersistenceServiceTest {
         service.save(
             new SaveQueryRequest(
                 "{\"q\":2}", "second-result", "PENDING", "4", encoded("second"), picsureId, owner,
-                Map.of(CONSENTS, List.of("phs3.c1", "phs1.c1")), "CONSENT_CHANGE", UUID.randomUUID(), false, "COUNT"
+                List.of("phs3.c1", "phs1.c1"), "CONSENT_CHANGE", UUID.randomUUID(), false, "COUNT"
             )
         );
         entityManager.flush();
@@ -363,7 +359,7 @@ class QueryPersistenceServiceTest {
 
         StoredQuery stored = service.get(picsureId);
         assertThat(repo.count()).isEqualTo(1);
-        assertThat(stored.consents()).containsExactlyEntriesOf(Map.of(CONSENTS, List.of("phs1.c1", "phs3.c1")));
+        assertThat(stored.consents()).containsExactlyElementsOf(List.of("phs1.c1", "phs3.c1"));
         assertThat(stored.readyTime()).isNull();
         assertThat(stored.status()).isEqualTo("PENDING");
         assertThat(new String(Base64.getDecoder().decode(stored.metadata()))).isEqualTo("second");
@@ -382,7 +378,7 @@ class QueryPersistenceServiceTest {
         try {
             List<UUID> saved = RacingFirstSaves.run(
                 repo, runRepo, generalQueryRepo, transactionManager,
-                owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "FIRST_SUBMIT")
+                owned(picsureId, owner, List.of("phs1.c1"), "FIRST_SUBMIT")
             );
 
             assertThat(saved).containsExactly(picsureId, picsureId);
@@ -391,7 +387,7 @@ class QueryPersistenceServiceTest {
             StoredQuery stored = service.get(picsureId);
             assertThat(stored.userUuid()).isEqualTo(owner);
             assertThat(stored.query()).isEqualTo("{\"q\":1}");
-            assertThat(stored.consents()).containsExactlyEntriesOf(Map.of(CONSENTS, List.of("phs1.c1")));
+            assertThat(stored.consents()).containsExactlyElementsOf(List.of("phs1.c1"));
             assertThat(runRepo.findByQueryUuidOrderBySubmittedAtAsc(picsureId)).hasSize(2);
         } finally {
             runRepo.deleteAll();
@@ -405,14 +401,14 @@ class QueryPersistenceServiceTest {
         UUID picsureId = UUID.randomUUID();
         Instant before = Instant.now().minusMillis(1);
 
-        service.save(owned(picsureId, UUID.randomUUID(), Map.of(CONSENTS, List.of("phs2.c1", "phs1.c1")), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, UUID.randomUUID(), List.of("phs2.c1", "phs1.c1"), "FIRST_SUBMIT"));
         entityManager.flush();
         entityManager.clear();
 
         assertThat(runRepo.findByQueryUuidOrderBySubmittedAtAsc(picsureId)).singleElement().satisfies(run -> {
             assertThat(run.getRunId()).isNotNull();
             assertThat(run.getQueryUuid()).isEqualTo(picsureId);
-            assertThat(run.getConsents()).containsExactlyEntriesOf(Map.of(CONSENTS, List.of("phs1.c1", "phs2.c1")));
+            assertThat(run.getConsents()).containsExactlyElementsOf(List.of("phs1.c1", "phs2.c1"));
             assertThat(run.getTrigger()).isEqualTo(RunTrigger.FIRST_SUBMIT);
             assertThat(run.getSubmittedAt()).isBetween(before, Instant.now().plusMillis(1));
             assertThat(run.getCompletedAt()).isNull();
@@ -425,21 +421,21 @@ class QueryPersistenceServiceTest {
     void twoRunsUnderDifferentConsentsAreBothKept() {
         UUID picsureId = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
-        service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1", "phs2.c1")), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, owner, List.of("phs1.c1", "phs2.c1"), "FIRST_SUBMIT"));
         entityManager.flush();
         entityManager.clear();
 
-        service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "CONSENT_CHANGE"));
+        service.save(owned(picsureId, owner, List.of("phs1.c1"), "CONSENT_CHANGE"));
         entityManager.flush();
         entityManager.clear();
 
         List<QueryRun> runs = runRepo.findByQueryUuidOrderBySubmittedAtAsc(picsureId);
         assertThat(runs).extracting(QueryRun::getTrigger).containsExactly(RunTrigger.FIRST_SUBMIT, RunTrigger.CONSENT_CHANGE);
-        assertThat(runs.get(0).getConsents()).containsExactlyEntriesOf(Map.of(CONSENTS, List.of("phs1.c1", "phs2.c1")));
-        assertThat(runs.get(1).getConsents()).containsExactlyEntriesOf(Map.of(CONSENTS, List.of("phs1.c1")));
+        assertThat(runs.get(0).getConsents()).containsExactlyElementsOf(List.of("phs1.c1", "phs2.c1"));
+        assertThat(runs.get(1).getConsents()).containsExactlyElementsOf(List.of("phs1.c1"));
         assertThat(runs.get(1).getSubmittedAt()).isAfter(runs.get(0).getSubmittedAt());
         StoredQuery stored = service.get(picsureId);
-        assertThat(stored.consents()).containsExactlyEntriesOf(Map.of(CONSENTS, List.of("phs1.c1")));
+        assertThat(stored.consents()).containsExactlyElementsOf(List.of("phs1.c1"));
         assertThat(stored.runId()).isEqualTo(runs.get(1).getRunId());
     }
 
@@ -450,7 +446,7 @@ class QueryPersistenceServiceTest {
             new QueryPersistenceService(repo, runRepo, generalQueryRepo, transactionManager, Clock.fixed(instant, ZoneOffset.UTC));
         UUID picsureId = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
-        Map<String, List<String>> consents = Map.of(CONSENTS, List.of("phs1.c1"));
+        List<String> consents = List.of("phs1.c1");
         List<String> triggers = List.of("FIRST_SUBMIT", "RESUBMIT", "LOST_RESULT", "CONSENT_CHANGE", "RESUBMIT");
         for (String trigger : triggers) {
             stoppedClock.save(owned(picsureId, owner, consents, trigger));
@@ -469,7 +465,7 @@ class QueryPersistenceServiceTest {
     void runSubmittedBeforeTheClockPassesTheLatestRunStillBecomesTheLatest() {
         UUID picsureId = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
-        Map<String, List<String>> consents = Map.of(CONSENTS, List.of("phs1.c1"));
+        List<String> consents = List.of("phs1.c1");
         service.save(owned(picsureId, owner, consents, "FIRST_SUBMIT"));
         Instant ahead = Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.MILLIS);
         QueryRun aheadOfTheClock =
@@ -490,7 +486,7 @@ class QueryPersistenceServiceTest {
     @Test
     void terminalStatusCompletesTheLatestRunOnce() {
         UUID picsureId = UUID.randomUUID();
-        service.save(owned(picsureId, UUID.randomUUID(), Map.of(CONSENTS, List.of("phs1.c1")), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, UUID.randomUUID(), List.of("phs1.c1"), "FIRST_SUBMIT"));
         entityManager.flush();
         entityManager.clear();
         UUID runId = service.get(picsureId).runId();
@@ -521,7 +517,7 @@ class QueryPersistenceServiceTest {
     @Test
     void errorStatusCompletesTheLatestRun() {
         UUID picsureId = UUID.randomUUID();
-        service.save(owned(picsureId, UUID.randomUUID(), Map.of(CONSENTS, List.of("phs1.c1")), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, UUID.randomUUID(), List.of("phs1.c1"), "FIRST_SUBMIT"));
         entityManager.flush();
         entityManager.clear();
         UUID runId = service.get(picsureId).runId();
@@ -539,8 +535,8 @@ class QueryPersistenceServiceTest {
     void updateWithoutARunIdCompletesTheLatestRunOnATerminalStatus() {
         UUID picsureId = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
-        service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1", "phs2.c1")), "FIRST_SUBMIT"));
-        service.save(owned(picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "CONSENT_CHANGE"));
+        service.save(owned(picsureId, owner, List.of("phs1.c1", "phs2.c1"), "FIRST_SUBMIT"));
+        service.save(owned(picsureId, owner, List.of("phs1.c1"), "CONSENT_CHANGE"));
         entityManager.flush();
         entityManager.clear();
 
@@ -589,7 +585,7 @@ class QueryPersistenceServiceTest {
     @Test
     void unknownTriggerOnSaveThrowsBadRequestAndStoresNothing() {
         UUID picsureId = UUID.randomUUID();
-        SaveQueryRequest req = owned(picsureId, UUID.randomUUID(), Map.of(), "NOT_A_TRIGGER");
+        SaveQueryRequest req = owned(picsureId, UUID.randomUUID(), List.of(), "NOT_A_TRIGGER");
 
         assertThatThrownBy(() -> service.save(req)).isInstanceOf(PicsureException.class)
             .satisfies(e -> assertThat(((PicsureException) e).getStatus().value()).isEqualTo(400));
@@ -666,7 +662,7 @@ class QueryPersistenceServiceTest {
 
         service.save(
             new SaveQueryRequest(
-                "{\"q\":1}", picsureId.toString(), "PENDING", "3", null, picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "RESUBMIT",
+                "{\"q\":1}", picsureId.toString(), "PENDING", "3", null, picsureId, owner, List.of("phs1.c1"), "RESUBMIT",
                 anotherGeneral, false, "DATAFRAME_PFB"
             )
         );
@@ -727,7 +723,7 @@ class QueryPersistenceServiceTest {
     void ownedSaveWithoutAGeneralIdIs400() {
         UUID picsureId = UUID.randomUUID();
         SaveQueryRequest withoutAGeneralId = new SaveQueryRequest(
-            "{\"q\":1}", picsureId.toString(), "QUEUED", "3", null, picsureId, UUID.randomUUID(), Map.of(CONSENTS, List.of("phs1.c1")),
+            "{\"q\":1}", picsureId.toString(), "QUEUED", "3", null, picsureId, UUID.randomUUID(), List.of("phs1.c1"),
             "FIRST_SUBMIT", null, false, "COUNT"
         );
 
@@ -804,7 +800,7 @@ class QueryPersistenceServiceTest {
 
         serviceAt(resaved).save(
             new SaveQueryRequest(
-                "{\"q\":1}", picsureId.toString(), "PENDING", "3", null, picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "RESUBMIT",
+                "{\"q\":1}", picsureId.toString(), "PENDING", "3", null, picsureId, owner, List.of("phs1.c1"), "RESUBMIT",
                 general, false, "DATAFRAME"
             )
         );
@@ -861,7 +857,7 @@ class QueryPersistenceServiceTest {
     void createdAtIsNeverUpdatedAfterInsert() {
         Instant inserted = Instant.parse("2026-03-04T05:06:07.008Z");
         UUID picsureId = UUID.randomUUID();
-        serviceAt(inserted).save(owned(picsureId, UUID.randomUUID(), Map.of(CONSENTS, List.of("phs1.c1")), "FIRST_SUBMIT"));
+        serviceAt(inserted).save(owned(picsureId, UUID.randomUUID(), List.of("phs1.c1"), "FIRST_SUBMIT"));
         entityManager.flush();
         entityManager.clear();
 
@@ -936,7 +932,7 @@ class QueryPersistenceServiceTest {
         return high != 0 ? high : Long.compareUnsigned(left.getLeastSignificantBits(), right.getLeastSignificantBits());
     }
 
-    private static SaveQueryRequest owned(UUID picsureId, UUID owner, Map<String, List<String>> consents, String trigger) {
+    private static SaveQueryRequest owned(UUID picsureId, UUID owner, List<String> consents, String trigger) {
         return new SaveQueryRequest(
             "{\"q\":1}", picsureId.toString(), "QUEUED", "3", null, picsureId, owner, consents, trigger, UUID.randomUUID(), false, "COUNT"
         );
@@ -944,7 +940,7 @@ class QueryPersistenceServiceTest {
 
     private static SaveQueryRequest variant(UUID picsureId, UUID owner, UUID general, boolean sample, String resultType) {
         return new SaveQueryRequest(
-            "{\"q\":1}", picsureId.toString(), "QUEUED", "3", null, picsureId, owner, Map.of(CONSENTS, List.of("phs1.c1")), "FIRST_SUBMIT",
+            "{\"q\":1}", picsureId.toString(), "QUEUED", "3", null, picsureId, owner, List.of("phs1.c1"), "FIRST_SUBMIT",
             general, sample, resultType
         );
     }
