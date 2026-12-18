@@ -60,6 +60,16 @@ spring:
               order: 100
               predicates:
                 - Path=/mcp
+            # GitHub's secret scanning partner alerts. The exact POST is public (see public-routes); the service verifies
+            # GitHub's signature over the raw body, which the gateway forwards unchanged. Only the exact path is routed,
+            # so nothing else on the service is reachable; StripPrefix=1 delivers it to the service's POST /.
+            - id: secret-scanning
+              uri: ${SECRET_SCANNING_URL:http://pic-sure-secret-scanning:8080}
+              order: 100
+              predicates:
+                - Path=/secret-scanning
+              filters:
+                - StripPrefix=1
 
 management:
   endpoints:
@@ -179,12 +189,17 @@ picsure:
       # introspected. match is one of exact, prefix (segment boundary), suffix, or single-segment-child (the path
       # itself or exactly one further segment not in deny). An empty methods list means any method. A malformed
       # entry fails startup. PublicRoutesBindingTest pins this block, so editing it means editing that test.
-      # The logging service has its own access key; the other paths are publicly available.
+      # The logging service has its own access key and the secret scanning service checks GitHub's signature; the other
+      # paths are publicly available.
       public-routes:
         - path: /system/status
           match: exact
           methods: [GET]
           audit-username: SYSTEM_MONITOR
+        - path: /secret-scanning
+          match: exact
+          methods: [POST]
+          audit-username: GITHUB_SECRET_SCANNING
         - path: /openapi.json
           match: suffix
         - path: /operations/banners/active

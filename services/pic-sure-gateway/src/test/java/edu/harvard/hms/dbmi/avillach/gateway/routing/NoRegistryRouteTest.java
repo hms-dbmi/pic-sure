@@ -19,7 +19,8 @@ import org.springframework.core.env.Environment;
  * NO {@code /info/resources} or {@code /resource} route. Those paths are unmatched and 404.
  *
  * <p>Configured routes: {@code logging}, {@code dictionary}, {@code visualization}, plus {@code hpds}, {@code operations} — verbatim routes
- * to the query-service / operations-service. The load-bearing assertion is that no registry id ever appears.
+ * to the query-service / operations-service — and {@code mcp} and {@code secret-scanning}. The load-bearing assertion is that no registry
+ * id ever appears.
  */
 @SpringBootTest
 class NoRegistryRouteTest {
@@ -38,7 +39,7 @@ class NoRegistryRouteTest {
     @Test
     void exposesOnlyTheExpectedRouteIdsAndNoRegistryRoute() {
         Set<String> ids = configuredRouteIds();
-        assertThat(ids).containsExactlyInAnyOrder("logging", "dictionary", "visualization", "hpds", "operations", "mcp");
+        assertThat(ids).containsExactlyInAnyOrder("logging", "dictionary", "visualization", "hpds", "operations", "mcp", "secret-scanning");
         assertThat(ids).doesNotContain("uploader");
         assertThat(ids).noneMatch(id -> {
             String lower = id.toLowerCase();
