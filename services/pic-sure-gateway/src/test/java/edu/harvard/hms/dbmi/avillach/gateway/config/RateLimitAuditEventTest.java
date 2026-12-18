@@ -195,7 +195,7 @@ class RateLimitAuditEventTest {
     }
 
     @Test
-    void anIpBucketedBreachOfAVerifiedPlatformKeyCarriesNoKeyFields(CapturedOutput output) throws Exception {
+    void anIpBucketedBreachOfAVerifiedPlatformKeyCarriesNoRateLimitKeyFields(CapturedOutput output) throws Exception {
         String platformKey = "picsure_p_ZyXw9876543210plaintextSecret";
         grant(OpenAccessValidation.KEY_TYPE_PLATFORM, KEY_ID.toString(), "picsure_p_ZyXw");
 
@@ -205,7 +205,8 @@ class RateLimitAuditEventTest {
         assertThat(event.getMetadata()).containsEntry("rate_limit_subject_type", "client_ip").containsEntry("rate_limit_subject", CLIENT)
             .containsEntry("rate_limit_window", "burst").doesNotContainKey("rate_limit_key_display_prefix")
             .doesNotContainKey("rate_limit_ip_resolution_failed");
-        assertThat(event.getMetadata().values()).doesNotContain(KEY_ID.toString());
+        // the grant still names the key the request used, outside the rate-limit fields
+        assertThat(event.getMetadata()).containsEntry("open_access_key_id", KEY_ID.toString());
         assertNeverContains(output, platformKey);
     }
 
