@@ -124,11 +124,7 @@ public class ApiKeyService {
      * Returns the matching key only when it is currently valid: known, unrevoked, unexpired.
      */
     public Optional<ApiKey> verifyKey(String plaintext) {
-        if (plaintext == null || !hasTypedPrefix(plaintext) || !hasValidFormat(plaintext)) {
-            return Optional.empty();
-        }
-
-        Optional<ApiKey> found = findUnderAnyActiveScheme(plaintext);
+        Optional<ApiKey> found = findByPlaintext(plaintext);
         if (found.isEmpty()) {
             return Optional.empty();
         }
@@ -153,6 +149,30 @@ public class ApiKeyService {
 
         touchLastUsed(apiKey, now);
         return Optional.of(apiKey);
+    }
+
+    /**
+     * Finds the key minted as {@code plaintext} whatever its state, so a revoked or expired key is found too. Unlike {@link #verifyKey} it
+     * neither checks that the key still works nor records a use.
+     *
+     * @param plaintext a presented API key
+     * @return the stored key, or empty when the value is not a well-formed API key or none was minted with it
+     */
+    public Optional<ApiKey> findByPlaintext(String plaintext) {
+        if (plaintext == null || !hasTypedPrefix(plaintext) || !hasValidFormat(plaintext)) {
+            return Optional.empty();
+        }
+        return findUnderAnyActiveScheme(plaintext);
+    }
+
+    /**
+     * Tells whether a stored key is neither revoked nor expired.
+     *
+     * @param apiKey a stored key
+     * @return true while the key can still be used
+     */
+    public boolean isActive(ApiKey apiKey) {
+        return apiKey.getRevokedAt() == null && !isExpired(apiKey, Instant.now());
     }
 
     public ApiKeyPage listKeys(int page, int size, ApiKeyType keyType) {

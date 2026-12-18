@@ -14,6 +14,7 @@ import edu.harvard.hms.dbmi.avillach.auth.utils.JWTUtil;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import jakarta.servlet.FilterChain;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -113,6 +115,46 @@ class JWTFilterTest {
         assertEquals(200, response.getStatus());
         assertInstanceOf(
             CustomApplicationDetails.class, SecurityContextHolder.getContext().getAuthentication().getPrincipal()
+        );
+        assertEquals(List.of(), SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream().toList());
+    }
+
+    /**
+     * The secret scanning service calls the leaked-token endpoints with its own application token. That token must reach the chain holding
+     * {@code LEAKED_TOKEN_REVOKER}, the authority the endpoints require.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/auth/leaked-tokens/api-key/lookup", "/auth/leaked-tokens/api-key/revoke"})
+    void secretScanningApplicationTokenReachesTheLeakedTokenEndpoints(String uri) throws Exception {
+        JWTUtil jwtUtil = mock(JWTUtil.class);
+        CustomUserDetailService userDetailsService = mock(CustomUserDetailService.class);
+        JWTFilter filter = new JWTFilter(mock(TOSService.class), "sub", jwtUtil, userDetailsService, mock(SessionService.class));
+        FilterChain filterChain = mock(FilterChain.class);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", uri);
+        request.setContextPath("/auth");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        request.addHeader("Authorization", "Bearer app-token");
+
+        Claims claims = mock(Claims.class);
+        @SuppressWarnings("unchecked")
+        Jws<Claims> jws = mock(Jws.class);
+        when(jwtUtil.parseToken("app-token")).thenReturn(jws);
+        when(jws.getPayload()).thenReturn(claims);
+        when(claims.get("sub", String.class)).thenReturn(AuthNaming.PSAMA_APPLICATION_TOKEN_PREFIX + "|app-uuid");
+
+        Application application = new Application();
+        application.setName("SECRET_SCANNING");
+        application.setToken("app-token");
+        when(userDetailsService.loadUserByUsername("application:app-uuid"))
+            .thenReturn(new CustomApplicationDetails(application, "SECRET_SCANNING"));
+
+        filter.doFilter(request, response, filterChain);
+
+        verify(filterChain).doFilter(request, response);
+        assertEquals(200, response.getStatus());
+        assertEquals(
+            List.of("LEAKED_TOKEN_REVOKER"),
+            SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream().map(GrantedAuthority::getAuthority).toList()
         );
     }
 }
