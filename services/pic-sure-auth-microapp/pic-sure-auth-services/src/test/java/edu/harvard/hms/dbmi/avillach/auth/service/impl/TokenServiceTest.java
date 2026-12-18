@@ -294,8 +294,8 @@ public class TokenServiceTest {
     @Test
     public void testInspectToken_reportsAnExpiredTokenApartFromAForgedOne() {
         String expired = Jwts.builder().subject("expired-subject").issuedAt(new Date(System.currentTimeMillis() - 120_000))
-            .expiration(new Date(System.currentTimeMillis() - 60_000)).signWith(Keys.hmacShaKeyFor(new String(Base64.getDecoder().decode(secret)).getBytes(StandardCharsets.UTF_8)))
-            .compact();
+            .expiration(new Date(System.currentTimeMillis() - 60_000))
+            .signWith(Keys.hmacShaKeyFor(new String(Base64.getDecoder().decode(secret)).getBytes(StandardCharsets.UTF_8))).compact();
         String forged = new JWTUtil(generate256Base64Secret(), true)
             .createJwtToken("whatever", "edu.harvard.hms.dbmi.psama", new HashMap<>(), "forged-subject", testTokenExpiration);
 
@@ -532,6 +532,97 @@ public class TokenServiceTest {
         RefreshToken refreshToken = tokenService.refreshToken(authorizationHeader);
         assertTrue(refreshToken instanceof InvalidRefreshToken);
         assertEquals("User has been deactivated.", ((InvalidRefreshToken) refreshToken).error());
+    }
+
+    /**
+     * Pins today's behavior, not an endorsed one: a deactivated user's session token still passes introspection while it is younger than
+     * half its lifetime, because {@code inspectToken} never reads {@code User.isActive()}. The gateway calls introspection on every
+     * request, so deactivation does not cut gateway access in this window. Whether introspection should honor {@code active=false} is
+     * pending a decision; changing the behavior means changing this test on purpose.
+     */
+    @Test
+    public void deactivatedUserIntrospectionIsPinned_sessionTokenBeforeHalfLifeStaysActive() {
+        Application application = createTestApplication();
+        configureApplicationSecurityContext(application);
+
+        User user = createTestUser();
+        user.setActive(false);
+        String token = jwtUtil.createJwtToken(
+            "whatever", "edu.harvard.hms.dbmi.psama", new HashMap<>(Map.of("sub", user.getSubject())), user.getSubject(),
+            testTokenExpiration
+        );
+        Map<String, Object> inputMap = new HashMap<>(Map.of("token", token));
+
+        when(userRepository.findBySubject(user.getSubject())).thenReturn(user);
+        when(sessionService.isTokenValidForCurrentSession(eq(user.getSubject()), any())).thenReturn(true);
+        when(authorizationService.isAuthorized(any(), any(), any(), anyBoolean()))
+            .thenReturn(new EvaluateAccessRuleResult(true, Set.of(), "test-rule"));
+
+        Map<String, Object> response = tokenService.inspectToken(inputMap);
+
+        assertTrue((Boolean) response.get("active"));
+        assertEquals(false, response.get("tokenRefreshed"));
+        assertNull(response.get("message"));
+    }
+
+    /**
+     * Pins today's behavior: once a deactivated user's session token passes half its lifetime, introspection tries to refresh it, and the
+     * refresh is the only path that reads {@code User.isActive()}, so the token is reported inactive. This is the one place introspection
+     * cuts off a deactivated user, and it happens by way of the refresh rather than a direct check.
+     */
+    @Test
+    public void deactivatedUserIntrospectionIsPinned_sessionTokenPastHalfLifeIsRejectedByRefresh() {
+        Application application = createTestApplication();
+        configureApplicationSecurityContext(application);
+
+        User user = createTestUser();
+        user.setActive(false);
+        String token = jwtUtil.createJwtToken(
+            "whatever", "edu.harvard.hms.dbmi.psama", new HashMap<>(Map.of("sub", user.getSubject())), user.getSubject(),
+            testTokenExpiration / 4
+        );
+        Map<String, Object> inputMap = new HashMap<>(Map.of("token", token));
+
+        when(userRepository.findBySubject(user.getSubject())).thenReturn(user);
+        when(sessionService.isTokenValidForCurrentSession(eq(user.getSubject()), any())).thenReturn(true);
+        when(authorizationService.isAuthorized(any(), any(), any(), anyBoolean()))
+            .thenReturn(new EvaluateAccessRuleResult(true, Set.of(), "test-rule"));
+
+        Map<String, Object> response = tokenService.inspectToken(inputMap);
+
+        assertFalse((Boolean) response.get("active"));
+        assertEquals("User has been deactivated.", response.get("message"));
+        assertNull(response.get("tokenRefreshed"));
+    }
+
+    /**
+     * Pins today's behavior, not an endorsed one: a deactivated user's long-term token passes introspection until it expires or is
+     * replaced, because long-term tokens skip the refresh branch and {@code inspectToken} never reads {@code User.isActive()}. Whether
+     * introspection should honor {@code active=false} is pending a decision; changing the behavior means changing this test on purpose.
+     */
+    @Test
+    public void deactivatedUserIntrospectionIsPinned_longTermTokenStaysActive() {
+        Application application = createTestApplication();
+        configureApplicationSecurityContext(application);
+
+        User user = createTestUser();
+        user.setActive(false);
+        String longTermSubject = AuthNaming.LONG_TERM_TOKEN_PREFIX + "|" + user.getSubject();
+        String token = jwtUtil.createJwtToken(
+            "whatever", "edu.harvard.hms.dbmi.psama", new HashMap<>(Map.of("sub", longTermSubject)), longTermSubject,
+            testTokenExpiration / 4
+        );
+        user.setToken(token);
+        Map<String, Object> inputMap = new HashMap<>(Map.of("token", token));
+
+        when(userRepository.findBySubject(user.getSubject())).thenReturn(user);
+        when(authorizationService.isAuthorized(any(), any(), any(), eq(true)))
+            .thenReturn(new EvaluateAccessRuleResult(true, Set.of(), "test-rule"));
+
+        Map<String, Object> response = tokenService.inspectToken(inputMap);
+
+        assertTrue((Boolean) response.get("active"));
+        assertNull(response.get("message"));
     }
 
     private User createTestUser() {
