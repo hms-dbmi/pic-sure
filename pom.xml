@@ -13,6 +13,7 @@
         <module>libs/pic-sure-logging-client</module>
         <module>libs/pic-sure-spring-commons</module>
         <module>libs/pic-sure-openapi</module>
+        <module>libs/pic-sure-test-support</module>
         <module>services/pic-sure-gateway</module>
         <module>services/pic-sure-operations-service</module>
         <module>services/pic-sure-hpds-query-service</module>
@@ -51,6 +52,14 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>edu.harvard.hms.dbmi.avillach</groupId>
+            <artifactId>pic-sure-test-support</artifactId>
+            <version>${revision}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
     <build>
         <pluginManagement>
             <plugins>
@@ -79,6 +88,11 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.5.3</version>
+                    <configuration>
+                        <properties>
+                            <configurationParameters>junit.jupiter.extensions.autodetection.enabled=true</configurationParameters>
+                        </properties>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <artifactId>maven-jar-plugin</artifactId>

@@ -92,7 +92,7 @@ public class RASAuthenticationService extends OktaAuthenticationService implemen
             if (userToken != null && userToken.hasNonNull("id_token")) {
                 idToken = userToken.get("id_token").asText();
             }
-            logger.debug("RAS OKTA LOGIN ATTEMPT ___ INTROSPECTION RESPONSE {}", introspectResponse);
+            logger.debug("RAS OKTA LOGIN ATTEMPT ___ INTROSPECTION RESPONSE FIELDS {}", LoggableJson.fieldNames(introspectResponse));
         }
 
         if (introspectResponse == null) {
@@ -184,11 +184,11 @@ public class RASAuthenticationService extends OktaAuthenticationService implemen
     }
 
     protected User updateRasUserRoles(String code, User user, Passport rasPassport) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("RAS PASSPORT FOUND ___ USER: {} ___ PASSPORT: {} ___ CODE {}", user.getSubject(), rasPassport, code);
-        } else {
-            logger.info("RAS PASSPORT FOUND ___ USER: {}", user.getSubject());
-        }
+        List<String> passportVisas = rasPassport.getGa4ghPassportV1();
+        logWithCode(
+            Level.INFO, code, "RAS PASSPORT FOUND ___ USER: {} ___ PASSPORT VISAS: {}", user.getSubject(),
+            passportVisas == null ? 0 : passportVisas.size()
+        );
         Set<Optional<Ga4ghPassportV1>> ga4ghPassports = rasPassport.getGa4ghPassportV1().stream().map(JWTUtil::parseGa4ghPassportV1)
             .filter(Optional::isPresent).collect(Collectors.toSet());
         Set<RasDbgapPermission> dbgapPermissions = this.rasPassPortService.ga4ghPassportToRasDbgapPermissions(ga4ghPassports);

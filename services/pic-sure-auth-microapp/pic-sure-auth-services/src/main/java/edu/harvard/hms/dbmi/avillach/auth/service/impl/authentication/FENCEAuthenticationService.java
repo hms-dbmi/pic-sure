@@ -99,7 +99,9 @@ public class FENCEAuthenticationService implements AuthenticationService {
             JsonNode tokenJson = getFENCEAccessToken(callBackUrl, fence_code);
             JsonNode accessTokenNode = tokenJson.get("access_token");
             if (accessTokenNode == null || accessTokenNode.isNull() || accessTokenNode.asText().isBlank()) {
-                logger.error("getFENCEProfile() access_token missing in token response: {}", tokenJson.toString());
+                logger.error(
+                    "getFENCEProfile() access_token missing in token response, response fields: {}", LoggableJson.fieldNames(tokenJson)
+                );
                 throw new NotAuthorizedException("Token response missing access_token");
             }
             String accessToken = accessTokenNode.asText();
@@ -210,7 +212,8 @@ public class FENCEAuthenticationService implements AuthenticationService {
             ResponseEntity<String> resp = this.restClientUtil.retrieveGetResponseWithRequestConfiguration(url, headers, 10000);
 
             if (!resp.getStatusCode().is2xxSuccessful()) {
-                logger.error("getFENCEUserProfile() non-2xx: status={}, body={}", resp.getStatusCode(), resp.getBody());
+                logger
+                    .error("getFENCEUserProfile() non-2xx: status={}, {}", resp.getStatusCode(), LoggableJson.errorSummary(resp.getBody()));
                 throw new NotAuthorizedException("User profile request failed: " + resp.getStatusCode());
             }
             String body = resp.getBody();
@@ -223,7 +226,8 @@ public class FENCEAuthenticationService implements AuthenticationService {
             return json;
         } catch (HttpClientErrorException e) {
             logger.error(
-                "getFENCEUserProfile() HttpClientErrorException: status={}, body={}", e.getStatusCode(), e.getResponseBodyAsString()
+                "getFENCEUserProfile() HttpClientErrorException: status={}, {}", e.getStatusCode(),
+                LoggableJson.errorSummary(e.getResponseBodyAsString())
             );
             throw new NotAuthorizedException("User profile request failed: " + e.getStatusCode());
         } catch (Exception e) {
@@ -252,8 +256,10 @@ public class FENCEAuthenticationService implements AuthenticationService {
             ResponseEntity<String> resp = this.restClientUtil.retrievePostResponse(fence_token_url, request);
 
             if (!resp.getStatusCode().is2xxSuccessful()) {
-                String body = resp.getBody();
-                logger.error("getFENCEAccessToken() non-2xx from FENCE: status={}, body={}", resp.getStatusCode(), body);
+                logger.error(
+                    "getFENCEAccessToken() non-2xx from FENCE: status={}, {}", resp.getStatusCode(),
+                    LoggableJson.errorSummary(resp.getBody())
+                );
                 throw new NotAuthorizedException("Token endpoint returned status " + resp.getStatusCode());
             }
 
@@ -264,13 +270,15 @@ public class FENCEAuthenticationService implements AuthenticationService {
             }
 
             JsonNode respJson = new ObjectMapper().readTree(body);
-            logger.debug("getFENCEAccessToken() finished: {}", respJson.toString());
+            logger.debug("getFENCEAccessToken() finished, response fields: {}", LoggableJson.fieldNames(respJson));
             return respJson;
 
         } catch (HttpClientErrorException e) {
-            String body = e.getResponseBodyAsString();
-            logger.error("getFENCEAccessToken() HttpClientErrorException: status={}, body={}", e.getStatusCode(), body);
-            throw new NotAuthorizedException("Token request failed: " + e.getStatusCode() + ": " + e.getMessage());
+            logger.error(
+                "getFENCEAccessToken() HttpClientErrorException: status={}, {}", e.getStatusCode(),
+                LoggableJson.errorSummary(e.getResponseBodyAsString())
+            );
+            throw new NotAuthorizedException("Token request failed: " + e.getStatusCode());
         } catch (Exception ex) {
             logger.error("getFENCEAccessToken() failed to call FENCE token service: {}", ex.getMessage(), ex);
             throw new NotAuthorizedException("Token request failed: " + ex.getMessage());

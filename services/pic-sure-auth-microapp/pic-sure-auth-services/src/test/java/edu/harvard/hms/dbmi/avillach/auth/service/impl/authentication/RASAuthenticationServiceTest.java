@@ -39,7 +39,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @SpringBootTest
-@ContextConfiguration(classes = {RASAuthenticationServiceTest.SessionConfiguration.class, RASPassPortService.class, RASAuthenticationService.class, ApplicationContext.class})
+@ContextConfiguration(
+    classes = {RASAuthenticationServiceTest.SessionConfiguration.class, RASPassPortService.class, RASAuthenticationService.class,
+        ApplicationContext.class}
+)
 public class RASAuthenticationServiceTest {
 
     @TestConfiguration
@@ -209,9 +212,9 @@ public class RASAuthenticationServiceTest {
     }
 
     /**
-     * The OAuth authorization code is a single-use bearer secret and the logged passport carries its subject, token ID and transaction ID.
-     * Production runs at INFO, where neither may appear. Development runs at DEBUG, where both are wanted for tracing a login, appended to
-     * the same line rather than written as a second one.
+     * The OAuth authorization code is a single-use bearer secret and the passport is a credential carrying its subject, token ID and
+     * transaction ID. Production runs at INFO, where neither may appear. Development runs at DEBUG, where the code is appended to the same
+     * line for tracing a login. The passport is never logged at any level; the line gives its visa count instead.
      */
     @Test
     public void passportAcceptanceAtInfoLogsNeitherTheAuthorizationCodeNorThePassport() throws JsonProcessingException {
@@ -226,7 +229,7 @@ public class RASAuthenticationServiceTest {
     }
 
     @Test
-    public void passportAcceptanceAtDebugLogsTheAuthorizationCodeAndPassportOnce() throws JsonProcessingException {
+    public void passportAcceptanceAtDebugLogsTheAuthorizationCodeOnceAndNeverThePassport() throws JsonProcessingException {
         rasAuthenticationLogger.setLevel(Level.DEBUG);
         Passport passport = acceptPassport();
 
@@ -234,9 +237,14 @@ public class RASAuthenticationServiceTest {
             .filter(event -> event.getFormattedMessage().contains("RAS PASSPORT FOUND ___ USER: " + TEST_SUBJECT)).toList();
         assertEquals(1, passportFound.size(), "one line, not an INFO and a DEBUG copy");
         String message = passportFound.get(0).getFormattedMessage();
-        assertTrue(message.startsWith("RAS PASSPORT FOUND ___ USER: " + TEST_SUBJECT + " ___ PASSPORT: Passport{"), message);
-        assertTrue(message.contains(passport.getJti()), message);
-        assertTrue(message.endsWith("___ CODE " + code), message);
+        assertEquals(
+            "RAS PASSPORT FOUND ___ USER: " + TEST_SUBJECT + " ___ PASSPORT VISAS: " + passport.getGa4ghPassportV1().size() + " ___ CODE "
+                + code,
+            message
+        );
+        assertNoLogContains("Passport{");
+        assertNoLogContains(passport.getJti());
+        assertNoLogContains(passport.getTxn());
     }
 
     @Test
