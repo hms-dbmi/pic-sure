@@ -9,7 +9,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import urllib.parse
 from typing import ClassVar
 from unittest import mock
 
@@ -83,7 +85,7 @@ class AssignTest(unittest.TestCase):
         self.assertEqual(a, genomic.assign([f"S{i}" for i in range(9)], self.MEMBERS, 2, 2))
 
 
-class FixtureTest(unittest.TestCase):
+class FixtureBase(unittest.TestCase):
     """build_fixture on three tiny VCFs, the loader replaced by one that writes the store marker."""
 
     def setUp(self):
@@ -120,6 +122,8 @@ class FixtureTest(unittest.TestCase):
             genomic.build_fixture(out, self.jar, self.split, vcf_dir=self.vcf, **kw)
         return out
 
+
+class FixtureTest(FixtureBase):
     def test_layout_manifest_and_index(self):
         out = self.build(orphans=1)
         self.assertEqual(genomic.problems(os.path.join(out, "all")), [])
@@ -290,7 +294,7 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("FAIL genomic pre-flight: genomic data directory has no dataset folders", r.stderr)
 
 
-class WiringTest(unittest.TestCase):
+class WiringBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -302,6 +306,8 @@ class WiringTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout + r.stderr
 
+
+class WiringTest(WiringBase):
     def test_the_settings_are_those_of_the_bdc_authorized_profile(self):
         with open(PROFILE) as f:
             props = dict(ln.split("=", 1) for ln in f.read().splitlines() if "=" in ln and not ln.startswith("#"))
@@ -322,10 +328,10 @@ class WiringTest(unittest.TestCase):
         self.assertIn("${GENOMIC_ROOT:-./work/none}:/opt/local/hpds/all:${GENOMIC_ACCESS:-ro}", block)  # read-only unless it holds genomic data
         self.assertNotIn(":/opt/local/hpds/all", text.replace(block, ""))  # no other service mounts genomic data
 
-    def test_genomic_is_a_variable_with_three_values(self):
+    def test_genomic_is_a_variable_with_six_values(self):
         out = self.dry("help", "GENOMIC=bogus", ok=False)
-        self.assertIn("one of fixture, empty, off", out)
-        for g in ("fixture", "empty", "off"):
+        self.assertIn("one of fixture, empty, off, dir, release, release-gap", out)
+        for g in ("fixture", "empty", "off", "release", "release-gap"):
             self.dry("help", "GENOMIC=" + g)
 
     def test_the_fixture_is_built_before_hpds_dir_starts_and_checked(self):
@@ -424,7 +430,9 @@ class FakeGenomic(Fake):
         return self.reply(200, str(len(granted & (hit or set())) + self.skew), "text/plain")
 
 
-class GenomicQaTest(unittest.TestCase):
+class GenomicQaBase(unittest.TestCase):
+    """The set-up of the genomic checks against fake services: a store, a genomic directory, a manifest and a runner of the battery."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -462,6 +470,9 @@ class GenomicQaTest(unittest.TestCase):
     def rows(self, rep, check):
         return [r for r in rep.results if r["check"] == check]
 
+
+
+class GenomicQaTest(GenomicQaBase):
     def test_a_consistent_genomic_hpds_passes_every_genomic_check(self):
         with serve(variant(FakeGenomic)) as hpds:
             rep = self.run_qa(hpds)
@@ -618,6 +629,617 @@ class GenomicQaTest(unittest.TestCase):
     def test_there_is_no_pheno_split_option(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             qa.parse(["--hpds", "http://x", "--store", self.store, "--pheno-split", self.tmp.name])
+
+
+# ----------------------------------------------------------------------------------------------------------------------------
+# a real release: genomic-expected.json, the gates and the counts by grain
+
+
+class TwiceTest(unittest.TestCase):
+    MEMBERS: ClassVar[dict] = {"phs000000.c1": [1, 2, 3], "phs000000.c2": [3, 4], "phs999999.c1": [5, 6], "tutorial": [7]}
+
+    def plan(self, **kw):
+        return genomic.assign([f"S{i}" for i in range(20)], self.MEMBERS, 1, 2, **kw)
+
+    def test_default_keeps_every_patient_in_one_group(self):
+        ids = [pid for _, pid, _ in self.plan()]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_a_chosen_patient_is_in_two_groups_with_the_same_sample(self):
+        plan = self.plan(twice=1)
+        again = [pid for pid in {p for _, p, _ in plan} if sum(1 for _, q, _ in plan if q == pid) == 2]
+        self.assertEqual(len(again), 1)
+        rows = [e for e in plan if e[1] == again[0]]
+        self.assertEqual(len({s for s, _, _ in rows}), 1)
+        self.assertEqual({g for _, _, g in rows}, {0, 1})
+
+    def test_patients_that_consent_in_two_groups_come_first(self):
+        members = {"phs000000.c1": [1, 2], "phs999999.c1": [2, 3]}  # patient 2 consents in both studies
+        plan = genomic.assign([f"S{i}" for i in range(9)], members, 0, 2, twice=1)
+        self.assertEqual(sorted(g for _, pid, g in plan if pid == 2), [0, 1])
+        self.assertEqual(len([e for e in plan if e[1] != 2]), 2)
+
+    def test_one_group_cannot_hold_a_patient_twice(self):
+        self.assertEqual(len(genomic.assign(["a", "b"], {"phs000000.c1": [1, 2]}, 0, 1, twice=1)), 2)
+
+
+class ReleaseFixtureTest(FixtureBase):
+    """The release-shaped fixture: batch folders holding consent groups, a patient in two batches, an orphan, and genomic-expected.json."""
+
+    def expected(self, **kw):
+        out = self.build(**dict({"orphans": 1, "prefix": "batch", "twice": 1}, **kw))
+        with open(os.path.join(out, "genomic-expected.json")) as f:
+            return out, json.load(f)
+
+    def test_the_expected_file_is_version_1_counts_only(self):
+        _out, e = self.expected()
+        self.assertEqual(e["version"], 1)
+        self.assertEqual(sorted(e["batches"]), ["batch1", "batch2"])
+        self.assertEqual(e["chromosomes"], ["4", "20", "21"])
+        self.assertEqual(e["info_columns"], [])  # the tiny VCFs have no ##INFO lines
+        self.assertEqual(e["groups"]["phs000000.c1"], {"batch": "batch1", "index_samples": 3, "index_patients": 3, "left_out_samples": 0})
+        self.assertEqual(e["batches"]["batch1"], {"groups": ["phs000000.c1"], "patients": 3, "objects": None, "bytes": None})
+        self.assertEqual(e["batches"]["batch2"]["patients"], 5)  # three patients, the orphan and the patient that is also in batch1
+        self.assertEqual((e["patients_sum"], e["cross_partition_patients_index"]), (8, 1))  # 7 patients, one of them loaded twice
+        self.assertTrue(all(isinstance(v, str) for v in e["definitions"].values()))
+        self.assertFalse(any(k in json.dumps(e) for k in ("1006", "het", "hom")))  # no patient ids
+
+    def test_a_patient_in_three_batches_adds_two(self):
+        plan = [("s", 1, 0), ("s", 1, 1), ("s", 1, 2)]
+        got = genomic.expected_release("r", [{"chromosome": "1", "info_ids": []}], plan, plan, ["a", "b", "c"], {}, {})
+        self.assertEqual((got["patients_sum"], got["cross_partition_patients_index"]), (3, 2))
+
+    def test_the_orphan_and_the_two_batch_patient_are_in_the_manifest(self):
+        out, _ = self.expected()
+        with open(os.path.join(out, "genomic.json")) as f:
+            m = json.load(f)
+        self.assertEqual((m["patients"], m["orphans"]), (7, 1))
+        self.assertEqual(m["groups"], {"batch1": 3, "batch2": 5})
+
+    def test_panels_name_the_synthetic_genes(self):
+        out, _ = self.expected()
+        with open(os.path.join(out, "genomic-panel-presence.tsv")) as f:
+            self.assertEqual(f.read().splitlines()[1:], ["G1\tsynthetic gene of the fixture", "G2\tsynthetic gene of the fixture"])
+        with open(os.path.join(out, "genomic-panel-chromosomes.tsv")) as f:
+            rows = [ln.split("\t")[:2] for ln in f.read().splitlines()[1:]]
+        self.assertEqual([r[0] for r in rows], ["4", "20", "21"])
+
+    def test_a_dropped_group_is_still_claimed_but_has_no_genomic_patient(self):
+        out, e = self.expected(drop="auto", twice=0)
+        self.assertEqual(e["groups"]["phs000000.c1"]["index_patients"], 3)  # the expected file still claims the group
+        self.assertEqual(sorted(e["batches"]), ["batch2"])  # its batch has nothing loaded
+        self.assertEqual(e["patients_sum"], e["batches"]["batch2"]["patients"])  # the sums are those of the store
+        with open(os.path.join(out, "genomic.json")) as f:
+            m = json.load(f)
+        self.assertEqual(m["members"]["phs000000.c1"], [])
+        self.assertFalse(os.path.exists(os.path.join(out, "all", "batch1")))
+
+    def test_a_group_that_cannot_be_removed_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.expected(drop="nope")
+        self.assertIn("not a partition", str(cm.exception))
+
+    def test_the_default_fixture_writes_the_expected_file_too(self):
+        out = self.build(orphans=1)
+        with open(os.path.join(out, "genomic-expected.json")) as f:
+            self.assertEqual(sorted(json.load(f)["batches"]), ["group1", "group2"])
+
+
+class ExpectScenarioTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def judge(self, scenario, code, rows, line):
+        rp, lp = os.path.join(self.tmp.name, "qa.json"), os.path.join(self.tmp.name, "qa.log")
+        with open(rp, "w") as f:
+            json.dump({"summary": {"exit": code}, "results": rows}, f)
+        with open(lp, "w") as f:
+            f.write(line + "\n")
+        return genomic.expect(scenario, rp, lp)
+
+    GATES = [{"check": c, "case": "x", "status": "PASS"} for c in ("genomic.load", "genomic.columns", "genomic.presence", "genomic.groups")]
+    PROOF = [{"check": "genomic.load", "case": genomic.CASE_DUPLICATES, "status": "PASS", "got": 1}, {"check": "genomic.release", "case": genomic.CASE_NOT_IN_PHENO, "status": "PASS", "got": 1}]
+
+    def test_release_needs_the_gates_the_duplicate_and_the_orphan(self):
+        self.assertTrue(self.judge("release", 0, self.GATES + self.PROOF, "QA PASS [phenotype + genomic]: 1")[0])
+        self.assertFalse(self.judge("release", 0, self.GATES, "QA PASS [phenotype + genomic]: 1")[0])
+        self.assertFalse(self.judge("release", 0, self.GATES[:3] + self.PROOF, "QA PASS [phenotype + genomic]: 1")[0])
+        self.assertFalse(self.judge("release", 2, self.GATES + self.PROOF, "QA INCONCLUSIVE [phenotype + genomic]: 1")[0])
+
+    def test_release_gap_wants_genomic_groups_to_fail_and_nothing_else(self):
+        only = [{"check": "genomic.groups", "case": "g", "status": "FAIL"}]
+        self.assertTrue(self.judge("release-gap", 1, only, "QA FAIL [phenotype + genomic]: 1")[0])
+        self.assertFalse(self.judge("release-gap", 1, only + [{"check": "genomic.load", "case": "x", "status": "FAIL"}], "QA FAIL [phenotype + genomic]")[0])
+        self.assertFalse(self.judge("release-gap", 0, [], "QA PASS [phenotype + genomic]")[0])
+
+
+class FakeRelease(FakeGenomic):
+    """The fake genomic HPDS of a release: CATEGORICAL_CROSS_COUNT of the consents, VARIANT_COUNT_FOR_QUERY, the values of the annotation columns."""
+    groups: ClassVar[dict] = {"phs000000.c1": {1, 2, 3}, "phs000000.c2": {3, 4}, "phs999999.c1": {3, 5, 6}}  # the values of \\_consents\\
+    delay = 0.0  # seconds every genomic answer takes
+    variant_status = 200
+    values: ClassVar[dict] = {"Variant_severity": ["HIGH", "LOW"], "Variant_class": ["SNV"], "Variant_frequency_as_text": ["Rare"]}
+    asked: ClassVar[list] = []
+
+    def reply(self, status, text, ctype="application/json"):
+        try:
+            super().reply(status, text, ctype)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        if self.path.startswith("/PIC-SURE/v3/search/values/"):
+            column = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["genomicConceptPath"][0]
+            return self.reply(200, json.dumps({"results": self.values.get(column, []), "page": 1, "total": len(self.values.get(column, []))}))
+        super().do_GET()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.seen is not None:
+            self.seen.append((self.path, dict(self.headers), body))
+        q = body["query"]
+        if q.get("genomicFilters") and self.delay:
+            time.sleep(self.delay)
+        self.asked.append(q["expectedResultType"])
+        if q["expectedResultType"] == "VARIANT_COUNT_FOR_QUERY":
+            if self.variant_status != 200:
+                return self.reply(self.variant_status, "")
+            info = {f["key"]: f["values"] for f in q["genomicFilters"]}
+            match = [v for v in self.variants if all(v["info"].get(k) in vals for k, vals in info.items())]
+            return self.reply(200, json.dumps({"count": len(match), "message": "Query ran successfully"}))
+        if q["expectedResultType"] == "CATEGORICAL_CROSS_COUNT":
+            base = int(self.count(dict(q, expectedResultType="COUNT")))
+            granted = self.granted_for(q)
+            wanted = set(q["phenotypicClause"]["values"])
+            out = {name: len(granted & ids) for name, ids in self.groups.items() if name in wanted}
+            return self.reply(200, json.dumps({"\\_consents\\": out} if base >= 0 else {}))
+        self.answer(body)
+
+    def count(self, q):
+        self.reply_text = None
+        return str(len(self.granted_for(q)))
+
+    def granted_for(self, q):
+        consents = [c["value"] for c in q.get("userConsents") or []]
+        parts = self.partitions(consents) or []
+        granted = set().union(set(), *(MEMBERS[p] for p in parts))
+        info = {f["key"]: f["values"] for f in q["genomicFilters"] if f["key"] in ("Gene_with_variant", "Variant_severity")}
+        match = [v for v in self.variants if all(v["info"].get(k) in vals for k, vals in info.items())]
+        return granted & set().union(set(), *({p for p in v["het"] + v["hom"]} for v in match))
+
+
+class FakeOpenGenomic(Fake):
+    """The open HPDS: no genomic processor, a genomic filter is an error."""
+    require_filter = False
+    answer_with = (500, "")
+
+    def answer(self, body):
+        if body["query"].get("genomicFilters"):
+            return self.reply(*self.answer_with, "text/plain")
+        return super().answer(body)
+
+
+GROUP_EXPECT = {
+    "phs000000.c1": {"batch": "batch1", "index_samples": 3, "index_patients": 3, "left_out_samples": 0},
+    "phs000000.c2": {"batch": "batch1", "index_samples": 2, "index_patients": 2, "left_out_samples": 0},
+    "phs999999.c1": {"batch": "batch2", "index_samples": 3, "index_patients": 3, "left_out_samples": 0},
+}
+RELEASE_LOG = "1 duplicate patients found in patient partitions\n16 patient ids loaded from patient partitions"
+
+
+class ReleaseQaTest(GenomicQaBase):
+    """qa.py --genomic-expect against fake services."""
+
+    def setUp(self):
+        super().setUp()
+        t = self.tmp.name
+        self.all = os.path.join(t, "release")
+        for batch, chroms in (("batch1", ("chr1", "chr2")), ("batch2", ("chr1",))):
+            for c in chroms:
+                os.makedirs(os.path.join(self.all, batch, c))
+                open(os.path.join(self.all, batch, c, "variantStore.javabin"), "w").close()
+        self.expect = os.path.join(t, "genomic-expected.json")
+        self.write_expect()
+        self.presence = os.path.join(t, "presence.tsv")
+        with open(self.presence, "w") as f:
+            f.write("gene\tnote\nGENE1\tx\nGENE2\nGENE3\n")
+        self.chromosomes = os.path.join(t, "chromosomes.tsv")
+        with open(self.chromosomes, "w") as f:
+            f.write("chromosome\tgene\n1\tGENE1\n2\tGENE3\n")
+        FakeRelease.asked.clear()
+
+    def write_expect(self, **over):
+        body = {"version": 1, "release": "r", "chromosomes": ["1", "2"], "info_columns": ["Gene_with_variant", "Variant_severity"],
+                "batches": {"batch1": {"groups": ["phs000000.c1", "phs000000.c2"], "patients": 9, "objects": None, "bytes": None},
+                            "batch2": {"groups": ["phs999999.c1"], "patients": 8, "objects": 20, "bytes": 1000}},
+                "groups": GROUP_EXPECT, "cross_partition_patients_index": 1, "patients_sum": 17, "definitions": {}}
+        body.update(over)
+        with open(self.expect, "w") as f:
+            json.dump(body, f)
+
+    def run_release(self, hpds, opn=None, logs=lambda c: RELEASE_LOG, extra=(), manifest=True):
+        extra = ["--genomic-expect", self.expect, "--genomic-panel-presence", self.presence, "--genomic-panel-chromosomes", self.chromosomes, *extra]
+        if opn:
+            extra += ["--open", opn]
+        if not manifest:
+            os.remove(self.manifest)
+        rep = self.run_qa(hpds, logs=logs, extra=extra, genomic_dir=self.all)
+        return rep
+
+    def csv(self, grain):
+        with open(os.path.join(self.tmp.name, "report", f"genomic-{grain}.csv"), newline="") as f:
+            return list(csv.DictReader(f))
+
+    def written(self, rep):
+        qa.write_reports(rep, {"summary": 1}, os.path.join(self.tmp.name, "report"))
+
+    def gate(self, rep, check):
+        return {r["status"] for r in rep.results if r["check"] == check}
+
+    def test_a_consistent_release_passes_every_gate_and_every_row_is_pass_or_skip(self):
+        with serve(variant(FakeRelease)) as hpds, serve(FakeOpenGenomic) as opn:
+            rep = self.run_release(hpds, opn)
+        self.assertEqual(self.failing(rep), [])
+        for check in ("genomic.load", "genomic.columns", "genomic.presence", "genomic.groups", "genomic.open"):
+            self.assertEqual(self.gate(rep, check), {qa.PASS}, check)
+        self.assertFalse([r for r in rep.results if r["check"].startswith("genomic.") and r["status"] == qa.INCONCLUSIVE])
+
+    def test_the_fixture_id_checks_are_skipped_with_a_reason_and_never_inconclusive(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+        for check in ("genomic.patients", "genomic.variant_spec", "genomic.info", "genomic.combined", "genomic.consent"):
+            rows = self.rows(rep, check)
+            self.assertEqual({r["status"] for r in rows}, {qa.SKIP}, check)
+            self.assertIn("genomic-expected.json", rows[0]["detail"])
+
+    def test_the_five_csv_files_are_written_next_to_qa_json_with_counts(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+        self.written(rep)
+        out = os.listdir(os.path.join(self.tmp.name, "report"))
+        for grain in ("release", "batch", "group", "chromosome", "annotation"):
+            self.assertIn(f"genomic-{grain}.csv", out)
+        groups = {r["group"]: r for r in self.csv("group")}
+        self.assertEqual((groups["phs000000.c1"]["visible_patients"], groups["phs000000.c2"]["visible_patients"], groups["phs999999.c1"]["visible_patients"]), ("3", "2", "3"))
+        chrom = {r["gene"]: r for r in self.csv("chromosome")}
+        self.assertEqual((chrom["GENE1"]["patients"], chrom["GENE1"]["variants"], chrom["GENE1"]["batches_with_chromosome"]), ("3", "1", "2"))
+        self.assertEqual(chrom["GENE3"]["batches_with_chromosome"], "1")
+        ann = {(r["gene"], r["column"], r["value"]): r for r in self.csv("annotation")}
+        self.assertEqual(ann[("GENE3", "Variant_severity", "LOW")]["patients"], "3")
+        self.assertEqual(ann[("GENE3", "Variant_severity", "HIGH")]["patients"], "0")
+        release = {r["metric"]: r["value"] for r in self.csv("release")}
+        self.assertEqual((release["patients_sum_expected"], release["genomic_patients_loaded"], release["genomic_duplicates_logged"]), ("17", "16", "1"))
+        self.assertEqual(release["patients_with_presence_panel_variant"], "6")
+        batch = {r["batch"]: r for r in self.csv("batch")}
+        self.assertEqual((batch["batch1"]["chromosome_folders"], batch["batch2"]["chromosome_folders"], batch["batch2"]["status"]), ("2", "1", "PASS"))
+        self.assertIn("no folder for 1 chromosome", batch["batch2"]["note"])
+
+    def test_without_expect_no_csv_is_written(self):
+        with serve(variant(FakeGenomic)) as hpds:
+            rep = self.run_qa(hpds)
+        self.written(rep)
+        self.assertFalse([f for f in os.listdir(os.path.join(self.tmp.name, "report")) if f.endswith(".csv")])
+
+    def test_expected_objects_and_bytes_missing_are_a_skip_with_the_reason(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+        rows = [r for r in self.rows(rep, "genomic.batch") if "objects and bytes" in r["case"]]
+        self.assertEqual([(r["case"], r["status"]) for r in rows], [("batch1 objects and bytes", qa.SKIP)])
+        self.assertIn("without a listing", rows[0]["detail"])
+
+    # genomic.load
+    def test_load_loaded_plus_duplicates_must_be_the_patients_sum(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds, logs=lambda c: "1 duplicate patients found in patient partitions\n17 patient ids loaded from patient partitions")
+        self.assertEqual(self.failing(rep), [("genomic.load", genomic.CASE_LOADED)])
+
+    def test_load_more_duplicates_than_the_index_has_fail(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds, logs=lambda c: "2 duplicate patients found in patient partitions\n15 patient ids loaded from patient partitions")
+        self.assertEqual(self.failing(rep), [("genomic.load", genomic.CASE_DUPLICATES)])
+
+    def test_load_no_duplicate_line_means_none_and_a_line_of_zero_is_wrong(self):
+        self.write_expect(patients_sum=15, cross_partition_patients_index=0)
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds, logs=lambda c: "15 patient ids loaded from patient partitions")
+            self.assertEqual(self.failing(rep), [])
+            rep = self.run_release(hpds, logs=lambda c: "0 duplicate patients found in patient partitions\n15 patient ids loaded from patient partitions")
+        self.assertEqual(self.failing(rep), [("genomic.load", "duplicate line")])
+
+    def test_load_reads_the_last_loaded_line_and_the_duplicate_line_before_it(self):
+        text = "3 duplicate patients found in patient partitions\n10 patient ids loaded from patient partitions\nrestart\n1 duplicate patients found in patient partitions\n15 patient ids loaded from patient partitions"
+        self.assertEqual(genomic_log(text), (15, 1))
+        self.assertEqual(genomic_log("15 patient ids loaded from patient partitions"), (15, None))
+        self.assertEqual(genomic_log("nothing"), (None, None))
+
+    def test_load_an_unreadable_log_is_inconclusive_and_a_log_without_the_line_fails(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds, logs=lambda c: None)
+            self.assertEqual(self.gate(rep, "genomic.load"), {qa.INCONCLUSIVE})
+            rep = self.run_release(hpds, logs=lambda c: "started")
+        self.assertEqual(self.gate(rep, "genomic.load"), {qa.FAIL})
+
+    # genomic.columns
+    def test_columns_missing_or_unexpected_fail(self):
+        self.write_expect(info_columns=["Gene_with_variant", "Variant_severity", "Variant_class"])
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+            self.assertEqual(self.failing(rep), [("genomic.columns", "INFO_COLUMN_LISTING")])
+            self.assertIn("missing 1: Variant_class", self.rows(rep, "genomic.columns")[0]["detail"])
+            self.write_expect(info_columns=["Gene_with_variant"])
+            rep = self.run_release(hpds)
+        self.assertIn("unexpected 1: Variant_severity", self.rows(rep, "genomic.columns")[0]["detail"])
+
+    # genomic.presence
+    def test_presence_zero_fails_and_the_groups_are_not_asked(self):
+        with serve(variant(FakeRelease, variants=[])) as hpds:
+            rep = self.run_release(hpds)
+        self.assertIn(("genomic.presence", "3 gene(s) of the presence panel"), self.failing(rep))
+        self.assertEqual(self.gate(rep, "genomic.groups"), {qa.SKIP})
+
+    def test_the_presence_filter_is_the_union_of_the_panel_genes_in_one_bounded_filter(self):
+        seen = []
+        with serve(variant(FakeRelease, seen=seen)) as hpds:
+            self.run_release(hpds)
+        filters = [b["query"]["genomicFilters"] for _p, _h, b in seen if b["query"].get("genomicFilters")]
+        self.assertIn([{"key": "Gene_with_variant", "values": ["GENE1", "GENE2", "GENE3"]}], filters)
+
+    # genomic.groups
+    def test_groups_fail_only_when_nothing_is_visible_and_the_index_is_large_enough(self):
+        groups = {"phs000000.c1": {1, 2, 3}, "phs000000.c2": set(), "phs999999.c1": {3, 5, 6}}
+        with serve(variant(FakeRelease, groups=groups)) as hpds:
+            rep = self.run_release(hpds, extra=["--genomic-min-group", "2"])
+            self.assertEqual(self.failing(rep), [("genomic.groups", "phs000000.c2")])
+            rep = self.run_release(hpds, extra=["--genomic-min-group", "3"])
+        row = next(r for r in self.rows(rep, "genomic.groups") if r["case"] == "phs000000.c2")
+        self.assertEqual(self.failing(rep), [])
+        self.assertEqual((row["status"], row["got"]), (qa.PASS, 0))
+        self.assertIn("not failed", row["detail"])
+
+    def test_the_default_minimum_is_fifty(self):
+        self.assertEqual(qa.parse(["--hpds", "h", "--store", "s"]).genomic_min_group, 50)
+        groups = {"phs000000.c1": {1, 2, 3}, "phs000000.c2": set(), "phs999999.c1": {3, 5, 6}}
+        with serve(variant(FakeRelease, groups=groups)) as hpds:
+            rep = self.run_release(hpds)
+        self.assertEqual(self.failing(rep), [])
+
+    def test_a_group_that_is_not_a_consents_value_is_a_skip_with_the_reason(self):
+        groups = {"phs000000.c1": {1, 2, 3}, "phs999999.c1": {3, 5, 6}}
+        with serve(variant(FakeRelease, groups=groups)) as hpds:
+            rep = self.run_release(hpds, extra=["--genomic-min-group", "1"])
+        row = next(r for r in self.rows(rep, "genomic.groups") if r["case"] == "phs000000.c2")
+        self.assertEqual(row["status"], qa.SKIP)
+        self.assertIn("is not a value of", row["detail"])
+        self.assertEqual(self.failing(rep), [])
+
+    def test_visible_above_the_index_is_a_finding_with_its_count_and_a_shortfall_is_information(self):
+        groups = {"phs000000.c1": {1, 2, 3}, "phs000000.c2": {3, 4}, "phs999999.c1": {3, 5, 6}}
+        expect = {g: dict(e) for g, e in GROUP_EXPECT.items()}
+        expect["phs000000.c1"]["index_patients"] = 2
+        expect["phs999999.c1"]["index_patients"] = 5
+        expect["phs999999.c1"]["left_out_samples"] = 1
+        self.write_expect(groups=expect)
+        with serve(variant(FakeRelease, groups=groups)) as hpds:
+            rep = self.run_release(hpds)
+        rows = {r["case"]: r for r in self.rows(rep, "genomic.groups")}
+        self.assertEqual(self.failing(rep), [])
+        self.assertIn("finding: 3 patients visible, 1 more than the 2", rows["phs000000.c1"]["detail"])
+        self.assertIn("info: 1 patients of the index are not visible (index 5 - left out 1 - visible 3)", rows["phs999999.c1"]["detail"])
+
+    def test_the_groups_are_asked_with_every_study_partition_and_the_global_one(self):
+        seen = []
+        with serve(variant(FakeRelease, seen=seen)) as hpds:
+            self.run_release(hpds)
+        asked = [b["query"] for _p, _h, b in seen if b["query"]["expectedResultType"] == "CATEGORICAL_CROSS_COUNT"]
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(sorted(c["value"] for c in asked[0]["userConsents"]), ["global", "phs000000.c1", "phs000000.c2", "phs999999.c1"])
+        self.assertEqual(asked[0]["phenotypicClause"]["conceptPath"], "\\_consents\\")
+
+    # genomic.open
+    def test_open_a_count_for_a_genomic_filter_fails_an_error_passes(self):
+        with serve(variant(FakeRelease)) as hpds:
+            with serve(FakeOpenGenomic) as opn:
+                self.assertEqual(self.gate(self.run_release(hpds, opn), "genomic.open"), {qa.PASS})
+            with serve(variant(FakeOpenGenomic, answer_with=(200, "42"))) as opn:
+                rep = self.run_release(hpds, opn)
+            self.assertEqual(self.gate(rep, "genomic.open"), {qa.FAIL})
+            self.assertEqual(self.gate(self.run_release(hpds), "genomic.open"), {qa.SKIP})
+
+    # time budgets
+    def test_a_gating_query_over_its_budget_is_inconclusive_and_a_non_gating_one_is_a_skip(self):
+        with serve(variant(FakeRelease, delay=0.4)) as hpds:
+            rep = self.run_release(hpds, extra=["--genomic-budget", "0.15", "--genomic-grain-budget", "0.15"])
+        self.assertEqual(self.gate(rep, "genomic.presence"), {qa.INCONCLUSIVE})
+        self.assertEqual(self.gate(rep, "genomic.groups"), {qa.INCONCLUSIVE})
+        self.assertEqual(rep.exit_code(), 2)
+        for check in ("genomic.chromosome", "genomic.annotation"):
+            self.assertTrue(self.gate(rep, check) <= {qa.SKIP, qa.PASS}, check)
+        self.assertIn("over its time budget", self.rows(rep, "genomic.presence")[0]["detail"])
+
+    def test_after_three_queries_over_budget_the_rest_of_a_scan_is_not_asked(self):
+        class Slow:
+            calls = 0
+
+            def query(self, *a, **kw):
+                self.calls += 1
+                return None, "timed out"
+
+        hpds = Slow()
+        scan = qa.Scan(hpds, ["x"], 1.0)
+        results = [scan.counts([{"key": "Gene_with_variant", "values": ["G"]}]) for _ in range(5)]
+        self.assertEqual(hpds.calls, 3)  # the patients query of each of the first three; the variants of those were not asked either
+        self.assertEqual([r["status"] for r in results], [qa.SKIP] * 5)
+        self.assertIn("variants: not asked", results[0]["note"])
+        self.assertIn("not asked: 3 earlier queries ran over", results[3]["note"])
+
+    def test_every_genomic_row_that_asked_the_service_records_its_time(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+        for check in ("genomic.columns", "genomic.presence", "genomic.groups", "genomic.chromosome"):
+            self.assertTrue(all("seconds" in r for r in self.rows(rep, check)), check)
+
+    # non-gating
+    def test_a_variant_count_error_is_a_skip_named_service_error_and_never_inconclusive(self):
+        with serve(variant(FakeRelease, variant_status=500)) as hpds:
+            rep = self.run_release(hpds)
+        rows = self.rows(rep, "genomic.chromosome")
+        self.assertEqual({r["status"] for r in rows}, {qa.SKIP})
+        self.assertIn("service error (HTTP 500)", rows[0]["detail"])
+        self.assertEqual(rep.exit_code(), 0)
+        self.assertFalse([r for r in rep.results if r["check"].startswith("genomic.") and r["status"] == qa.INCONCLUSIVE])
+
+    def test_the_full_scan_is_asked_for_only_with_its_flag(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+            self.assertFalse(self.rows(rep, "genomic.fullscan"))
+            rep = self.run_release(hpds, extra=["--genomic-full-scan"])
+        rows = {r["case"]: r for r in self.rows(rep, "genomic.fullscan")}
+        self.assertEqual({r["status"] for r in rows.values()}, {qa.PASS})
+        self.assertIn("Variant_severity=HIGH", rows)
+        self.assertIn("panel gene GENE2", rows)
+        self.assertIn("any annotated variant", rows)
+
+    # the release row and the interface
+    def test_the_orphans_are_reported_from_the_fixtures_manifest_and_unknown_for_a_real_release(self):
+        self.write_manifest(orphans=1)
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+            row = self.rows(rep, "genomic.release")[0]
+            self.assertEqual((row["status"], row["got"], row["case"]), (qa.PASS, 1, genomic.CASE_NOT_IN_PHENO))
+            rep = self.run_release(hpds, manifest=False)
+        self.assertEqual(self.rows(rep, "genomic.release")[0]["status"], qa.SKIP)
+
+    def test_an_unusable_expect_file_is_inconclusive_not_a_crash(self):
+        with open(self.expect, "w") as f:
+            f.write('{"version": 2}')
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds)
+        self.assertEqual(self.gate(rep, "genomic.expect"), {qa.INCONCLUSIVE})
+        self.assertEqual(rep.exit_code(), 2)
+
+    def test_the_options_belong_together(self):
+        for argv in (["--genomic-expect", "e"], ["--genomic-dir", "d", "--genomic-full-scan"], ["--genomic-dir", "d", "--genomic-panel-presence", "p"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                qa.parse(["--hpds", "h", "--store", "s", *argv])
+        args = qa.parse(["--hpds", "h", "--store", "s", "--genomic-dir", "d", "--genomic-expect", "e", "--genomic-full-scan"])
+        self.assertTrue(args.genomic_full_scan)
+
+    def test_no_row_and_no_csv_names_a_patient(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_release(hpds, extra=["--genomic-full-scan"])
+        self.written(rep)
+        text = json.dumps(rep.results)
+        for name in os.listdir(os.path.join(self.tmp.name, "report")):
+            with open(os.path.join(self.tmp.name, "report", name)) as f:
+                text += f.read()
+        self.assertNotIn("het", json.dumps(rep.grains))
+        self.assertNotRegex(text, r"\b1006\b")
+
+
+class OutcomeTest(unittest.TestCase):
+    """The outcome rules of one genomic query."""
+
+    def ans(self, code=200, text="5", seconds=1.0, budget=10.0):
+        return qa.Answer(code, text, seconds, budget)
+
+    def test_gating_over_budget_is_inconclusive_on_purpose(self):
+        self.assertEqual(qa.outcome(True, self.ans(seconds=11), 5)[0], qa.INCONCLUSIVE)
+        self.assertEqual(qa.outcome(True, self.ans(code=None, text="timed out", seconds=2), None)[0], qa.INCONCLUSIVE)
+        self.assertIn("not a verdict", qa.outcome(True, self.ans(seconds=11), 5)[1])
+
+    def test_non_gating_is_never_inconclusive_and_never_fails(self):
+        for ans, value in ((self.ans(seconds=11), 5), (self.ans(code=None, text="timed out"), None), (self.ans(code=500, text=""), None), (self.ans(), None), (self.ans(), 5)):
+            for ok in (True, False):
+                self.assertIn(qa.outcome(False, ans, value, ok)[0], (qa.PASS, qa.SKIP))
+
+    def test_non_gating_over_budget_and_service_error_are_skips_with_the_reason(self):
+        self.assertEqual(qa.outcome(False, self.ans(seconds=11), 5)[0], qa.SKIP)
+        self.assertIn("over its time budget", qa.outcome(False, self.ans(seconds=11), 5)[1])
+        self.assertEqual(qa.outcome(False, self.ans(code=500, text=""), None), (qa.SKIP, "service error (HTTP 500)"))
+
+    def test_gating_wrong_answers_fail_and_right_ones_pass(self):
+        self.assertEqual(qa.outcome(True, self.ans(), 5)[0], qa.PASS)
+        self.assertEqual(qa.outcome(True, self.ans(), 5, ok=False)[0], qa.FAIL)
+        self.assertEqual(qa.outcome(True, self.ans(code=500, text=""), None)[0], qa.FAIL)
+
+    def test_answers_parse_counts_and_variant_counts(self):
+        self.assertEqual(self.ans(text=" 7\n").count(), 7)
+        self.assertIsNone(self.ans(text="x").count())
+        self.assertEqual(qa.variant_count(self.ans(text='{"count": 4}')), 4)
+        self.assertEqual(qa.variant_count(self.ans(text='{"count": "0"}')), 0)
+        self.assertIsNone(qa.variant_count(self.ans(code=500, text='{"count": 4}')))
+
+    def test_panels_are_read_with_or_without_a_header(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a.tsv"), os.path.join(d, "b.tsv")
+            with open(a, "w") as f:
+                f.write("# comment\ngene\tnote\nTTN\tx\n\nAPC\n")
+            with open(b, "w") as f:
+                f.write("chromosome\tgene\nX\tDMD\nchr2\tTTN\n10\tPTEN\n")
+            self.assertEqual(qa.read_presence_panel(a), ["APC", "TTN"])
+            self.assertEqual(qa.read_chromosome_panel(b), [("2", "TTN"), ("10", "PTEN"), ("X", "DMD")])
+
+    def test_the_shipped_panels_have_a_gene_per_chromosome(self):
+        presence = qa.read_presence_panel(os.path.join(STACK, "fixtures", "genomic-panel-presence.tsv"))
+        panel = qa.read_chromosome_panel(os.path.join(STACK, "fixtures", "genomic-panel-chromosomes.tsv"))
+        self.assertIn("TTN", presence)
+        self.assertEqual([c for c, _ in panel], [str(i) for i in range(1, 23)] + ["X"])
+
+
+def genomic_log(text):
+    return qa.log_counts(text)
+
+
+class ReleaseWiringTest(WiringBase):
+    def test_dir_mode_serves_an_existing_folder_read_write(self):
+        out = self.dry("qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", "GENOMIC=dir", "GENOMIC_DIR=/data/g", "GENOMIC_EXPECT=/data/e.json", "GENOMIC_FULL_SCAN=1",
+                       "GENOMIC_MIN_GROUP=20")
+        self.assertIn('--genomic-dir "/data/g"', out)
+        self.assertIn('--genomic-expect "/data/e.json"', out)
+        self.assertRegex(out, r'--genomic-panel-presence "[^"]*/fixtures/genomic-panel-presence.tsv"')
+        self.assertRegex(out, r'--genomic-panel-chromosomes "[^"]*/fixtures/genomic-panel-chromosomes.tsv"')
+        self.assertIn("--genomic-full-scan", out)
+        self.assertIn('--genomic-min-group "20"', out)
+        self.assertNotIn("--genomic-manifest", out)
+        prep = self.dry("_genomic-prepare", "DATASET=dir", "GENOMIC=dir", "GENOMIC_DIR=/data/g")
+        self.assertIn('genomic.py check "/data/g"', prep)
+        self.assertNotIn("genomic.py build", prep)
+        env = subprocess.run(["make", "-C", self.stack, "--no-print-directory", "-pn", "help", "DATASET=dir", "GENOMIC=dir", "GENOMIC_DIR=/data/g"], capture_output=True, text=True, check=False).stdout
+        self.assertRegex(env, r"(?m)^GENOMIC_ROOT := /data/g$")
+        self.assertRegex(env, r"(?m)^GENOMIC_ACCESS := rw$")
+
+    def test_dir_mode_needs_the_folder_and_qa_needs_the_expectations(self):
+        out = self.dry("help", "DATASET=dir", "GENOMIC=dir", ok=False)
+        self.assertIn("GENOMIC_DIR", out)
+        r = subprocess.run(["make", "-C", self.stack, "--no-print-directory", "qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", "GENOMIC=dir", "GENOMIC_DIR=/data/g"], capture_output=True, text=True, check=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("GENOMIC_EXPECT", r.stderr)
+
+    def test_the_default_dataset_dir_mode_is_still_the_fixture(self):
+        out = self.dry("qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k")
+        self.assertRegex(out, r'--genomic-manifest "[^"]*/work/genomic/fixture/genomic.json"')
+        self.assertNotIn("--genomic-expect", out)
+
+    def test_the_release_fixture_is_built_with_batches_a_shared_patient_and_an_orphan(self):
+        out = self.dry("_genomic-prepare", "DATASET=dir", "GENOMIC=release", "GENOMIC_SPLIT_DIR=/split")
+        self.assertIn("--folder-prefix batch --orphans 1 --twice 1", out)
+        self.assertNotIn("--drop-group", out)
+        gap = self.dry("_genomic-prepare", "DATASET=dir", "GENOMIC=release-gap", "GENOMIC_SPLIT_DIR=/split")
+        self.assertIn("--drop-group auto", gap)
+        q = self.dry("qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", "GENOMIC=release")
+        self.assertRegex(q, r'--genomic-expect "[^"]*/work/genomic/release/genomic-expected.json"')
+        self.assertRegex(q, r'--genomic-panel-presence "[^"]*/work/genomic/release/genomic-panel-presence.tsv"')
+        self.assertIn('--genomic-min-group "1"', q)
+
+    def test_the_genomic_scenario_target_runs_release_and_release_gap(self):
+        with open(os.path.join(STACK, "Makefile")) as f:  # the recipe runs make recursively, so a dry run would run it
+            text = f.read()
+        recipe = text[text.index("\nqa-genomic:\n"):]
+        recipe = recipe[: recipe.index("\n\n")]
+        self.assertIn("for s in release release-gap; do", recipe)
+        self.assertIn('genomic.py expect $$s "$(WORK)/report/qa-$$s/qa.json"', recipe)
+        self.assertIn("OPEN=0", recipe)
 
 
 if __name__ == "__main__":
