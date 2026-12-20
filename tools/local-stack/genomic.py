@@ -2,11 +2,11 @@
 """The genomic side of the authorized HPDS: a small fixture built from the public 1000 Genomes test VCFs, laid out like the BDC host, and a
 check of the mounted directory. Standard library only.
 
-  genomic.py build fixture --out DIR --loader-jar JAR [--split-dir DIR] [--groups N] [--orphans N]
+  genomic.py build fixture --out DIR --loader-jar JAR [--split-dir DIR] [--groups N] [--orphans N] [--folder-prefix P] [--twice N] [--drop-group G]
   genomic.py build empty   --out DIR
   genomic.py check DIR                 exit 0 when DIR can be served by the BDC genomic settings, else 1 with the reason
   genomic.py clear-all                 remove everything under work/genomic (HPDS writes into it as root: a container does it when the host cannot)
-  genomic.py expect SCENARIO REPORT LOG   exit 0 when the qa report of scenario off|fixture|empty came out as that scenario expects, else 1 with why
+  genomic.py expect SCENARIO REPORT LOG   exit 0 when the qa report of scenario off|fixture|empty|release|release-gap came out as that scenario expects, else 1 with why
 
 The BDC authorized HPDS (profile bdc-auth-dev) runs hpds.genomicProcessor.impl=localPatientDistributed over HPDS_GENOMIC_DATA_DIRECTORY
 (/opt/local/hpds/all/). GenomicProcessorConfig lists the first-level directories of it (one per study group, at most 10) and the second-level
@@ -17,7 +17,13 @@ Fixture, under DIR:
   all/<group>/<chromosome>/   what SplitChromosomeVcfLoader writes for one study group; this is what is mounted at /opt/local/hpds/all
   vcfIndex-<group>.tsv        the loader's input index (public VCF paths, sample ids, patient ids)
   genomic.json                the expected answers, computed here from the VCFs and not from the loader's output (see below)
+  genomic-expected.json       the same fixture in the shape qa.py reads for a real release (--genomic-expect, version 1): counts only
+  genomic-panel-presence.tsv, genomic-panel-chromosomes.tsv   the gene panels of the fixture's synthetic genes (qa.py --genomic-panel-*)
   loader.jar                  names the loader jar that built it (the provenance of the run)
+
+A folder under all/ is what HPDS calls a partition (at most 10): a release's batchN. It holds several consent groups (the partitions of the
+phenotype data), all loaded from one union index of the batch, so a patient who is in two groups of a batch is one patient of it. With --twice N the
+N best carriers that consent in two batches are also loaded into the second one (HPDS then logs one duplicate patient per patient).
 
 Patients: the samples of the VCFs are mapped to patient ids that exist in the phenotype data (--split-dir: a directory of
 <partition>-allConcepts.csv, read row by row for the patient of every row HPDS would load, nothing else is kept), spread over the partitions so
@@ -97,6 +103,19 @@ def read_vcf(path):
     return samples, records
 
 
+def info_ids(path):
+    """The ids of the ##INFO header lines of a VCF: the info columns the loader makes an info store of (NewVCFLoader.readHeaders, annotated VCFs)."""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.startswith("##"):
+                break
+            m = re.match(r"##INFO=<ID=([^,>]+)", line)
+            if m:
+                out.append(m.group(1))
+    return out
+
+
 def spec_of(rec):
     """The variant spec as the loader writes it: chrom,pos,ref,alt,gene,consequence."""
     return ",".join([rec["chrom"], rec["pos"], rec["ref"], rec["alt"], rec["info"].get("Gene_with_variant", "NULL"),
@@ -107,7 +126,8 @@ def read_all(vcf_dir=VCF_DIR):
     out = []
     for name, chrom in VCFS:
         samples, records = read_vcf(os.path.join(vcf_dir, name))
-        out.append({"file": os.path.join(vcf_dir, name), "chromosome": chrom, "samples": samples, "records": records})
+        out.append({"file": os.path.join(vcf_dir, name), "chromosome": chrom, "samples": samples, "records": records,
+                    "info_ids": info_ids(os.path.join(vcf_dir, name))})
     return out
 
 
@@ -173,16 +193,19 @@ def study_of(partition):
     return partition.split(".")[0]
 
 
-def assign(ranked, members, orphans, n_groups):
+def assign(ranked, members, orphans, n_groups, twice=0):
     """[(sample, patient id, group index)] and the groups' patient lists. The ranked samples are dealt out over the partitions in turn
     (and over the orphans as one more bucket), so the best carriers do not all land in one partition. A patient is in one group: groups are
-    made of whole studies (sorted, dealt out in turn); orphans are in the last group."""
+    made of whole studies (sorted, dealt out in turn); orphans are in the last group. `twice` patients (the best carriers first) are also in a
+    second group: those whose partitions lie in several groups are put into each of them, else into the next group (a patient in two groups
+    is one patient of the release, counted once, and the one HPDS logs as a duplicate)."""
     studies = sorted({study_of(p) for p in members})
     group_of_study = {s: i % n_groups for i, s in enumerate(studies)}
     buckets = [(p, list(ids)) for p, ids in sorted(members.items())]
     taken = set()
     top = max([i for ids in members.values() for i in ids] or [FIRST_ID])
     orphan_ids = [top + 1000 + i for i in range(orphans)]
+    orphan_set = set(orphan_ids)  # the list is popped while dealing
     buckets.append((None, orphan_ids))
     plan, k = [], 0
     while k < len(ranked):
@@ -200,6 +223,17 @@ def assign(ranked, members, orphans, n_groups):
             progressed = True
         if not progressed:
             break
+    if twice and n_groups > 1:
+        groups_of = {}
+        for p, ids in members.items():
+            for pid in ids:
+                groups_of.setdefault(pid, set()).add(group_of_study[study_of(p)])
+        real = [(s, pid, sorted(groups_of.get(pid, set()) - {g})) for s, pid, g in plan]  # best carriers first: the plan is in rank order
+        chosen = [(s, pid, o[0]) for s, pid, o in real if o][:twice]
+        if len(chosen) < twice:  # no more patients who consent in two groups: the next patients go into the next group
+            again = {pid for _, pid, _ in chosen}
+            chosen += [(s, pid, (g + 1) % n_groups) for s, pid, g in plan if pid not in again and pid not in orphan_set][: twice - len(chosen)]
+        plan = plan + chosen
     return plan
 
 
@@ -289,29 +323,135 @@ def run_loader(jar, index, storage, merged):
         raise SystemExit(f"SplitChromosomeVcfLoader failed (exit {r.returncode}) for {index}; log: {log}")
 
 
-def build_fixture(out, loader_jar, split_dir=None, groups=2, orphans=3, vcf_dir=VCF_DIR):
+def chromosome_name(folder):
+    """The chromosome a folder or contig is named after, without the `chr` prefix: chr20 and 20 are chromosome 20."""
+    return folder[3:] if folder.lower().startswith("chr") else folder
+
+
+def natural(names):
+    """Chromosome names in their natural order: 1 .. 22, then X, Y, M, anything else by name."""
+    return sorted(names, key=lambda n: (0, int(n), "") if n.isdigit() else (1, 0, n))
+
+
+def folder_of_partitions(members, folders, n_groups):
+    """partition -> the folder of its study (studies are dealt out over the folders in turn, as assign does)."""
+    studies = sorted({study_of(p) for p in members})
+    return {p: folders[studies.index(study_of(p)) % n_groups] for p in members}
+
+
+def visible_estimate(members, variants, plan, genes=None):
+    """partition -> how many of its patients carry a variant in one of `genes` (default: any gene) and are in the plan: the count HPDS gives for the
+    presence filter on the consent group, bounded by the phenotype patients."""
+    carriers = set()
+    for v in variants:
+        if genes is None or v["info"].get("Gene_with_variant") in genes:
+            carriers |= carriers_of(v)
+    loaded = {pid for _, pid, _ in plan}
+    return {p: len(set(ids) & carriers & loaded) for p, ids in members.items()}
+
+
+def panels_of(variants):
+    """(presence genes, {chromosome: gene}): the synthetic genes of the fixture's variants; the gene with most variants stands for its chromosome."""
+    count = {}
+    for v in variants:
+        gene = v["info"].get("Gene_with_variant")
+        if gene:
+            count.setdefault(chromosome_name(v["chromosome"]), {}).setdefault(gene, 0)
+            count[chromosome_name(v["chromosome"])][gene] += 1
+    genes = sorted({g for c in count.values() for g in c})
+    return genes, {c: sorted(count[c], key=lambda g: (-count[c][g], g))[0] for c in natural(count)}
+
+
+def write_panels(out, variants):
+    genes, per_chromosome = panels_of(variants)
+    with open(os.path.join(out, "genomic-panel-presence.tsv"), "w", encoding="utf-8") as f:
+        f.write("gene\tnote\n")
+        f.writelines(f"{g}\tsynthetic gene of the fixture\n" for g in genes)
+    with open(os.path.join(out, "genomic-panel-chromosomes.tsv"), "w", encoding="utf-8") as f:
+        f.write("chromosome\tgene\tnote\n")
+        f.writelines(f"{c}\t{g}\tsynthetic gene of the fixture\n" for c, g in per_chromosome.items())
+
+
+def expected_release(release, vcfs, claimed, plan, folders, members, folder_of):
+    """genomic-expected.json, version 1 (counts only), of the fixture. `claimed` is the plan the groups' indexes were written for, `plan` what was
+    loaded (they differ when a group's genomic data was removed): the batches' patients and the sums are those of the loaded store, a group's
+    index is what its index file claims. A batch is a folder under all/; the groups of a batch share its one union index."""
+    claimed_in, loaded_in = {}, {}
+    for _, pid, g in claimed:
+        claimed_in.setdefault(folders[g], set()).add(pid)
+    for _, pid, g in plan:
+        loaded_in.setdefault(folders[g], set()).add(pid)
+    in_groups = {f: sorted(p for p in members if folder_of[p] == f and set(members[p]) & claimed_in.get(f, set())) for f in loaded_in}
+    batches = {f: {"groups": in_groups.get(f, []), "patients": len(ids), "objects": None, "bytes": None} for f, ids in sorted(loaded_in.items())}
+    groups = {}
+    for p in sorted(members):
+        n = len(set(members[p]) & claimed_in.get(folder_of[p], set()))
+        if n:
+            groups[p] = {"batch": folder_of[p], "index_samples": n, "index_patients": n, "left_out_samples": 0}
+    seen = {}
+    for ids in loaded_in.values():
+        for pid in ids:
+            seen[pid] = seen.get(pid, 0) + 1
+    columns = sorted({c for v in vcfs for c in v["info_ids"]})
+    return {
+        "version": 1, "release": release, "chromosomes": natural({chromosome_name(v["chromosome"]) for v in vcfs}), "info_columns": columns,
+        "batches": batches, "groups": groups,
+        "cross_partition_patients_index": sum(n - 1 for n in seen.values()), "patients_sum": sum(seen.values()),
+        "definitions": {
+            "batch": "a folder under the genomic root (HPDS partition); its consent groups share one union index",
+            "index_patients": "patients the group's index lists, from the fixture's phenotype partitions",
+            "cross_partition_patients_index": "over the patients, the batches holding them minus one: what HPDS logs as duplicate patients",
+            "patients_sum": "patients of the batches added up: the genomic patients HPDS loads plus the duplicates it logs",
+        },
+    }
+
+
+def choose_drop(want, members, claimed, variants):
+    """The partition whose genomic data is removed: `want` (a partition name), or with "auto" the first partition for which the others all keep a
+    patient with a variant. Returns (partition, the plan without every patient of it)."""
+    names = sorted(members) if want == "auto" else [want]
+    for p in names:
+        if p not in members:
+            raise SystemExit(f"--drop-group {p}: not a partition of the phenotype data")
+        gone = set(members[p])
+        rest = [e for e in claimed if e[1] not in gone]
+        claimed_ids = {pid for _, pid, _ in claimed}
+        left = visible_estimate({q: ids for q, ids in members.items() if q != p and set(ids) & claimed_ids}, variants, rest)
+        if len(rest) < len(claimed) and all(n > 0 for n in left.values()):
+            return p, rest
+    raise SystemExit("no group can be removed and leave every other group with a patient that has a variant")
+
+
+def build_fixture(out, loader_jar, split_dir=None, groups=2, orphans=3, vcf_dir=VCF_DIR, prefix="group", twice=0, drop=None):
     if not os.path.isfile(loader_jar):
         raise SystemExit(f"no SplitChromosomeVcfLoader jar at {loader_jar}: run make _prepare SVC=loader")
+    if drop and not split_dir:
+        raise SystemExit("--drop-group needs --split-dir: a group is a partition of the phenotype data")
     vcfs = read_all(vcf_dir)
     ranked = rank_samples(vcfs)
     members = members_from_split(split_dir) if split_dir else {}
     if split_dir and not members:
         raise SystemExit(f"no patients found in {split_dir}: it must hold <partition>-allConcepts.csv files")
     if members:
-        plan = assign(ranked, members, orphans, groups)
+        plan = assign(ranked, members, orphans, groups, twice)
     else:
         ids = [FIRST_ID + i for i in range(min(len(ranked), 16))]
         plan = [(s, pid, i % groups) for i, (s, pid) in enumerate(zip(ranked, ids))]
+        plan += [(s, pid, (g + 1) % groups) for s, pid, g in plan[:twice] if groups > 1]
     if not plan:
         raise SystemExit("no sample could be mapped to a patient")
     n_groups = max(g for _, _, g in plan) + 1
     if n_groups > MAX_GROUPS:
         raise SystemExit(f"{n_groups} study groups: HPDS takes at most {MAX_GROUPS}")
+    folders = [f"{prefix}{g + 1}" for g in range(max(n_groups, groups))]
+    claimed, dropped = plan, None
+    if drop:
+        dropped, plan = choose_drop(drop, members, claimed, expected(vcfs, claimed))
     clear(out)
     os.makedirs(out)
     all_dir = os.path.join(out, "all")
     os.makedirs(all_dir)
-    group_names = [f"group{g + 1}" for g in range(n_groups)]
+    group_names = folders
     for g, name in enumerate(group_names):
         if not any(gg == g for _, _, gg in plan):
             continue
@@ -319,26 +459,36 @@ def build_fixture(out, loader_jar, split_dir=None, groups=2, orphans=3, vcf_dir=
         write_index(index, vcfs, plan, g)
         run_loader(loader_jar, index, os.path.join(all_dir, name), os.path.join(out, "merged", name))
     variants = expected(vcfs, plan)
-    member_ids, concepts = None, None
+    member_ids, concepts, orphan_count = None, None, None
+    fixture_patients = {pid for _, pid, _ in plan}
     if members:
-        fixture_patients = {pid for _, pid, _ in plan}
         member_ids = {p: sorted(set(ids) & fixture_patients) for p, ids in members.items()}
         concepts = concepts_from_split(split_dir, fixture_patients)
+        orphan_count = len(fixture_patients - set().union(*member_ids.values()))
+        reachable = visible_estimate(members, variants, plan)
+        silent = [p for p, n in reachable.items() if n == 0 and p != dropped and set(members[p]) & {pid for _, pid, _ in claimed}]
+        if silent and (twice or drop or prefix != "group"):  # only the release-shaped builds need every group to be seen by a presence filter
+            raise SystemExit(f"{len(silent)} group(s) of the fixture have no patient with a variant, so a presence filter could not see them: {', '.join(silent[:3])}")
     manifest = {
-        "groups": {name: sum(1 for _, _, g in plan if g == i) for i, name in enumerate(group_names) if any(g == i for _, _, g in plan)},
+        "groups": {name: len({pid for _, pid, gg in plan if gg == i}) for i, name in enumerate(group_names) if any(gg == i for _, _, gg in plan)},
         "chromosomes": sorted({v["chromosome"] for v in variants}),
-        "patients": len(plan), "members": member_ids, "concepts": concepts, "variants": variants,
+        "patients": len(fixture_patients), "orphans": orphan_count, "members": member_ids, "concepts": concepts, "variants": variants,
         "loader_jar": os.path.abspath(loader_jar),
     }
     with open(os.path.join(out, "genomic.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
         f.write("\n")
+    folder_of = folder_of_partitions(members, folders, groups) if members else {}
+    with open(os.path.join(out, "genomic-expected.json"), "w", encoding="utf-8") as f:
+        json.dump(expected_release(os.path.basename(os.path.normpath(out)), vcfs, claimed, plan, folders, members, folder_of), f, indent=1, sort_keys=True)
+        f.write("\n")
+    write_panels(out, variants)
     with open(os.path.join(out, "loader.jar"), "w", encoding="utf-8") as f:
         f.write(os.path.abspath(loader_jar) + "\n")
-    problem = check_discriminates(manifest)
+    problem = None if drop else check_discriminates(manifest)  # the consent scoping rows are not asked of a release-shaped fixture
     if problem:
         raise SystemExit("the fixture would not tell the consent scoping apart: " + problem)
-    say(f"genomic fixture: {len(plan)} patients in {len(manifest['groups'])} study groups, {len(manifest['chromosomes'])} chromosomes, "
+    say(f"genomic fixture: {len(fixture_patients)} patients in {len(manifest['groups'])} study groups, {len(manifest['chromosomes'])} chromosomes, "
         f"{len(variants)} variants ({os.path.relpath(out, HERE)})")
 
 
@@ -412,6 +562,14 @@ def problems(path):
     return out
 
 
+def warnings(path):
+    """Sentences about a genomic directory that can be served but may not work as wanted (empty: none). HPDS runs as root in its container and writes
+    cache files into the chromosome folders; the user of this process may differ from it, so this is a warning: a load that cannot write shows in the log."""
+    if path and os.path.isdir(path) and not os.access(path, os.W_OK):
+        return [f"{path} is not writable by this user: HPDS writes its cache files into the chromosome folders (it runs as root in the container)"]
+    return []
+
+
 def summary(path):
     """(study groups, chromosome folders) of a directory, for the scenario label."""
     if not path or not os.path.isdir(path):
@@ -420,10 +578,34 @@ def summary(path):
     return len(groups), sum(len(subdirs(os.path.join(path, g))) for g in groups)
 
 
-def expect(scenario, report, log):
+CASE_LOADED = "patients loaded + duplicates = patients_sum"
+CASE_DUPLICATES = "duplicates <= cross_partition_patients_index"
+CASE_NOT_IN_PHENO = "genomic patients not in the phenotype data"
+
+
+def expect_release(data, line, code, label, scenario, orphans, duplicates):
+    """(ok, why) for the release scenarios. release: PASS, every genomic gate answered and none failed, the patient in two batches counted once (HPDS
+    logged `duplicates` duplicates) and the orphans reported as not in the phenotype data. release-gap: the groups check FAILs for the group whose
+    genomic data was removed, and nothing else FAILs."""
+    rows = data.get("results", [])
+    failed = sorted({r["check"] for r in rows if r.get("status") == "FAIL"})
+    gates = ("genomic.load", "genomic.columns", "genomic.presence", "genomic.groups")
+    if scenario == "release-gap":
+        ok = code == 1 and line.startswith(f"QA FAIL [{label}]") and failed == ["genomic.groups"]
+        return ok, "" if ok else f"exit {code}, result line {line!r}, FAIL in {failed}; wanted exit 1, QA FAIL [{label}] and a FAIL in genomic.groups only"
+    answered = {c for c in gates if any(r["check"] == c and r.get("status") == "PASS" for r in rows)}
+    got = {r["case"]: r.get("got") for r in rows if r["check"] in ("genomic.load", "genomic.release")}
+    ok = (code == 0 and line.startswith(f"QA PASS [{label}]") and answered == set(gates) and got.get(CASE_DUPLICATES) == duplicates
+          and got.get(CASE_NOT_IN_PHENO) == orphans)
+    return ok, "" if ok else (f"exit {code}, result line {line!r}, gates answered {sorted(answered)}, duplicates {got.get(CASE_DUPLICATES)}, "
+                              f"not in the phenotype data {got.get(CASE_NOT_IN_PHENO)}; wanted exit 0, QA PASS [{label}], all four gates PASS, "
+                              f"{duplicates} duplicate(s) and {orphans} patient(s) not in the phenotype data")
+
+
+def expect(scenario, report, log, orphans=1, duplicates=1):
     """(ok, why): did the qa run of `scenario` end the way that scenario must? off and fixture: exit 0 and a PASS line naming the scenario. empty:
     exit 1, a FAIL line naming the scenario, and a FAIL row of the pre-flight or of the startup that names the missing dataset folders; an
-    inconclusive run, a crash or a FAIL for another reason is not it."""
+    inconclusive run, a crash or a FAIL for another reason is not it. release and release-gap: see expect_release."""
     try:
         with open(report, encoding="utf-8") as f:
             data = json.load(f)
@@ -434,6 +616,8 @@ def expect(scenario, report, log):
     line = lines[-1] if lines else ""
     code = data.get("summary", {}).get("exit")
     label = "phenotype only" if scenario == "off" else "phenotype + genomic"
+    if scenario in ("release", "release-gap"):
+        return expect_release(data, line, code, label, scenario, orphans, duplicates)
     if scenario != "empty":
         ok = code == 0 and line.startswith(f"QA PASS [{label}]")
         return ok, "" if ok else f"exit {code}, result line {line!r}; wanted exit 0 and QA PASS [{label}]"
@@ -461,6 +645,10 @@ def main(argv):
     b.add_argument("--split-dir")
     b.add_argument("--groups", type=int, default=2)
     b.add_argument("--orphans", type=int, default=3)
+    b.add_argument("--folder-prefix", default="group", help="the folders under all/ are named <prefix>1, <prefix>2 ... (a release's are batch1 ...)")
+    b.add_argument("--twice", type=int, default=0, help="patients (best carriers first) that are loaded into two of the folders")
+    b.add_argument("--drop-group", help="a partition of the phenotype data (or `auto`) whose patients are left out of the genomic store while the expected "
+                   "file still claims the group")
     c = sub.add_parser("check")
     c.add_argument("dir")
     args = ap.parse_args(argv)
@@ -471,13 +659,15 @@ def main(argv):
         if not found:
             g, c_ = summary(args.dir)
             say(f"genomic pre-flight: {g} study group(s), {c_} chromosome folder(s) in {args.dir}")
+            for w in warnings(args.dir):
+                sys.stderr.write(f"warning genomic pre-flight: {w}\n")
         return 1 if found else 0
     if args.kind == "empty":
         build_empty(args.out)
     else:
         if not args.loader_jar:
             raise SystemExit("--loader-jar is required for the fixture")
-        build_fixture(args.out, args.loader_jar, args.split_dir, args.groups, args.orphans)
+        build_fixture(args.out, args.loader_jar, args.split_dir, args.groups, args.orphans, prefix=args.folder_prefix, twice=args.twice, drop=args.drop_group)
     return 0
 
 

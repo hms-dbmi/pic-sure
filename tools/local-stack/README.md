@@ -13,6 +13,7 @@ make -C tools/local-stack run LAYERS=hpds,api   # the same, plus the API in fron
 make -C tools/local-stack run LAYERS=hpds,api,dict   # ... and the dictionary (Postgres + service) with a synthetic dictionary
 make -C tools/local-stack qa                    # the headless QA battery against the stack that is up (exit 0 PASS, 1 FAIL, 2 inconclusive)
 make -C tools/local-stack qa-scenarios          # the three QA scenarios (phenotype only; with genomic data; genomic directory empty), see QA scenarios
+make -C tools/local-stack qa-genomic            # a genomic store shaped like a release checked against its genomic-expected.json (QA passes), and with one group's data removed (only genomic.groups fails), see QA of a genomic release
 make -C tools/local-stack qa-global             # lane 2 with the API, with a global partition that has the root `\_studies_consents\` (QA passes) and without it (global.studies_consents and api.open fail), see Global partition
 make -C tools/local-stack down                  # stop and remove the containers
 make -C tools/local-stack test                  # the unit tests of the Python helpers (no Docker)
@@ -277,7 +278,7 @@ make qa DATASET=dir HPDS_DIR=... KEY_FILE=... QA_MANIFEST="/data/manifest.json" 
 |---|---|---|
 | `KEY_FILE` | `/opt/local/hpds/encryption_key` | the path `Crypto` reads the key from |
 | `HPDS_DIR` | `/opt/local/hpds/phenotypic/` (read-only) | `HPDS_DATA_DIRECTORY` points at it, so only the partition directories are scanned |
-| `work/genomic/<GENOMIC>/all` | `/opt/local/hpds/all/` (read-write) | the genomic data, only with `GENOMIC=fixture` or `empty` (see QA scenarios) |
+| `work/genomic/<GENOMIC>/all`, or `GENOMIC_DIR` with `GENOMIC=dir` | `/opt/local/hpds/all/` (read-write) | the genomic data, only with `GENOMIC=fixture`, `empty`, `release`, `release-gap` or `dir` (see QA scenarios and QA of a genomic release) |
 
 `HPDS_DIR` must hold only the partitions: one subdirectory each, with `allObservationsStore.javabin` and `columnMeta.javabin` (a loader's
 `store/`, or a release dataset's `partitions/`). `serve.py check-dir` refuses anything else before a container starts: the parent of
@@ -348,6 +349,68 @@ the counts per consent are SKIPped (exit 0 when everything else works). `GENOMIC
 compares the profile file of this checkout, not the tree of `SERVICES_REF`; a patient in two studies is placed in the group of its first partition
 only; the variant checks send a few hundred small queries.
 
+### QA of a genomic release
+
+`GENOMIC=dir` serves an existing genomic folder, laid out `<batch>/<chromosome>/` (a release's `batch1` ... `batchN`), as the genomic root of `hpds-dir`
+(`DATASET=dir`; the default there stays `GENOMIC=fixture`). It is mounted read-write, because HPDS writes cache files into the chromosome folders, so it
+must be a copy that may be changed, and `make clean` never removes it. HPDS takes at most 10 top-level folders and treats each as one partition: a
+batch holds several consent groups, loaded from one union index, so a patient of two groups of a batch is one patient of it. Give the HPDS the memory the
+release needs with `HPDS_JAVA_OPTS` (for example `-Xmx24g`).
+
+```
+make up DATASET=dir HPDS_DIR=... KEY_FILE=... GENOMIC=dir GENOMIC_DIR=/data/genomic/releases/<release> HPDS_JAVA_OPTS=-Xmx24g
+make qa DATASET=dir HPDS_DIR=... KEY_FILE=... GENOMIC=dir GENOMIC_DIR=/data/genomic/releases/<release> GENOMIC_EXPECT=/data/genomic-expected.json \
+     [GENOMIC_PANEL_PRESENCE=<tsv> GENOMIC_PANEL_CHROMOSOMES=<tsv> GENOMIC_MIN_GROUP=50 GENOMIC_FULL_SCAN=1 GENOMIC_BUDGET=300 GENOMIC_GRAIN_BUDGET=120 GENOMIC_SCAN_BUDGET=1800]
+```
+
+`GENOMIC=dir` needs `DATASET=dir` and `GENOMIC_DIR`; `make qa` with it stops at once (make's exit 2, before any recipe is listed or run, `make -n` included) without
+`GENOMIC_EXPECT`; `GENOMIC_DIR`, `GENOMIC_EXPECT` and the panel paths must hold no blank and no quote. The folder not being writable by the user who runs
+make is only a warning (HPDS runs as root in its container); a load that cannot write its cache shows in the log. `qa.py` takes `--genomic-dir <dir>` and `--genomic-expect <json>`, optionally
+`--genomic-panel-presence <tsv>`, `--genomic-panel-chromosomes <tsv>` (default `fixtures/genomic-panel-*.tsv`), `--genomic-min-group N` (default 50),
+`--genomic-full-scan`, `--genomic-budget S` (gating queries, 300 s), `--genomic-grain-budget S` (each other query, 120 s) and `--genomic-scan-budget S` (all
+the other queries together, 1800 s); the budgets must be above 0. The same flags work on the fixtures. `--genomic-expect` without `--genomic-dir`, or a panel or full-scan flag without `--genomic-expect`, is refused.
+
+`genomic-expected.json` (version 1, counts only; a file that does not have this shape gives one INCONCLUSIVE `genomic.expect` row naming what is wrong): `{"version": 1, "release": str, "chromosomes": ["1", ..., "22", "X"], "info_columns": [str],
+"batches": {"batchN": {"groups": [group], "patients": int, "objects": int|null, "bytes": int|null}}, "groups": {"<study>.<cN>": {"batch": str,
+"index_samples": int, "index_patients": int, "left_out_samples": int}}, "cross_partition_patients_index": int, "patients_sum": int, "definitions":
+{key: text}}`. `cross_partition_patients_index` is, over the patients, the batches holding them minus one: what HPDS logs as duplicate patients. A panel is a
+TSV: the gene in the first column of the presence panel; the chromosome and the gene in the first two columns of the chromosome panel (a header line and
+`#` comments are ignored).
+
+With `--genomic-expect` the checks that need the fixture's ids (`genomic.patients`, `variant_spec`, `info`, `combined`, `consent`) are SKIPped with that
+reason, never INCONCLUSIVE, and these run. The rows are in `qa.json` under `results` (check `genomic.*`):
+
+| check | gating | rule |
+|---|---|---|
+| `genomic.load` | yes | from the whole container log: patients loaded + duplicates logged = `patients_sum`; duplicates <= `cross_partition_patients_index`; no duplicate line means none (HPDS writes it only above 0, so a line saying 0 is a FAIL) |
+| `genomic.columns` | yes | `INFO_COLUMN_LISTING` names exactly `info_columns` (a column several batches list counts once) |
+| `genomic.presence` | yes | a bounded filter, the union of the presence panel's genes (`Gene_with_variant`), counts patients: above 0 |
+| `genomic.groups` | yes | an answer with no `\_consents\` map, or in which none of the expected groups is a value, is one INCONCLUSIVE row (the groups could not be looked at), not a pass. Otherwise `CATEGORICAL_CROSS_COUNT` of `\_consents\` (the groups named as its values) under the presence filter, asked with every study partition and `_global`. Per group: FAIL only when no patient is visible and `index_patients` >= `--genomic-min-group`; visible above `index_patients` is a finding that gives the count (patients of the group that another batch loaded); the shortfall (index - left out - visible) is information; a group that is not a value of `\_consents\` is SKIP with the reason. Visible patients are those in the genomic and in the phenotype data |
+| `genomic.open` | yes | the open HPDS (`--open`) does not return a count for a genomic filter (it has no genomic processor: its answer is an error); SKIP without `--open` |
+| `genomic.batch`, `chromosome`, `annotation`, `fullscan`, `release` | no | counts by grain: PASS, or SKIP with the reason; never INCONCLUSIVE |
+
+Outcome rules of a genomic query: every query has a time budget and its time is recorded (`seconds` in the row and in the CSV). A gating query over its
+budget is INCONCLUSIVE on purpose (a slow release is neither failed nor passed); a gating query that returns no usable answer is a FAIL. A non-gating query
+over its budget is SKIP, one that fails is SKIP with the reason (an HTTP 5xx of `VARIANT_COUNT_FOR_QUERY` is `service error`), and after three of them over
+their budget, or when their total budget is spent, the rest of that scan is not asked (SKIP with that reason). `--genomic-full-scan` adds the release as a whole: every annotation value with no gene, each gene of
+the presence panel alone, and any annotated variant.
+
+Counts by grain are written next to `qa.json`, one CSV per grain (counts and the names of groups, genes, chromosomes and annotation values; no patient,
+sample or subject id): `genomic-release.csv` (`metric,value,note`: the expected sums, the patients HPDS loaded and the duplicates it logged, patients
+with a presence-panel variant), `genomic-batch.csv` (expected patients, objects and bytes next to the chromosome folders, files and size found),
+`genomic-group.csv` (index and visible patients per group), `genomic-chromosome.csv` (per chromosome-panel gene: patients and `VARIANT_COUNT_FOR_QUERY`
+variants), `genomic-annotation.csv` (the same per value of `Variant_severity`, `Variant_class`, `Variant_frequency_as_text` within each panel gene, at
+most 20 values a column). The annotation values are the ones HPDS lists for the column (`/PIC-SURE/v3/search/values/`).
+
+`make qa-genomic` runs the same checks on a fixture shaped like a release (`GENOMIC=release`): the small genomic store (public VCFs) split into `batch1`
+and `batch2` under `all/`, one patient loaded into both (HPDS logs one duplicate, which `genomic.load` counts once), one genomic patient who is in no
+phenotype partition (reported by `genomic.release`, known for the fixture only because its manifest lists the phenotype patients), its own
+`genomic-expected.json` and gene panels made of the synthetic genes, `--genomic-min-group 1`. `GENOMIC=release-gap` leaves every patient of one group
+out of the genomic store while the expectations still list the group: only `genomic.groups` may FAIL. The scenarios run without the open-mode HPDS, so
+`genomic.open` is SKIP there; the unit tests cover it. The expected `info_columns` of the fixture are the `##INFO` ids of its VCF headers, the columns
+the loader makes an info store of. `genomic.py build fixture` takes `--folder-prefix`, `--twice N` (the N best carriers are loaded into two folders)
+and `--drop-group <partition>|auto`; the other fixtures also write a `genomic-expected.json`.
+
 ### Open mode
 
 `OPEN=1` (the default) also starts `picsure-local-hpds-open` on :8085: the same partitions with `-Dhpds.requireAuthorizationFilter=false`.
@@ -405,7 +468,7 @@ python3 qa.py --help
 | `dict.study_paths` | the study's dictionary concept paths are a subset of the union of its partitions' columnMeta paths. A release's `partitions/` has no `columnMeta.csv`: give `QA_COLUMNMETA_ROOT=<dir>/<partition>/columnMeta.csv` (for example a local copy of the pheno-load flow prefix), else this and `dict.global_paths` are INCONCLUSIVE |
 | `dict.global_paths` | global / harmonized dictionary paths (a dataset that is not a study) against the same partitions, reported on their own |
 | `dict.unknown` | a consent with no partition returns no concepts |
-| `genomic.*` | with `--genomic-dir` (the HPDS runs the BDC genomic settings): `preflight`, `startup`, `config`, `patients`, `variant_spec`, `info`, `combined`, `consent` (see QA scenarios) |
+| `genomic.*` | with `--genomic-dir` (the HPDS runs the BDC genomic settings): `preflight`, `startup`, `config`, `patients`, `variant_spec`, `info`, `combined`, `consent` (see QA scenarios); with `--genomic-expect` also `load`, `columns`, `presence`, `groups`, `open` (gating), `batch`, `chromosome`, `annotation`, `fullscan`, `release` (see QA of a genomic release) |
 
 A consent filter in the dictionary works on the study (dataset), not on the consent group: `phs000000.c1` returns every concept of `phs000000`,
 and the harmonized datasets linked to it. Exit status of `qa.py`: 0 = every check PASS (a check with no target is SKIP), 1 = any FAIL, 2 = no FAIL but a
@@ -524,6 +587,7 @@ The splitter of `SPLITTER_REF` does not write a global partition (it copies glob
 | `make run` | `make compare DATASET=combined`, then the URLs and the report path |
 | `make qa` | `qa.py` against the stack that is up (see QA battery): exit 0 PASS, 1 FAIL, 2 inconclusive; reports in `work/report/qa/` |
 | `make qa-scenarios` | the three QA scenarios (`GENOMIC=off`, `fixture`, `empty`) on `SCENARIO_DATASET` (default `combined`, loaded by the CSVLoader of the ref), each started and checked on its own; exit 1 unless off and fixture PASS and empty FAILs with its cause. Reports in `work/report/qa-<scenario>/` |
+| `make qa-genomic` | the release-shaped genomic fixture twice (`GENOMIC=release`, `release-gap`) on `SCENARIO_DATASET`, each started and checked on its own with its `genomic-expected.json` and gene panels; `genomic.py expect` judges each report. Exit 1 unless `release` PASSes (every gate PASS, the patient who is in both batches logged as one duplicate, the patient who is not in the phenotype data reported as such) and `release-gap` FAILs in `genomic.groups` only. Reports and `genomic-<grain>.csv` in `work/report/qa-<scenario>/` |
 | `make qa-global` | the `combined` dataset on lane 2 (the only lane with a global partition) twice, `GLOBAL=on` and `GLOBAL=no-root`, each served with the open-mode HPDS and the API (`LAYERS=hpds,api`) and checked by `qa.py`; `global_expect.py` judges each report: with the root every `global.studies_consents` case and every `api.open` case (the landing case and the explorer cases) PASSes and QA exits 0, without it `global.studies_consents` FAILs on the root case and every `api.open` case FAILs naming the missing root, and nothing else FAILs. A report with no `api.open` landing or explorer case is not as expected either way. Exit 1 unless both are as expected. Reports in `work/report/qa-global-<root\|no-root>/` |
 | `make test` | `python3 -m unittest discover -s tests` |
 | `make down` / `restart` | stop and remove the containers of every layer (`restart` = down + up, with the same `LAYERS` and `STORE`) |
@@ -688,7 +752,8 @@ These are written from evidence found by running the stack (the report repeats t
 | `dictgen.py` | the synthetic dictionary (schema + data SQL) of a dataset, from its ground truth |
 | `serve.py` | `DATASET=dir` checks and the open-mode partition root |
 | `qa.py` | the headless QA battery |
-| `genomic.py` | the genomic fixture (public VCFs, `SplitChromosomeVcfLoader`), its expected answers (`genomic.json`) and the check of a genomic directory |
+| `genomic.py` | the genomic fixture (public VCFs, `SplitChromosomeVcfLoader`), its expected answers (`genomic.json`, `genomic-expected.json`, the gene panels) and the check of a genomic directory |
+| `fixtures/genomic-panel-presence.tsv`, `fixtures/genomic-panel-chromosomes.tsv` | the default gene panels for a real release: a few large, variant-dense genes, and one well-known gene per chromosome 1 to 22 and X |
 | `fixtures/qa/stigvars.txt` | the stigmatized-variable list the synthetic open columnMeta is built without |
 | `lane.py` | split step and loader lanes |
 | `services_ref.py` | resolves `SERVICES_REF` (and the per-service refs), extracts and builds each commit, records and reports the provenance |

@@ -69,6 +69,25 @@ Checks (each one is reported per partition or per case, as PASS, FAIL, INCONCLUS
                           consents only; an unknown consent and no consents get nothing)
   --genomic-dir DIR / --genomic-manifest FILE   the genomic directory and the fixture's genomic.json. The counts per consent need the fixture's patients per
                           partition (built with GENOMIC_SPLIT_DIR); without them those checks are SKIPped with the reason
+  --genomic-expect FILE   a real genomic release (genomic-expected.json, version 1, counts only) instead of the fixture's ids: genomic.patients, variant_spec, info,
+                          combined and consent are SKIPped with that reason (never INCONCLUSIVE) and these run, the first five gating:
+                          genomic.load      the HPDS log (whole): patients loaded + duplicates logged = patients_sum, duplicates <= cross_partition_patients_index,
+                                            no duplicate line means none (a line saying 0 is wrong)
+                          genomic.columns   INFO_COLUMN_LISTING names the info_columns
+                          genomic.presence  a bounded filter, the union of the presence panel's genes, counts patients (> 0)
+                          genomic.groups    CATEGORICAL_CROSS_COUNT of \\_consents\\ under that filter, asked with every study partition and the global one: FAIL a
+                                            group only when no patient is visible and its index lists >= --genomic-min-group (default 50); visible above the
+                                            index is a finding (its count is given), the shortfall (index - left out - visible) is information; a group that is
+                                            not a value of \\_consents\\ is SKIP with the reason
+                          genomic.open      the open HPDS does not return a count for a genomic filter
+                          non-gating, PASS or SKIP with the reason, never INCONCLUSIVE: genomic.batch, genomic.chromosome and genomic.annotation (patients and
+                          VARIANT_COUNT_FOR_QUERY per chromosome-panel gene, and per value of Variant_severity, Variant_class and Variant_frequency_as_text
+                          within those genes; a VARIANT_COUNT HTTP 5xx is SKIP "service error"), genomic.fullscan (--genomic-full-scan: the release as a whole),
+                          genomic.release (patients of the genomic data in no phenotype partition, known for the fixture only)
+                          Every genomic query has a time budget (--genomic-budget 300 s gating, --genomic-grain-budget 120 s otherwise, --genomic-scan-budget 1800 s for all the non-gating ones together) and its time is recorded
+                          (`seconds`): a gating query over it is INCONCLUSIVE on purpose, a non-gating one SKIP; after 3 non-gating queries over their budget the
+                          rest of the scan is not asked. --genomic-panel-presence / --genomic-panel-chromosomes: TSV panels (default fixtures/genomic-panel-*.tsv).
+                          Next to qa.json: genomic-release.csv, genomic-batch.csv, genomic-group.csv, genomic-chromosome.csv, genomic-annotation.csv
 
 Exit 0 = every check PASS (SKIPs allowed), 1 = any FAIL, 2 = no FAIL but a check was INCONCLUSIVE or the setup was not usable.
 Reports: DIR/qa.json and DIR/qa.tsv (default work/report/qa).
@@ -83,6 +102,7 @@ under summary.provenance.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import random
@@ -130,7 +150,17 @@ class Client(compare.Hpds):
         except Exception as e:  # noqa: BLE001
             return None, str(e)
 
-    def query(self, consents, clause=None, result="COUNT", select=None, genomic_filters=None):
+    def get(self, path, timeout=60):
+        req = urllib.request.Request(self.base_url + path, method="GET", headers=dict(self.headers))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(errors="replace")
+        except Exception as e:  # noqa: BLE001
+            return None, str(e)
+
+    def query(self, consents, clause=None, result="COUNT", select=None, genomic_filters=None, timeout=60):
         q = {"userConsents": [{"value": c} for c in consents], "expectedResultType": result}
         if clause is not None:
             q["phenotypicClause"] = clause
@@ -138,7 +168,7 @@ class Client(compare.Hpds):
             q["select"] = list(select)
         if genomic_filters is not None:
             q["genomicFilters"] = list(genomic_filters)
-        return self.post(self.path, {"query": q})
+        return self.post(self.path, {"query": q}, timeout)
 
     def patients(self, consents, clause=None, genomic_filters=None):
         """(count, None) or (None, why): None when the answer is not a count."""
@@ -441,9 +471,16 @@ def stratified(paths_studies, limit):
 class Report:
     def __init__(self):
         self.results = []
+        self.grains = None  # {grain: [row dicts]} of the genomic counts by grain: set by a run with --genomic-expect
 
-    def add(self, check, case, status, detail="", expected=None, got=None):
-        self.results.append({"check": check, "case": case, "status": status, "detail": detail, "expected": expected, "got": got})
+    def add(self, check, case, status, detail="", expected=None, got=None, seconds=None):
+        row = {"check": check, "case": case, "status": status, "detail": detail, "expected": expected, "got": got}
+        if seconds is not None:
+            row["seconds"] = round(seconds, 2)
+        self.results.append(row)
+
+    def grain(self, name, **row):
+        self.grains.setdefault(name, []).append(row)
 
     def eq(self, check, case, expected, got, why=None):
         if got is None:
@@ -997,7 +1034,7 @@ def genomic_preflight(rep, args):
         rep.add("genomic.preflight", args.genomic_dir, FAIL, why)
     if not found:
         groups, chromosomes = genomic.summary(args.genomic_dir)
-        rep.add("genomic.preflight", args.genomic_dir, PASS, f"{groups} study group(s), {chromosomes} chromosome folder(s)")
+        rep.add("genomic.preflight", args.genomic_dir, PASS, f"{groups} study group(s), {chromosomes} chromosome folder(s)" + "".join(f"; warning: {w}" for w in genomic.warnings(args.genomic_dir)))
     return found
 
 
@@ -1184,6 +1221,509 @@ def check_genomic_queries(rep, hpds, parts, manifest, args):
 
 
 # ----------------------------------------------------------------------------------------------------------------------------
+# a real genomic release (--genomic-expect): the expectations of genomic-expected.json (version 1, counts only), and the genomic counts by grain
+# (release, batch, group, chromosome, annotation) written next to qa.json as genomic-<grain>.csv. Nothing here prints or stores a patient, sample or
+# subject id: only counts, names of groups, genes, chromosomes and annotation values.
+
+GENE = "Gene_with_variant"
+ANNOTATIONS = ("Variant_severity", "Variant_class", "Variant_frequency_as_text")
+EXPECT_VERSION = 1
+GENOMIC_BUDGET = 300.0  # seconds a gating genomic query may take
+GRAIN_BUDGET = 120.0  # seconds a non-gating one may take
+SCAN_BUDGET = 1800.0  # seconds all the non-gating queries of a run may take together: what is left when it is spent is SKIP
+MIN_GROUP = 50  # a group whose index lists fewer patients is not failed for showing none
+MAX_VALUES = 20  # values of one annotation column that are counted per gene
+MAX_OVER = 3  # non-gating queries over their budget after which the rest of the scan is not asked
+PANEL_DIR = os.path.join(HERE, "fixtures")
+GRAINS = {  # grain -> the columns of genomic-<grain>.csv
+    "release": ["metric", "value", "note"],
+    "batch": ["batch", "groups", "patients_expected", "objects_expected", "bytes_expected", "folder_found", "chromosome_folders", "objects_found", "bytes_found", "status", "note"],
+    "group": ["group", "batch", "index_samples", "index_patients", "left_out_samples", "visible_patients", "status", "note"],
+    "chromosome": ["chromosome", "gene", "batches_with_chromosome", "patients", "variants", "seconds", "status", "note"],
+    "annotation": ["chromosome", "gene", "column", "value", "patients", "variants", "seconds", "status", "note"],
+}
+
+
+def is_count(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def is_names(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def read_expect(path):
+    """(expectation dict, None) of a genomic-expected.json, or (None, why) when it cannot be read or is not version 1 of the shape (counts only). Every
+    part that the checks read is validated, so a malformed file is a reason and not a crash. The chromosomes are normalised (`chr1` and `1` agree)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, f"cannot read {path}: {e}"
+    name = os.path.basename(path)
+    if not isinstance(data, dict) or data.get("version") != EXPECT_VERSION:
+        return None, f"{name} is not version {EXPECT_VERSION}"
+    bad = [k for k in ("chromosomes", "info_columns") if not is_names(data.get(k))]
+    bad += [k for k in ("batches", "groups") if not isinstance(data.get(k), dict) or not data.get(k)]
+    bad += [k for k in ("cross_partition_patients_index", "patients_sum") if not is_count(data.get(k))]
+    if isinstance(data.get("batches"), dict):
+        for b, e in data["batches"].items():
+            if not (isinstance(e, dict) and is_names(e.get("groups")) and is_count(e.get("patients")) and all(e.get(k) is None or is_count(e.get(k)) for k in ("objects", "bytes"))):
+                bad.append(f"batches.{b}")
+    if isinstance(data.get("groups"), dict):
+        for g, e in data["groups"].items():
+            if not (isinstance(e, dict) and isinstance(e.get("batch"), str) and all(is_count(e.get(k)) for k in ("index_samples", "index_patients", "left_out_samples"))):
+                bad.append(f"groups.{g}")
+    if bad:
+        return None, f"{name} has no usable " + ", ".join(bad[:5]) + (f" (and {len(bad) - 5} more)" if len(bad) > 5 else "")
+    return dict(data, chromosomes=sorted({genomic.chromosome_name(c) for c in data["chromosomes"]})), None
+
+
+def read_tsv(path):
+    with open(path, encoding="utf-8") as f:
+        return [[c.strip() for c in ln.rstrip("\r\n").split("\t")] for ln in f if ln.strip() and not ln.startswith("#")]
+
+
+def read_presence_panel(path):
+    """The genes of a presence panel: a TSV with the gene in its first column (an optional `gene` header line and further columns are ignored)."""
+    rows = read_tsv(path)
+    return sorted({r[0] for r in rows if r[0] and r[0].lower() != "gene"})
+
+
+def read_chromosome_panel(path):
+    """[(chromosome, gene)] of a chromosome panel: a TSV with the chromosome and the gene in its first two columns (an optional `chromosome` header line is ignored)."""
+    pairs = {(genomic.chromosome_name(r[0]), r[1]) for r in read_tsv(path) if len(r) >= 2 and r[0] and r[1] and r[0].lower() != "chromosome"}
+    order = {c: i for i, c in enumerate(genomic.natural({c for c, _ in pairs}))}
+    return sorted(pairs, key=lambda e: (order[e[0]], e[1]))
+
+
+class Answer:
+    """One genomic query: what came back, how long it took and the budget it had."""
+
+    def __init__(self, code, text, seconds, budget):
+        self.code, self.text, self.seconds, self.budget = code, text or "", seconds, budget
+
+    @property
+    def over(self):
+        return self.seconds > self.budget or (self.code is None and "timed out" in self.text.lower())
+
+    @property
+    def service_error(self):
+        return self.code is not None and self.code >= 500
+
+    def count(self):
+        """The count of a COUNT answer (HTTP 200 and an integer body), else None: an error status with a numeric body is not a count."""
+        try:
+            return int(self.text.strip()) if self.code == 200 else None
+        except ValueError:
+            return None
+
+    def json(self):
+        try:
+            return json.loads(self.text) if self.code == 200 else None
+        except ValueError:
+            return None
+
+    def why(self):
+        if self.code is None:
+            return f"no answer: {self.text[:80]}"
+        return f"HTTP {self.code}, no usable answer (body {len(self.text.strip())} bytes)"
+
+
+def timed(client, budget, consents, clause=None, result="COUNT", genomic_filters=None):
+    t0 = time.monotonic()
+    code, text = client.query(consents, clause, result, genomic_filters=genomic_filters, timeout=budget)
+    return Answer(code, text, time.monotonic() - t0, budget)
+
+
+def outcome(gating, ans, value, ok=True):
+    """(status, detail) of one genomic query. Over its time budget: INCONCLUSIVE for a gating query (a slow release is not a failed one, and not a
+    pass), SKIP otherwise. No usable value: FAIL for a gating query (the service answered wrongly), SKIP for a non-gating one ("service error" for an
+    HTTP 5xx). A usable value: PASS, or FAIL when a gating query's value is not `ok`. A non-gating row is never INCONCLUSIVE and never FAIL."""
+    if ans.over:
+        return (INCONCLUSIVE if gating else SKIP), f"over its time budget of {ans.budget:g} s (took {ans.seconds:.1f} s)" + (": not a verdict" if gating else "")
+    if value is None:
+        if gating:
+            return FAIL, ans.why()
+        return SKIP, (f"service error (HTTP {ans.code})" if ans.service_error else ans.why())
+    return (PASS if ok or not gating else FAIL), ""
+
+
+def variant_count(ans):
+    """The `count` of a VARIANT_COUNT_FOR_QUERY answer, or None."""
+    data = ans.json()
+    value = data.get("count") if isinstance(data, dict) else None
+    if isinstance(value, str) and value.isdigit():
+        value = int(value)
+    return value if is_count(value) else None
+
+
+def gene_filter(genes):
+    return [{"key": GENE, "values": sorted(genes)}]
+
+
+def log_counts(text):
+    """(patients loaded, duplicates logged or None) from the HPDS log: the last `N patient ids loaded from patient partitions` line and the last
+    `N duplicate patients found in patient partitions` line before it (HPDS logs that only when there are duplicates)."""
+    loaded = list(re.finditer(r"(\d+) patient ids loaded from patient partitions", text))
+    if not loaded:
+        return None, None
+    start = loaded[-2].end() if len(loaded) > 1 else 0  # a log kept over a restart: the duplicate line belongs to the last load only
+    dups = [int(m.group(1)) for m in re.finditer(r"(\d+) duplicate patients found in patient partitions", text) if start <= m.start() < loaded[-1].start()]
+    return int(loaded[-1].group(1)), (dups[-1] if dups else None)
+
+
+def check_genomic_load(rep, args, expect, logs):
+    """The patient lines of the whole HPDS log: loaded + duplicates = the batches' patients added up, the duplicates are at most the patients the
+    index has in more than one batch, and a log with no duplicate line means none (HPDS logs the line only above 0, so a line saying 0 is wrong)."""
+    check = "genomic.load"
+    text = logs(args.hpds_container) if getattr(args, "hpds_container", None) else None
+    if text is None:
+        rep.add(check, "log", INCONCLUSIVE, "the HPDS log cannot be read, so the genomic patient count is not known")
+        return None
+    loaded, dups = log_counts(text)
+    if loaded is None:
+        rep.add(check, "log", FAIL, "the log has no 'patient ids loaded from patient partitions' line: no genomic processor started")
+        return None
+    n = dups or 0
+    rep.eq(check, genomic.CASE_LOADED, expect["patients_sum"], loaded + n)
+    cross = expect["cross_partition_patients_index"]
+    rep.add(check, genomic.CASE_DUPLICATES, PASS if n <= cross else FAIL, "" if n <= cross else f"{n} duplicate patients logged, the index has {cross} in more than one batch",
+            f"<= {cross}", n)
+    rep.add(check, "duplicate line", FAIL if dups == 0 else PASS,
+            "the log says 0 duplicate patients, a line HPDS writes only above 0" if dups == 0 else "no duplicate line: none" if dups is None else f"{dups} duplicate patients logged")
+    return loaded, n
+
+
+def check_genomic_columns(rep, hpds, consents, expect, budget):
+    """INFO_COLUMN_LISTING names exactly the info columns of the release (a column that several batches list is one column)."""
+    check = "genomic.columns"
+    ans = timed(hpds, budget, consents, None, "INFO_COLUMN_LISTING")
+    data = ans.json()
+    keys = {c["key"] for c in data if isinstance(c, dict) and isinstance(c.get("key"), str)} if isinstance(data, list) else None
+    status, why = outcome(True, ans, keys)
+    if keys is None or status != PASS:
+        rep.add(check, "INFO_COLUMN_LISTING", status, why, len(expect["info_columns"]), None, ans.seconds)
+        return
+    want = set(expect["info_columns"])
+    missing, extra = sorted(want - keys), sorted(keys - want)
+    detail = "; ".join(x for x in (f"missing {len(missing)}: {', '.join(missing[:MAX_SHOWN])}" if missing else "", f"unexpected {len(extra)}: {', '.join(extra[:MAX_SHOWN])}" if extra else "") if x)
+    rep.add(check, "INFO_COLUMN_LISTING", FAIL if detail else PASS, detail, len(want), len(keys), ans.seconds)
+
+
+def check_genomic_presence(rep, hpds, consents, presence, budget):
+    """A bounded genomic filter (the union of the presence panel's genes) counts patients: above 0, or the release has no variants to find.
+    Returns the count (None when it was not answered)."""
+    check = "genomic.presence"
+    ans = timed(hpds, budget, consents, None, "COUNT", gene_filter(presence))
+    n = ans.count()
+    status, why = outcome(True, ans, n, n is not None and n > 0)
+    if status == FAIL and n == 0:
+        why = f"no patient has a variant in the {len(presence)} panel gene(s)"
+    rep.add(check, f"{len(presence)} gene(s) of the presence panel", status, why, "> 0", n, ans.seconds)
+    return n
+
+
+def check_genomic_groups(rep, hpds, consents, expect, presence, budget, min_group):
+    """The consent groups of the release as the phenotype side sees them: the CATEGORICAL_CROSS_COUNT of `\\_consents\\` (the groups named as its values,
+    so a group with no patient is answered with 0) under the presence filter, asked for every study partition and the global one. Per group:
+    FAIL when no patient is visible although its index lists at least `min_group`; visible above the index is a finding (the count is given: a
+    patient of the group that another batch loaded), the shortfall (index - left out - visible) is information; a group that is not a value of
+    `\\_consents\\` is SKIP (its name is not in the phenotype data). Visible patients are those in both the genomic data and the phenotype data."""
+    check = "genomic.groups"
+    groups = sorted(expect["groups"])
+    if not groups:
+        rep.add(check, "groups", INCONCLUSIVE, "the expectations list no group")
+        return
+    clause = compare.values_filter(pheno.CONSENTS_PATH, groups)
+    ans = timed(hpds, budget, consents, clause, "CATEGORICAL_CROSS_COUNT", gene_filter(presence))
+    data = ans.json()
+    counts = data.get(pheno.CONSENTS_PATH) if isinstance(data, dict) else None
+    counts = counts if isinstance(counts, dict) else None
+    status, why = outcome(True, ans, counts)
+    if status == PASS:  # an answer that names no expected group says nothing about them: not a pass, not a failure
+        matched = sum(1 for g in groups if is_count(counts.get(g)))
+        if matched == 0:
+            status = INCONCLUSIVE
+            why = (f"no expected group is a value of {pheno.CONSENTS_PATH} in the answer ({len(counts)} value(s) returned, {len(groups)} group(s) expected): "
+                   "the groups could not be looked at")
+    elif counts is None and not ans.over and ans.json() is not None:
+        status, why = INCONCLUSIVE, f"the answer has no {pheno.CONSENTS_PATH} map (HTTP {ans.code}): the groups could not be looked at"
+    if status != PASS:
+        rep.add(check, "CATEGORICAL_CROSS_COUNT", status, why, len(groups), None, ans.seconds)
+        for g in groups:
+            e = expect["groups"][g]
+            rep.grain("group", group=g, batch=e["batch"], index_samples=e["index_samples"], index_patients=e["index_patients"], left_out_samples=e["left_out_samples"],
+                      visible_patients="", status=status, note=why)
+        return
+    for g in groups:
+        e = expect["groups"][g]
+        index, left = e["index_patients"], e["left_out_samples"]
+        row = {"group": g, "batch": e["batch"], "index_samples": e["index_samples"], "index_patients": index, "left_out_samples": left}
+        if g not in counts or not is_count(counts[g]):
+            note = f"the group is not a value of {pheno.CONSENTS_PATH} in the phenotype data"
+            rep.add(check, g, SKIP, note, index, None, ans.seconds)
+            rep.grain("group", **row, visible_patients="", status=SKIP, note=note)
+            continue
+        visible = counts[g]
+        note = ""
+        if visible == 0 and index >= min_group:
+            st, note = FAIL, f"no patient is visible: the index lists {index} (at least {min_group})"
+        elif visible == 0:
+            st, note = PASS, f"info: no patient visible, the index lists {index} (under {min_group}, not failed)"
+        elif visible > index:
+            st, note = PASS, f"finding: {visible} patients visible, {visible - index} more than the {index} the index lists"
+        else:
+            st = PASS
+            short = index - left - visible
+            note = f"info: {short} patients of the index are not visible (index {index} - left out {left} - visible {visible})" if short > 0 else ""
+        rep.add(check, g, st, note, index, visible, ans.seconds)
+        rep.grain("group", **row, visible_patients=visible, status=st, note=note)
+
+
+def check_genomic_open(rep, opn, presence, budget):
+    """The open HPDS runs no genomic processor: a genomic filter must not be answered with a count (its answer is an error)."""
+    check = "genomic.open"
+    if opn is None:
+        rep.add(check, "open HPDS", SKIP, "no open-mode HPDS (--open)")
+        return
+    ans = timed(opn, budget, [], None, "COUNT", gene_filter(presence))
+    n = ans.count()
+    if ans.over:
+        rep.add(check, "genomic filter", INCONCLUSIVE, outcome(True, ans, n)[1], "no count", None, ans.seconds)
+    elif ans.code is None:
+        rep.add(check, "genomic filter", INCONCLUSIVE, ans.why(), "no count", None, ans.seconds)
+    elif n is not None:
+        rep.add(check, "genomic filter", FAIL, f"the open HPDS answered a count ({n}) for a genomic filter", "no count", n, ans.seconds)
+    else:
+        rep.add(check, "genomic filter", PASS, f"HTTP {ans.code}, no count", "no count", None, ans.seconds)
+
+
+def scan_batches(path):
+    """{folder: {"chromosomes": [names], "objects": n, "bytes": n}} for the folders under the genomic directory: file counts and sizes, nothing read."""
+    out = {}
+    if not path or not os.path.isdir(path):
+        return out
+    for batch in genomic.subdirs(path):
+        objects = size = 0
+        for root, _dirs, files in os.walk(os.path.join(path, batch)):
+            objects += len(files)
+            for f in files:
+                try:  # HPDS writes and renames cache files while the folder is walked
+                    size += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    objects -= 1
+        out[batch] = {"chromosomes": genomic.natural({genomic.chromosome_name(c) for c in genomic.subdirs(os.path.join(path, batch))}), "objects": objects, "bytes": size}
+    return out
+
+
+def grain_batches(rep, expect, found):
+    """One row per batch of the expectations (and per folder that is not in them): the expected patients, objects and bytes next to the folder's
+    chromosome folders, files and size (the files of a served folder include the caches HPDS wrote, so objects and bytes are shown, not judged)."""
+    check = "genomic.batch"
+    want_chromosomes = set(expect["chromosomes"])
+    for b in sorted(set(expect["batches"]) | set(found)):
+        e, f = expect["batches"].get(b), found.get(b)
+        row = {"batch": b, "groups": len(e["groups"]) if e else "", "patients_expected": e["patients"] if e else "", "objects_expected": "" if not e or e.get("objects") is None else e["objects"],
+               "bytes_expected": "" if not e or e.get("bytes") is None else e["bytes"], "folder_found": "yes" if f else "no",
+               "chromosome_folders": len(f["chromosomes"]) if f else "", "objects_found": f["objects"] if f else "", "bytes_found": f["bytes"] if f else ""}
+        if not f:
+            note, status = "the folder is not in the genomic directory", SKIP
+        elif not e:
+            note, status = "the folder is not in the expectations", SKIP
+        else:
+            missing = sorted(want_chromosomes - set(f["chromosomes"]))
+            note, status = (f"no folder for {len(missing)} chromosome(s): {', '.join(genomic.natural(missing)[:MAX_SHOWN])}" if missing else ""), PASS
+        rep.add(check, b, status, note or f"{row['chromosome_folders']} chromosome folder(s), {row['objects_found']} file(s)")
+        if e and (e.get("objects") is None or e.get("bytes") is None):
+            rep.add(check, f"{b} objects and bytes", SKIP, "the expectations carry no objects and bytes for this batch (written without a listing)")
+        rep.grain("batch", **row, status=status, note=note)
+
+
+class Scan:
+    """The non-gating queries (chromosome and annotation grains, full scan): each has its own time budget and records its time, and once MAX_OVER
+    of them ran over it the rest are not asked (they would only wait). Never INCONCLUSIVE: PASS, or SKIP with the reason."""
+
+    def __init__(self, hpds, consents, budget, total=SCAN_BUDGET):
+        self.hpds, self.consents, self.budget, self.over, self.total = hpds, consents, budget, 0, total
+        self.started = time.monotonic()
+
+    def spent(self):
+        """Why the scan stops, or None: its total time budget is used up, or MAX_OVER queries ran over their own."""
+        if time.monotonic() - self.started > self.total:
+            return f"not asked: the time budget of {self.total:g} s for the non-gating queries is spent"
+        if self.over >= MAX_OVER:
+            return f"not asked: {self.over} earlier queries ran over their time budget"
+        return None
+
+    def counts(self, filters):
+        """{"patients", "variants", "seconds", "status", "note"}: the patients of a COUNT and the variants of a VARIANT_COUNT_FOR_QUERY for the same filters."""
+        why = self.spent()
+        if why:
+            return {"patients": None, "variants": None, "seconds": 0.0, "status": SKIP, "note": why}
+        pa = timed(self.hpds, self.budget, self.consents, None, "COUNT", filters)
+        patients, notes, variants, seconds = pa.count(), [], None, pa.seconds
+        status, why = outcome(False, pa, patients)
+        if status != PASS:
+            notes.append(f"patients: {why}")
+        if pa.over:  # the variants of a query whose patients took that long would only wait as long
+            notes.append("variants: not asked")
+            self.over += 1
+        else:
+            va = timed(self.hpds, self.budget, self.consents, None, "VARIANT_COUNT_FOR_QUERY", filters)
+            variants, seconds = variant_count(va), seconds + va.seconds
+            status, why = outcome(False, va, variants)
+            if status != PASS:
+                notes.append(f"variants: {why}")
+            self.over += va.over
+        return {"patients": patients, "variants": variants, "seconds": seconds, "status": SKIP if notes else PASS, "note": "; ".join(notes)}
+
+
+def put(rep, check, case, grain, row, r):
+    """The row of a non-gating count in qa.json and in its grain's CSV."""
+    detail = r["note"] or f"patients {r['patients']}, variants {r['variants']}"
+    rep.add(check, case, r["status"], detail, None, r["patients"], r["seconds"])
+    rep.grain(grain, **row, patients="" if r["patients"] is None else r["patients"], variants="" if r["variants"] is None else r["variants"],
+              seconds=round(r["seconds"], 2), status=r["status"], note=r["note"])
+
+
+def grain_chromosomes(rep, scan, panel, found):
+    """Per chromosome-panel gene: the patients with a variant in it and its variants."""
+    for chromosome, gene in panel:
+        r = scan.counts(gene_filter([gene]))
+        have = sum(1 for f in found.values() if chromosome in f["chromosomes"])
+        put(rep, "genomic.chromosome", f"{chromosome} {gene}", "chromosome", {"chromosome": chromosome, "gene": gene, "batches_with_chromosome": have if found else ""}, r)
+
+
+def annotation_values(hpds, column, budget):
+    """(values, truncated, None) of an annotation column, or (None, False, why): the first MAX_VALUES values the HPDS lists for it."""
+    t0 = time.monotonic()
+    code, text = hpds.get("/PIC-SURE/v3/search/values/?" + urllib.parse.urlencode({"genomicConceptPath": column, "query": "", "page": 1, "size": MAX_VALUES + 1}), budget)
+    ans = Answer(code, text, time.monotonic() - t0, budget)
+    try:
+        values = sorted(v for v in json.loads(text)["results"] if isinstance(v, str)) if code == 200 else None
+    except (ValueError, KeyError, TypeError):
+        values = None
+    status, why = outcome(False, ans, values)
+    return (values[:MAX_VALUES], len(values) > MAX_VALUES, None) if status == PASS else (None, False, why)
+
+
+def grain_annotations(rep, scan, hpds, panel, budget):
+    """Per chromosome-panel gene and per value of Variant_severity, Variant_class and Variant_frequency_as_text: patients and variants."""
+    for column in ANNOTATIONS:
+        if scan.spent():
+            rep.add("genomic.annotation", column, SKIP, scan.spent())
+            continue
+        values, truncated, why = annotation_values(hpds, column, budget)
+        if values is None:
+            rep.add("genomic.annotation", column, SKIP, f"the values of {column} are not listed: {why}")
+            continue
+        if truncated:
+            rep.add("genomic.annotation", column, PASS, f"the first {MAX_VALUES} values are counted")
+        for chromosome, gene in panel:
+            for value in values:
+                r = scan.counts(gene_filter([gene]) + [{"key": column, "values": [value]}])
+                put(rep, "genomic.annotation", f"{chromosome} {gene} {column}={value}", "annotation",
+                    {"chromosome": chromosome, "gene": gene, "column": column, "value": value}, r)
+
+
+def full_scan(rep, scan, hpds, presence, budget):
+    """The optional full scan (--genomic-full-scan): the release as a whole, with no gene to narrow it. Patients and variants for every value of each
+    annotation column (the chromosome `all`, the gene `*`), for each gene of the presence panel alone (the chromosome `panel`), and for any annotated
+    variant (every severity value). Non-gating, like the other grains."""
+    check = "genomic.fullscan"
+    severity = None
+    for column in ANNOTATIONS:
+        if scan.spent():
+            rep.add(check, column, SKIP, scan.spent())
+            continue
+        values, _truncated, why = annotation_values(hpds, column, budget)
+        if values is None:
+            rep.add(check, column, SKIP, f"the values of {column} are not listed: {why}")
+            continue
+        if column == ANNOTATIONS[0]:
+            severity = values
+        for value in values:
+            r = scan.counts([{"key": column, "values": [value]}])
+            put(rep, check, f"{column}={value}", "annotation", {"chromosome": "all", "gene": "*", "column": column, "value": value}, r)
+    for gene in presence:
+        put(rep, check, f"panel gene {gene}", "chromosome", {"chromosome": "panel", "gene": gene, "batches_with_chromosome": ""}, scan.counts(gene_filter([gene])))
+    if severity:
+        r = scan.counts([{"key": ANNOTATIONS[0], "values": severity}])
+        detail = r["note"] or f"patients {r['patients']}, variants {r['variants']}"
+        rep.add(check, "any annotated variant", r["status"], detail, None, r["patients"], r["seconds"])
+        rep.grain("release", metric="patients_with_any_annotated_variant", value="" if r["patients"] is None else r["patients"], note=r["note"])
+        rep.grain("release", metric="variants_any_annotated", value="" if r["variants"] is None else r["variants"], note=r["note"])
+    else:
+        rep.add(check, "any annotated variant", SKIP, scan.spent() or "the values of Variant_severity are not listed")
+
+
+def check_genomic_release(rep, hpds, opn, consents, expect, args, logs, manifest=None):
+    """The checks of a run with --genomic-expect: the four gates on the HPDS (load, columns, presence, groups), the open HPDS, and the counts by grain."""
+    budget, grain_budget = args.genomic_budget, args.genomic_grain_budget
+    panel_error = None
+    try:
+        presence = read_presence_panel(args.genomic_panel_presence or os.path.join(PANEL_DIR, "genomic-panel-presence.tsv"))
+        chromosomes = read_chromosome_panel(args.genomic_panel_chromosomes or os.path.join(PANEL_DIR, "genomic-panel-chromosomes.tsv"))
+    except OSError as e:
+        presence = chromosomes = None
+        panel_error = f"cannot read a gene panel: {e}"
+    if panel_error is None and not presence:
+        panel_error = "the presence panel has no gene"
+    found = scan_batches(args.genomic_dir)
+    rows = rep.grains["release"]
+    for metric, value, note in (("release", expect.get("release", ""), ""), ("batches_expected", len(expect["batches"]), ""), ("groups_expected", len(expect["groups"]), ""),
+                                ("chromosomes_expected", len(expect["chromosomes"]), ""), ("info_columns_expected", len(expect["info_columns"]), ""),
+                                ("patients_sum_expected", expect["patients_sum"], "the batches' patients added up"),
+                                ("cross_partition_patients_index_expected", expect["cross_partition_patients_index"], "over the patients, the batches holding them minus one")):
+        rows.append({"metric": metric, "value": value, "note": note})
+    loaded = check_genomic_load(rep, args, expect, logs)
+    if loaded:
+        rows += [{"metric": "genomic_patients_loaded", "value": loaded[0], "note": "distinct patients HPDS loaded (each patient once, orphans included)"},
+                 {"metric": "genomic_duplicates_logged", "value": loaded[1], "note": "patients loaded into more than one batch"}]
+    check_genomic_columns(rep, hpds, consents, expect, budget)
+    if panel_error:
+        for check in ("genomic.presence", "genomic.groups"):
+            rep.add(check, "panel", INCONCLUSIVE, panel_error)
+    else:
+        n = check_genomic_presence(rep, hpds, consents, presence, budget)
+        rows.append({"metric": "patients_with_presence_panel_variant", "value": "" if n is None else n, "note": "in the genomic and the phenotype data, any consent"})
+        if n == 0:
+            rep.add("genomic.groups", "groups", SKIP, "no patient has a presence-panel variant (genomic.presence): the groups are not asked")
+        else:
+            check_genomic_groups(rep, hpds, consents, expect, presence, budget, args.genomic_min_group)
+    if panel_error:
+        rep.add("genomic.open", "genomic filter", INCONCLUSIVE, panel_error)
+    else:
+        check_genomic_open(rep, opn, presence, budget)
+    orphans = manifest.get("orphans") if manifest else None
+    if is_count(orphans):
+        rep.add("genomic.release", genomic.CASE_NOT_IN_PHENO, PASS, "patients of the genomic data that are in no partition of the phenotype data", None, orphans)
+        rows.append({"metric": "genomic_patients_not_in_pheno", "value": orphans, "note": "from the fixture's manifest"})
+    else:
+        why = "the number is known only for the fixture (its manifest lists the patients of the phenotype data); counts cannot tell them from the others"
+        rep.add("genomic.release", genomic.CASE_NOT_IN_PHENO, SKIP, why)
+        rows.append({"metric": "genomic_patients_not_in_pheno", "value": "", "note": why})
+    grain_batches(rep, expect, found)
+    scan = Scan(hpds, consents, grain_budget, args.genomic_scan_budget)
+    if panel_error:
+        rep.add("genomic.chromosome", "panel", SKIP, panel_error)
+        rep.add("genomic.annotation", "panel", SKIP, panel_error)
+    else:
+        grain_chromosomes(rep, scan, chromosomes, found)
+        grain_annotations(rep, scan, hpds, chromosomes, grain_budget)
+        if args.genomic_full_scan:
+            full_scan(rep, scan, hpds, presence, grain_budget)
+
+
+def skip_fixture_checks(rep):
+    """With --genomic-expect the checks that need the fixture's patient ids are not run: one SKIP row each, with the reason."""
+    why = "a real release is checked against genomic-expected.json: the fixture's ids and expected answers (genomic.json) are not used"
+    for check in ("genomic.patients", "genomic.variant_spec", "genomic.info", "genomic.combined", "genomic.consent"):
+        rep.add(check, "fixture", SKIP, why)
+
+
+# ----------------------------------------------------------------------------------------------------------------------------
 
 
 def write_reports(rep, summary, out_dir):
@@ -1196,6 +1736,11 @@ def write_reports(rep, summary, out_dir):
         for r in rep.results:
             cells = [r["status"], r["check"], r["case"], r["expected"], r["got"], r["detail"]]
             f.write("\t".join(str(x).replace("\t", " ").replace("\n", " ") if x is not None else "" for x in cells) + "\n")
+    for grain, rows in (rep.grains or {}).items():  # genomic counts by grain: header always, so a run that asked nothing still leaves the files
+        with open(os.path.join(out_dir, f"genomic-{grain}.csv"), "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=GRAINS[grain], lineterminator="\n")
+            w.writeheader()
+            w.writerows(rows)
 
 
 def print_summary(rep, out_dir, verbose):
@@ -1228,6 +1773,8 @@ def read_genomic_manifest(path):
 def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker_inspect_env, logs=container_logs, state=container_state):
     t0 = time.time()
     rep = Report()
+    if getattr(args, "genomic_expect", None):
+        rep.grains = {g: [] for g in GRAINS}
     rng = random.Random(args.seed)
     hpds = Client(args.hpds)
     with_genomic = bool(args.genomic_dir)
@@ -1244,9 +1791,15 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
             rep.add("setup", "hpds", INCONCLUSIVE, f"the HPDS at {args.hpds} is {health}")
         return rep, {"setup": "hpds not up"}
     manifest = read_genomic_manifest(args.genomic_manifest) if with_genomic and args.genomic_manifest else None
+    expect = None
     if with_genomic:
         check_genomic_config(rep, args, env_inspect)
-        if not manifest or not manifest.get("variants"):
+        if args.genomic_expect:  # a real release: its own expectations, not the fixture's ids
+            skip_fixture_checks(rep)
+            expect, why = read_expect(args.genomic_expect)
+            if expect is None:
+                rep.add("genomic.expect", os.path.basename(args.genomic_expect), INCONCLUSIVE, f"no usable --genomic-expect: {why}")
+        elif not manifest or not manifest.get("variants"):
             rep.add("genomic.patients", "manifest", INCONCLUSIVE, "no usable --genomic-manifest: the expected genomic answers are not known")
         else:
             check_genomic_patients(rep, args, manifest, logs)
@@ -1324,7 +1877,9 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
     if glob:
         check_global(rep, hpds, opn, glob, all_parts, meta, sample)
         check_studies_consents(rep, hpds, opn, glob, all_parts, meta, manifests)
-    if with_genomic and manifest and manifest.get("variants"):
+    if expect:
+        check_genomic_release(rep, hpds, opn, all_parts + (glob or [pheno.GLOBAL_PARTITION]), expect, args, logs, manifest)
+    elif with_genomic and not args.genomic_expect and manifest and manifest.get("variants"):
         check_genomic_queries(rep, hpds, parts, manifest, args)
     if opn:
         check_open(rep, hpds, opn, parts, sample, stigvars, all_parts + glob)
@@ -1350,6 +1905,13 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
     return rep, {"partitions": len(parts), "global_partitions": glob, "sources": [n for n, _ in manifests] + (["truth"] if truth else []), "seconds": round(time.time() - t0, 1)}
 
 
+def positive_seconds(text):
+    n = float(text)
+    if not n > 0:
+        raise argparse.ArgumentTypeError("must be more than 0 seconds")
+    return n
+
+
 def non_negative(text):
     n = int(text)
     if n < 0:
@@ -1373,6 +1935,17 @@ def parse(argv):
     ap.add_argument("--genomic-dir", help="the genomic data directory mounted into the HPDS (all/<group>/<chromosome>/): the HPDS runs the BDC genomic settings; "
                     "checked before anything is asked, and the genomic checks run")
     ap.add_argument("--genomic-manifest", help="genomic.json of the fixture (genomic.py): the answers the genomic checks expect")
+    ap.add_argument("--genomic-expect", help="genomic-expected.json (version 1) of a real genomic release: the exact expectations of the genomic gates (load, columns, "
+                    "presence, groups, open); the fixture's ids are then not used (those checks are SKIPped) and genomic-<grain>.csv is written next to qa.json")
+    ap.add_argument("--genomic-panel-presence", help="TSV of the genes (first column) whose union is the bounded presence filter (default fixtures/genomic-panel-presence.tsv)")
+    ap.add_argument("--genomic-panel-chromosomes", help="TSV of chromosome and gene (first two columns): one gene per chromosome for the chromosome and annotation grains "
+                    "(default fixtures/genomic-panel-chromosomes.tsv)")
+    ap.add_argument("--genomic-min-group", type=non_negative, default=MIN_GROUP, help="a group is failed for showing no patient only when its index lists at least this many (default %(default)s)")
+    ap.add_argument("--genomic-full-scan", action="store_true", help="also count the release as a whole: every annotation value with no gene, each presence-panel gene, any annotated variant")
+    ap.add_argument("--genomic-budget", type=positive_seconds, default=GENOMIC_BUDGET, help="seconds a gating genomic query may take; over it the row is INCONCLUSIVE (default %(default)s)")
+    ap.add_argument("--genomic-grain-budget", type=positive_seconds, default=GRAIN_BUDGET, help="seconds a non-gating genomic query may take; over it the row is SKIP (default %(default)s)")
+    ap.add_argument("--genomic-scan-budget", type=positive_seconds, default=SCAN_BUDGET, help="seconds all the non-gating genomic queries may take together; when "
+                    "spent, the rest of the scan is SKIP (default %(default)s)")
     ap.add_argument("--genomic-variants", type=int, default=40, help="fixture variants queried one by one (spread over the list)")
     ap.add_argument("--genomic-combined", type=int, default=3, help="partitions that get a phenotype + genomic query")
     ap.add_argument("--hpds-container", help="the container of --hpds, whose image label says what it serves (default: every HPDS container that is running)")
@@ -1390,6 +1963,10 @@ def parse(argv):
     ap.add_argument("--report-dir", default=os.path.join(compare.WORK, "report", "qa"))
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args(argv)
+    if args.genomic_expect and not args.genomic_dir:
+        ap.error("--genomic-expect needs --genomic-dir")
+    if (args.genomic_panel_presence or args.genomic_panel_chromosomes or args.genomic_full_scan) and not args.genomic_expect:
+        ap.error("--genomic-panel-presence, --genomic-panel-chromosomes and --genomic-full-scan need --genomic-expect")
     args.require = {x.strip() for x in args.require.split(",") if x.strip()}
     return args
 
