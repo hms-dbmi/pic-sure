@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.conventions;
 
 import java.io.StringReader;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -65,6 +66,35 @@ class ModuleRegistryTest {
     }
 
     @Test
+    void readsTheGatewayRouteAfterTheScope() {
+        ModuleRegistry registry = ModuleRegistry.parse(new StringReader("""
+            services/a = documented; gateway-labelled: ops
+            services/b = internal: not a client API
+            """));
+
+        assertEquals(Optional.of(ModuleScope.DOCUMENTED), registry.scopeOf("services/a"));
+        assertEquals(Map.of("services/a", "ops"), registry.gatewayLabelledModules());
+    }
+
+    @Test
+    void rejectsAnUnknownAttribute() {
+        IllegalArgumentException thrown = assertThrows(
+            IllegalArgumentException.class,
+            () -> ModuleRegistry.parse(new StringReader("services/a = documented; audited: yes\n"))
+        );
+        assertTrue(thrown.getMessage().contains("audited"), thrown.getMessage());
+    }
+
+    @Test
+    void rejectsAGatewayLabelWithNoRoute() {
+        IllegalArgumentException thrown = assertThrows(
+            IllegalArgumentException.class,
+            () -> ModuleRegistry.parse(new StringReader("services/a = documented; gateway-labelled\n"))
+        );
+        assertTrue(thrown.getMessage().contains("route id"), thrown.getMessage());
+    }
+
+    @Test
     void theRealRegistryClassifiesEveryKnownModule() {
         ModuleRegistry registry = ModuleRegistry.load();
 
@@ -73,5 +103,9 @@ class ModuleRegistryTest {
         assertEquals(Optional.of(ModuleScope.INTERNAL), registry.scopeOf("services/pic-sure-hpds/service"));
         assertEquals(Optional.of(ModuleScope.INTERNAL), registry.scopeOf("services/picsure-dictionary/aggregate"));
         assertEquals(5, registry.documentedModules().size());
+        assertEquals(
+            Map.of("services/pic-sure-hpds-query-service", "hpds", "services/pic-sure-operations-service", "operations"),
+            registry.gatewayLabelledModules()
+        );
     }
 }

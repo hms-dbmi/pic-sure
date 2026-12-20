@@ -119,6 +119,22 @@ class ApiConventionsTest {
     }
 
     @Test
+    void gatewayAuditTableMatchesHandlerLabels() {
+        List<AuditRules.GatewayLabelledModule> labelled = new ArrayList<>();
+        List<String> violations = new ArrayList<>();
+        registry.gatewayLabelledModules().forEach((module, route) -> {
+            JavaClasses classes = modules.get(module);
+            if (classes == null) {
+                violations.add(module + " is not a compiled module; build the reactor first");
+            } else {
+                labelled.add(new AuditRules.GatewayLabelledModule(module, classes, route, GatewayAuditTable.contextPath(reactorRoot, module)));
+            }
+        });
+        violations.addAll(AuditRules.gatewayAuditTableMatchesHandlerLabels(labelled, GatewayAuditTable.load(reactorRoot)));
+        report("gateway-audit-table-matches-handler-labels", violations);
+    }
+
+    @Test
     void everyNamedPathVariableAppearsInAMappedPath() {
         report("path-variables-in-template", overAllModules(RoutingRules::pathVariablesAppearInTemplate));
     }

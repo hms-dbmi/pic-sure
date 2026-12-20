@@ -30,6 +30,7 @@ import edu.harvard.hms.dbmi.avillach.gateway.auth.OpenAccessValidation;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.PsamaClient;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.PublicEndpointPolicy;
 import edu.harvard.hms.dbmi.avillach.gateway.filter.AuditFilterConfig;
+import edu.harvard.hms.dbmi.avillach.gateway.filter.ShippedAuditProperties;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitDecision;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitProperties;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitStore;
@@ -91,7 +92,7 @@ class AuditFilterOrderTest {
     }
 
     private static FilterRegistrationBean<?> auditRegistration(LoggingClient client, AuditContext audit) {
-        AuditFilterConfig config = new AuditFilterConfig();
+        AuditFilterConfig config = ShippedAuditProperties.config();
         RateLimitProperties rateLimit = rateLimit();
         return config.auditLoggingFilter(
             client, config.auditRouteTable(), audit, ClientTypeAllowlist.DEFAULT, rateLimit,

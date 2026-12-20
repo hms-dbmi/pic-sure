@@ -18,7 +18,7 @@ class AuditFilterConfigLoggingClientTest {
         try (MockedStatic<LoggingClientFactory> loggingClientFactory = Mockito.mockStatic(LoggingClientFactory.class)) {
             loggingClientFactory.when(() -> LoggingClientFactory.create("api")).thenReturn(expected);
 
-            LoggingClient client = new AuditFilterConfig().loggingClient();
+            LoggingClient client = ShippedAuditProperties.config().loggingClient();
 
             assertThat(client).isSameAs(expected);
             loggingClientFactory.verify(() -> LoggingClientFactory.create("api"));

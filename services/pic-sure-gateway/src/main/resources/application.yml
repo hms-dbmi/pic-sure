@@ -150,6 +150,116 @@ picsure:
           docs-path: /auth/v3/api-docs
           public-prefix: /psama
     allowed-client-types: ${GATEWAY_ALLOWED_CLIENT_TYPES:PYTHON_ADAPTER,R_ADAPTER,FRONTEND}
+    audit:
+      skip-contains: [/info/, /bin/continuous, /logging, /actuator, /openapi, /swagger-ui]
+      routes:
+        - pattern: '^(?:/[a-z0-9-]+)+?/query/sync/?$'
+          method: POST
+          event-type: QUERY
+          action: query.sync
+        - pattern: '^(?:/[a-z0-9-]+)+?/query/?$'
+          method: POST
+          event-type: QUERY
+          action: query.submitted
+        - pattern: '^(?:/[a-z0-9-]+)+?/query/[^/]+/status/?$'
+          event-type: QUERY
+          action: query.status
+        - pattern: '^(?:/[a-z0-9-]+)+?/query/[^/]+/result/?$'
+          event-type: DATA_ACCESS
+          action: query.result
+        - pattern: '^(?:/[a-z0-9-]+)+?/query/[^/]+/signed-url/?$'
+          event-type: DATA_ACCESS
+          action: query.signed_url
+        - pattern: '^(?:/[a-z0-9-]+)+?/query/[^/]+/metadata/?$'
+          event-type: QUERY
+          action: query.metadata
+        - pattern: '^(?:/[a-z0-9-]+)+?/search/values/?$'
+          event-type: SEARCH
+          action: search.values
+        - pattern: '^/mcp$'
+          method: POST
+          event-type: OTHER
+          action: mcp.request
+        - pattern: '^/operations/configuration$'
+          method: GET
+          event-type: OTHER
+          action: configuration.list
+        - pattern: '^/operations/configuration/admin$'
+          method: POST
+          event-type: ADMIN
+          action: configuration.modify
+        - pattern: '^/operations/configuration/admin/[^/]+$'
+          method: PATCH
+          event-type: ADMIN
+          action: configuration.modify
+        - pattern: '^/operations/configuration/admin/[^/]+$'
+          method: DELETE
+          event-type: ADMIN
+          action: configuration.delete
+        - pattern: '^/operations/configuration/[^/]+$'
+          method: GET
+          event-type: OTHER
+          action: configuration.read
+        - pattern: '^/operations/dataset/named$'
+          method: GET
+          event-type: ACCESS
+          action: named_dataset.list
+        - pattern: '^/operations/dataset/named$'
+          method: POST
+          event-type: ACCESS
+          action: named_dataset.modify
+        - pattern: '^/operations/dataset/named/[^/]+$'
+          method: GET
+          event-type: ACCESS
+          action: named_dataset.read
+        - pattern: '^/operations/dataset/named/[^/]+$'
+          method: PUT
+          event-type: ACCESS
+          action: named_dataset.modify
+        - pattern: '^/operations/dataset/named/[^/]+$'
+          method: DELETE
+          event-type: ACCESS
+          action: named_dataset.delete
+        - pattern: '^/operations/banners/active$'
+          method: GET
+          event-type: OTHER
+          action: banner.list_active
+        - pattern: '^/operations/banners$'
+          method: GET
+          event-type: OTHER
+          action: banner.list
+        - pattern: '^/operations/banners$'
+          method: POST
+          event-type: ADMIN
+          action: banner.published
+        - pattern: '^/operations/banners/order$'
+          method: PUT
+          event-type: ADMIN
+          action: banner.reordered
+        - pattern: '^/operations/banners/saved$'
+          method: POST
+          event-type: ADMIN
+          action: banner.saved
+        - pattern: '^/operations/banners/[^/]+$'
+          method: PUT
+          event-type: ADMIN
+          action: banner.updated
+        - pattern: '^/operations/banners/[^/]+/publish$'
+          method: POST
+          event-type: ADMIN
+          action: banner.published
+        - pattern: '^/operations/banners/[^/]+/disable$'
+          method: POST
+          event-type: ADMIN
+          action: banner.disabled
+        - pattern: '^/operations/banners/[^/]+/archive$'
+          method: POST
+          event-type: ADMIN
+          action: banner.archived
+        - pattern: '^/operations/banners/[^/]+/restore$'
+          method: POST
+          event-type: ADMIN
+          action: banner.restored
     mcp:
       service-token: ${MCP_SERVICE_TOKEN:}
       previous-service-token: ${MCP_SERVICE_TOKEN_PREVIOUS:}

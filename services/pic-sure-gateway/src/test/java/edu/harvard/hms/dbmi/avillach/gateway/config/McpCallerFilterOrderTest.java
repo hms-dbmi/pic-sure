@@ -31,6 +31,7 @@ import edu.harvard.hms.dbmi.avillach.gateway.auth.IntrospectionResponse;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.PsamaClient;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.PublicEndpointPolicy;
 import edu.harvard.hms.dbmi.avillach.gateway.filter.AuditFilterConfig;
+import edu.harvard.hms.dbmi.avillach.gateway.filter.ShippedAuditProperties;
 import edu.harvard.hms.dbmi.avillach.gateway.filter.McpCallerFilter;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitProperties;
 import jakarta.servlet.Filter;
@@ -76,7 +77,7 @@ class McpCallerFilterOrderTest {
             false, new RateLimitProperties.KeyLimits(60, 3000), new RateLimitProperties.KeyLimits(60, 3000),
             new RateLimitProperties.IpLimits(60, 3000, 300), new RateLimitProperties.Store(1000), List.of(), List.of()
         );
-        AuditFilterConfig auditConfig = new AuditFilterConfig();
+        AuditFilterConfig auditConfig = ShippedAuditProperties.config();
         return auditConfig.auditLoggingFilter(
             logging, auditConfig.auditRouteTable(), audit, ClientTypeAllowlist.DEFAULT, rateLimitOff, new ClientIpResolver(List.of())
         );
