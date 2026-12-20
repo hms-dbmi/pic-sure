@@ -167,4 +167,18 @@ jobs:
           distribution: 'temurin'
           cache: maven
       - name: Check formatting
-        run: mvn -B -pl services/picsure-dictionary,services/picsure-dictionary/aggregate,services/picsure-dictionary/dictionaryweights spotless:check
+        run: |
+          modules=$(awk '!/^[[:space:]]*(#|$)/ && NF == 1 {print $1}' .github/gates/format-modules.txt | paste -sd, -)
+          mvn -B -pl "$modules" spotless:check
+      - name: Fail on a formatted baseline module
+        run: |
+          formatted=()
+          while read -r module; do
+            if mvn -B -q -pl "$module" spotless:check > /dev/null 2>&1; then
+              formatted+=("$module")
+            fi
+          done < <(awk '!/^[[:space:]]*(#|$)/ && $2 == "baseline" {print $1}' .github/gates/format-modules.txt)
+          if [ "${#formatted[@]}" -gt 0 ]; then
+            printf '::error::%s now passes spotless:check; take "baseline" off its line in .github/gates/format-modules.txt\n' "${formatted[@]}"
+            exit 1
+          fi

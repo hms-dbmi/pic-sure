@@ -1,0 +1,32 @@
+# Modules the Spotless job in .github/workflows/github-actions-test.yml checks with spotless:check.
+# Every module with sources under src/main/java must appear here, or the
+# service-module-in-every-gate convention rule fails.
+#
+# <module>                    checked on every run
+# <module> baseline           not formatted yet; the job fails once spotless:check passes on it,
+#                             so the entry has to come off this list in the same change
+# <module> exempt: <reason>   never checked; the reason is required
+#
+# Add a new module as checked. Adding one to the baseline undoes the point of the list.
+libs/pic-sure-commons/pic-sure-api-model
+libs/pic-sure-commons/pic-sure-hpds-model
+libs/pic-sure-openapi
+libs/pic-sure-spring-commons
+services/pic-sure-mcp
+services/picsure-dictionary
+services/picsure-dictionary/aggregate
+services/picsure-dictionary/dictionaryweights
+libs/pic-sure-logging-client baseline
+services/pic-sure-auth-microapp/pic-sure-auth-services baseline
+services/pic-sure-gateway baseline
+services/pic-sure-hpds-query-service baseline
+services/pic-sure-hpds/common baseline
+services/pic-sure-hpds/data baseline
+services/pic-sure-hpds/etl baseline
+services/pic-sure-hpds/genomic-processor baseline
+services/pic-sure-hpds/processing baseline
+services/pic-sure-hpds/service baseline
+services/pic-sure-logging baseline
+services/pic-sure-operations-service baseline
+services/pic-sure-visualization-service baseline
+tools/api-conventions exempt: outside the reactor, so the root pom's Spotless configuration does not reach it

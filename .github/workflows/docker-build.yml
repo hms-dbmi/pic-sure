@@ -11,6 +11,7 @@ on:
     paths:
       - '**/Dockerfile'
       - '**/*.Dockerfile'
+      - '.github/gates/docker-images.txt'
       - '.github/workflows/docker-build.yml'
   schedule:
     - cron: '33 7 * * 1,3,5'
@@ -39,9 +40,10 @@ jobs:
       # ETL module assembles its loaders into docker/pic-sure-hpds-etl/, all at package time.
       - name: Package with Maven
         run: mvn -T1C -B package -DskipTests
-      # Dockerfile and build context, matching the Jenkins image jobs. The dev.Dockerfiles are
-      # left out: they rebuild from source for local development and are not shipped. Every
-      # image is attempted so one failure doesn't hide another.
+      # Dockerfile and build context per line of .github/gates/docker-images.txt, which also names
+      # the Dockerfiles left out and why. The service-module-in-every-gate convention rule fails a
+      # tracked Dockerfile missing from that list. Every image is attempted so one failure doesn't
+      # hide another.
       - name: Build images
         run: |
           failed=()
@@ -51,22 +53,7 @@ jobs:
               failed+=("$dockerfile")
             fi
             echo "::endgroup::"
-          done <<'EOF'
-          services/pic-sure-gateway/Dockerfile services/pic-sure-gateway
-          services/pic-sure-operations-service/Dockerfile services/pic-sure-operations-service
-          services/pic-sure-hpds-query-service/Dockerfile services/pic-sure-hpds-query-service
-          services/pic-sure-logging/Dockerfile services/pic-sure-logging
-          services/pic-sure-visualization-service/Dockerfile services/pic-sure-visualization-service
-          services/pic-sure-auth-microapp/pic-sure-auth-services/Dockerfile services/pic-sure-auth-microapp
-          services/pic-sure-auth-microapp/pic-sure-auth-services/bdc.Dockerfile services/pic-sure-auth-microapp
-          services/pic-sure-auth-microapp/pic-sure-auth-db/Dockerfile services/pic-sure-auth-microapp/pic-sure-auth-db
-          services/pic-sure-hpds/docker/pic-sure-hpds/Dockerfile services/pic-sure-hpds
-          services/pic-sure-hpds/docker/pic-sure-hpds-etl/Dockerfile services/pic-sure-hpds
-          services/picsure-dictionary/Dockerfile services/picsure-dictionary
-          services/picsure-dictionary/bdc.Dockerfile services/picsure-dictionary
-          services/picsure-dictionary/aggregate/Dockerfile services/picsure-dictionary/aggregate
-          services/picsure-dictionary/dictionaryweights/Dockerfile services/picsure-dictionary/dictionaryweights
-          EOF
+          done < <(awk '!/^[[:space:]]*(#|$)/ && $2 !~ /^exempt:/ {print $1, $2}' .github/gates/docker-images.txt)
           if [ "${#failed[@]}" -gt 0 ]; then
             printf '::error::%s failed to build\n' "${failed[@]}"
             exit 1
