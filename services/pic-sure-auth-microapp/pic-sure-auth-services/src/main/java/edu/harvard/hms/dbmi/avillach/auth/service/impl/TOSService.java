@@ -3,7 +3,6 @@ package edu.harvard.hms.dbmi.avillach.auth.service.impl;
 import edu.harvard.hms.dbmi.avillach.auth.entity.TermsOfService;
 import edu.harvard.hms.dbmi.avillach.auth.entity.User;
 import edu.harvard.hms.dbmi.avillach.auth.repository.TermsOfServiceRepository;
-import edu.harvard.hms.dbmi.avillach.auth.utils.TermsOfServiceSanitizer;
 import edu.harvard.hms.dbmi.avillach.auth.repository.UserRepository;
 import edu.harvard.hms.dbmi.avillach.auth.rest.TermsOfServiceController;
 import jakarta.annotation.Nullable;
@@ -63,7 +62,7 @@ public class TOSService {
 
     public Optional<TermsOfService> updateTermsOfService(String html) {
         TermsOfService updatedTOS = new TermsOfService();
-        updatedTOS.setContent(TermsOfServiceSanitizer.sanitize(html));
+        updatedTOS.setContent(html);
         termsOfServiceRepo.save(updatedTOS);
         return termsOfServiceRepo.findTopByOrderByDateUpdatedDesc();
     }

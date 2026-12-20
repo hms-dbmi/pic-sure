@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.auth.rest;
 
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -31,6 +32,7 @@ import edu.harvard.hms.dbmi.avillach.auth.exceptions.GlobalExceptionHandler;
 import edu.harvard.hms.dbmi.avillach.auth.model.CustomUserDetails;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.TOSService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.UserService;
+import edu.harvard.hms.dbmi.avillach.commons.html.SanitizedHtmlRequestBodyAdvice;
 
 /**
  * The terms of service endpoints answer the HTML text of the current terms, the stored row's JSON after an update (or an empty 200 when the
@@ -46,7 +48,7 @@ class TermsOfServiceControllerTest {
     private final TOSService tosService = mock(TOSService.class);
     private final UserService userService = mock(UserService.class);
     private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new TermsOfServiceController(tosService, userService))
-        .setControllerAdvice(new GlobalExceptionHandler())
+        .setControllerAdvice(new GlobalExceptionHandler(), new SanitizedHtmlRequestBodyAdvice())
         .setMessageConverters(
             new StringHttpMessageConverter(StandardCharsets.UTF_8), new MappingJackson2HttpMessageConverter(FrozenWire.MAPPER)
         ).build();
@@ -89,6 +91,15 @@ class TermsOfServiceControllerTest {
 
         mockMvc.perform(post("/tos/update").contentType(MediaType.TEXT_HTML).content(HTML)).andExpect(status().isOk())
             .andExpect(content().string(FrozenWire.json(stored)));
+    }
+
+    @Test
+    void updatingTheTermsHandsTheServiceSanitizedHtml() throws Exception {
+        mockMvc.perform(
+            post("/tos/update").contentType(MediaType.TEXT_HTML).content(HTML + "<script>alert(1)</script><img src=x onerror=alert(1)>")
+        ).andExpect(status().isOk());
+
+        verify(tosService).updateTermsOfService(HTML + "<img src=\"x\" />");
     }
 
     @Test
