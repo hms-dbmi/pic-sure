@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import com.tngtech.archunit.core.domain.JavaAnnotation;
@@ -24,9 +26,10 @@ import com.tngtech.archunit.core.domain.JavaTypeVariable;
 import com.tngtech.archunit.core.domain.JavaWildcardType;
 
 /**
- * The rules that keep request and response models documented, as pure functions over imported classes. A
- * model with no {@code @Schema} still reaches the served document, where its fields appear with a type and
- * nothing that says what they mean or what a real value looks like.
+ * The rules over request and response models, as pure functions over imported classes. A model with no
+ * {@code @Schema} still reaches the served document, where its fields appear with a type and nothing that
+ * says what they mean or what a real value looks like. A request member that carries HTML is sanitized as
+ * the request is read.
  */
 public final class SchemaRules {
 
@@ -57,7 +60,19 @@ public final class SchemaRules {
         "java.util.concurrent.ConcurrentMap", "java.util.concurrent.ConcurrentHashMap"
     );
 
-    private static final Set<JavaModifier> NOT_SERIALISED = Set.of(JavaModifier.STATIC, JavaModifier.SYNTHETIC, JavaModifier.TRANSIENT);
+    /** The annotation that sanitizes an HTML request member, from {@code libs/pic-sure-spring-commons}. */
+    public static final String SANITIZED_HTML = "edu.harvard.hms.dbmi.avillach.commons.html.SanitizedHtml";
+
+    /** The advice that applies {@link #SANITIZED_HTML} to a {@code @RequestBody String} parameter. */
+    public static final String SANITIZED_HTML_ADVICE = "edu.harvard.hms.dbmi.avillach.commons.html.SanitizedHtmlRequestBodyAdvice";
+
+    private static final String IMPORT = "org.springframework.context.annotation.Import";
+    private static final String SWAGGER_REQUEST_BODY = "io.swagger.v3.oas.annotations.parameters.RequestBody";
+    private static final String STRING = "java.lang.String";
+    private static final String TEXT_HTML = "text/html";
+    private static final Pattern HTML_WORD = Pattern.compile("(?i)(?<![a-z])html(?![a-z])");
+
+    private static final Set<JavaModifier> NOT_SERIALISED =Set.of(JavaModifier.STATIC, JavaModifier.SYNTHETIC, JavaModifier.TRANSIENT);
 
     private SchemaRules() {}
 
@@ -211,6 +226,189 @@ public final class SchemaRules {
                 follow(field.getType(), module, SwaggerRules.at(module, model, field.getName()), new TreeSet<>());
             }
         }
+    }
+
+    /**
+     * {@code html-members-are-sanitized}: HTML that a documented handler accepts in a request body is sanitized as the request is read,
+     * rather than stored as posted and left to the frontend to clean.
+     *
+     * <p>A {@code @RequestBody String} parameter carries HTML when its handler's effective {@code consumes} names {@code text/html}, or
+     * when a swagger {@code @RequestBody} on it says HTML in its description. Any other {@code @RequestBody} type is walked the way
+     * {@code schema-documented-models} walks it, through generic arguments, array components, superclasses, {@code @JsonSubTypes} and
+     * the type of every serialised field, across the documented modules and the shared model libraries. A String field reached that way
+     * carries HTML when its name contains {@code html} in any case, or when its {@code @Schema} description, on the field or an accessor,
+     * says HTML as a word. A field hidden from the document is still read by Jackson, so it is checked too. Each such parameter and field
+     * carries {@code @SanitizedHtml}. A record component's annotation reaches the field because {@code @SanitizedHtml} targets fields.
+     *
+     * <p>{@code @SanitizedHtml} on a field works through Jackson alone. On a String parameter it works only through
+     * {@code SanitizedHtmlRequestBodyAdvice}, which lives outside every service's base package, so a module that puts it on a parameter
+     * also lists that advice in an {@code @Import}.
+     *
+     * <p>The rule matches on names and descriptions, so an HTML field called {@code message} with no description that says HTML passes.
+     *
+     * @param registry the parsed registry, which names the documented modules
+     * @param modules module path mapped to that module's imported classes
+     * @param sharedModelModules the module paths of the libraries that hold models the services share
+     * @return one violation per HTML parameter or field without {@code @SanitizedHtml}, and per module that sanitizes a parameter
+     *     without importing the advice
+     */
+    public static List<String> htmlMembersAreSanitized(
+        ModuleRegistry registry, Map<String, JavaClasses> modules, List<String> sharedModelModules
+    ) {
+        Map<String, JavaClasses> checked = new LinkedHashMap<>();
+        for (String module : registry.documentedModules()) {
+            if (modules.containsKey(module)) {
+                checked.put(module, modules.get(module));
+            }
+        }
+        List<String> documented = List.copyOf(checked.keySet());
+        for (String library : sharedModelModules) {
+            if (modules.containsKey(library)) {
+                checked.put(library, modules.get(library));
+            }
+        }
+        List<String> violations = new ArrayList<>();
+        HtmlWalk walk = new HtmlWalk(checked, new TreeSet<>(), violations);
+        for (String module : documented) {
+            boolean sanitizesAParameter = false;
+            for (JavaClass controller : Controllers.of(checked.get(module))) {
+                for (JavaMethod handler : Controllers.handlerMethods(controller)) {
+                    for (JavaParameter parameter : handler.getParameters()) {
+                        if (!parameter.isAnnotatedWith(SignatureRules.REQUEST_BODY)) {
+                            continue;
+                        }
+                        if (!parameter.getRawType().getName().equals(STRING)) {
+                            walk.follow(parameter.getType(), module, new TreeSet<>());
+                        } else if (parameter.isAnnotatedWith(SANITIZED_HTML)) {
+                            sanitizesAParameter = true;
+                        } else if (takesHtml(controller, handler, parameter)) {
+                            violations.add(
+                                SwaggerRules.at(module, controller, handler.getName())
+                                    + " takes an HTML @RequestBody String without @SanitizedHtml, so it is stored as posted"
+                            );
+                        }
+                    }
+                }
+            }
+            if (sanitizesAParameter && !importsAdvice(checked.get(module))) {
+                violations.add(
+                    module + " puts @SanitizedHtml on a @RequestBody String but no class lists SanitizedHtmlRequestBodyAdvice in an"
+                        + " @Import, so the body is stored as posted"
+                );
+            }
+        }
+        return violations;
+    }
+
+    /**
+     * One pass over the request model graph, looking for HTML String fields.
+     *
+     * @param checked module path mapped to the classes of every module the rule reads
+     * @param reached the names of the classes already visited, so each is checked once
+     * @param violations the list every finding is added to
+     */
+    private record HtmlWalk(Map<String, JavaClasses> checked, Set<String> reached, List<String> violations) {
+
+        private void follow(JavaType type, String module, Set<String> variables) {
+            if (type instanceof JavaParameterizedType parameterized) {
+                follow(parameterized.toErasure(), module, variables);
+                parameterized.getActualTypeArguments().forEach(argument -> follow(argument, module, variables));
+            } else if (type instanceof JavaGenericArrayType array) {
+                follow(array.getComponentType(), module, variables);
+            } else if (type instanceof JavaWildcardType wildcard) {
+                wildcard.getUpperBounds().forEach(bound -> follow(bound, module, variables));
+                wildcard.getLowerBounds().forEach(bound -> follow(bound, module, variables));
+            } else if (type instanceof JavaTypeVariable<?> variable) {
+                if (variables.add(variable.getName())) {
+                    variable.getUpperBounds().forEach(bound -> follow(bound, module, variables));
+                }
+            } else if (type instanceof JavaClass raw) {
+                if (raw.isArray()) {
+                    follow(raw.getComponentType(), module, variables);
+                } else {
+                    reach(raw.getName(), module);
+                }
+            }
+        }
+
+        private void reach(String name, String module) {
+            if (isFramework(name) || !reached.add(name)) {
+                return;
+            }
+            Stream.concat(Stream.of(module), checked.keySet().stream())
+                .filter(candidate -> checked.get(candidate).contain(name))
+                .findFirst()
+                .ifPresent(owner -> check(owner, checked.get(owner).get(name)));
+        }
+
+        private void check(String module, JavaClass model) {
+            if (model.isEnum()) {
+                return;
+            }
+            List<JavaField> read = fields(model).stream().filter(field -> isSerialised(model, field)).toList();
+            for (JavaField field : read) {
+                if (carriesHtml(model, field) && !field.isAnnotatedWith(SANITIZED_HTML)) {
+                    violations.add(
+                        SwaggerRules.at(module, model, field.getName())
+                            + " carries HTML from a request body without @SanitizedHtml, so it is stored as posted"
+                    );
+                }
+            }
+            model.getRawSuperclass().ifPresent(parent -> reach(parent.getName(), module));
+            subtypes(model).forEach(subtype -> reach(subtype, module));
+            for (JavaField field : read) {
+                follow(field.getType(), module, new TreeSet<>());
+            }
+        }
+    }
+
+    private static boolean carriesHtml(JavaClass model, JavaField field) {
+        if (!field.getRawType().getName().equals(STRING)) {
+            return false;
+        }
+        return field.getName().toLowerCase(Locale.ROOT).contains("html") || text(model, field, "description").filter(SchemaRules::saysHtml)
+            .isPresent();
+    }
+
+    private static boolean takesHtml(JavaClass controller, JavaMethod handler, JavaParameter parameter) {
+        boolean documentedAsHtml = parameter.getAnnotations().stream()
+            .filter(annotation -> annotation.getRawType().getName().equals(SWAGGER_REQUEST_BODY))
+            .anyMatch(annotation -> Annotations.string(annotation, "description").filter(SchemaRules::saysHtml).isPresent());
+        return documentedAsHtml || consumes(controller, handler).stream().anyMatch(type -> type.toLowerCase(Locale.ROOT).startsWith(TEXT_HTML));
+    }
+
+    private static List<String> consumes(JavaClass controller, JavaMethod handler) {
+        List<String> own = Controllers.MAPPING_ANNOTATIONS.stream()
+            .flatMap(name -> handler.getAnnotations().stream().filter(annotation -> annotation.getRawType().getName().equals(name)))
+            .flatMap(annotation -> strings(annotation, "consumes").stream())
+            .toList();
+        if (!own.isEmpty()) {
+            return own;
+        }
+        return controller.getAnnotations().stream()
+            .filter(annotation -> annotation.getRawType().getName().equals(ContentTypeRules.REQUEST_MAPPING))
+            .flatMap(annotation -> strings(annotation, "consumes").stream())
+            .toList();
+    }
+
+    private static List<String> strings(JavaAnnotation<?> annotation, String property) {
+        return annotation.getProperties().get(property) instanceof Object[] values
+            ? Stream.of(values).map(String::valueOf).toList()
+            : List.of();
+    }
+
+    private static boolean importsAdvice(JavaClasses classes) {
+        return classes.stream()
+            .flatMap(type -> type.getAnnotations().stream())
+            .filter(annotation -> annotation.getRawType().getName().equals(IMPORT))
+            .map(annotation -> annotation.getProperties().get("value"))
+            .filter(Object[].class::isInstance)
+            .flatMap(value -> Stream.of((Object[]) value))
+            .anyMatch(imported -> imported instanceof JavaClass type && type.getName().equals(SANITIZED_HTML_ADVICE));
+    }
+
+    private static boolean saysHtml(String description) {
+        return HTML_WORD.matcher(description).find();
     }
 
     private static boolean isFramework(String name) {

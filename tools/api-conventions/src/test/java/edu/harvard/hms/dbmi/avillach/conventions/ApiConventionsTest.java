@@ -194,6 +194,11 @@ class ApiConventionsTest {
     }
 
     @Test
+    void everyHtmlRequestMemberIsSanitized() {
+        report("html-members-are-sanitized", SchemaRules.htmlMembersAreSanitized(registry, modules, SchemaRules.SHARED_MODEL_MODULES));
+    }
+
+    @Test
     void noTestConstructorTakesAMock() {
         report("no-constructor-parameter-mocks", overAllTestModules(TestConventionRules::noConstructorParameterMocks));
     }
