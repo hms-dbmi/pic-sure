@@ -10,7 +10,10 @@
 #   make compare DATASET=all              the same for mini, 1000g, combined, synth and edge, then one report
 #   make qa-scenarios                     the three QA scenarios on the combined dataset: phenotype only, phenotype + genomic (BDC genomic settings),
 #                                         and the same with an empty genomic directory (which must FAIL with its cause)
-#   make qa-global                        the combined dataset on lane 2 twice (HPDS, open-mode HPDS and the API), with a global partition that has the root
+#   make qa-genomic                       a genomic store shaped like a release (two batch folders, a patient in both, a patient that is not in the phenotype
+#                                         data) checked against its genomic-expected.json (QA must pass), and the same with one group's genomic data
+#                                         removed (only genomic.groups may FAIL)
+#   make qa-global                       the combined dataset on lane 2 twice (HPDS, open-mode HPDS and the API), with a global partition that has the root
 #                                         \_studies_consents\ (QA must pass) and without it (global.studies_consents and the api.open cases FAIL on the
 #                                         missing root, nothing else)
 #   make jars | split | load | up | down | restart | clean | test
@@ -26,7 +29,10 @@
 # origin/<ref>, upstream/<ref> or a sha. The commit is extracted with git archive into work/src/services-<sha>/ and built there.
 # Genomic data of the authorized HPDS (DATASET=dir): GENOMIC=fixture (default: a small genomic store built from public VCFs, laid out
 # all/<group>/<chromosome>/), empty (the genomic directory with no dataset folder: HPDS cannot start, QA must FAIL) or off (phenotype only, no genomic
-# processor). GENOMIC_SPLIT_DIR (a directory of <partition>-allConcepts.csv) maps the fixture's samples to patients of the phenotype data;
+# processor), dir (GENOMIC_DIR=<folder with batchN/<chromosome>/>: an existing genomic copy, served read-write: HPDS writes cache files into it; QA reads
+# GENOMIC_EXPECT=<genomic-expected.json> and the optional GENOMIC_PANEL_PRESENCE, GENOMIC_PANEL_CHROMOSOMES, GENOMIC_MIN_GROUP, GENOMIC_FULL_SCAN=1,
+# GENOMIC_BUDGET, GENOMIC_GRAIN_BUDGET; make clean leaves that folder alone), release and release-gap (the fixture shaped like a release, for
+# qa-genomic). GENOMIC_SPLIT_DIR (a directory of <partition>-allConcepts.csv) maps the fixture's samples to patients of the phenotype data;
 # GENOMIC_PREFLIGHT=off starts HPDS on a genomic directory that fails the pre-flight (it then dies at start, which qa reports). SCENARIO_DATASET
 # (combined) is the dataset of qa-scenarios (a well-formed one with patients in two consents; mini has a deliberately malformed partition).
 # Dataset dir: HPDS_DIR (partition root), KEY_FILE. Open-mode HPDS: OPEN (1 = start it, default), OPEN_COLUMNMETA_DIR (per-partition
@@ -108,13 +114,32 @@ ifeq ($(filter $(GLOBAL),on no-root off),)
 $(error GLOBAL=$(GLOBAL): one of on, no-root, off)
 endif
 export GLOBAL
-ifeq ($(filter $(GENOMIC),fixture empty off),)
-$(error GENOMIC=$(GENOMIC): one of fixture, empty, off)
+ifeq ($(filter $(GENOMIC),fixture empty off dir release release-gap),)
+$(error GENOMIC=$(GENOMIC): one of fixture, empty, off, dir, release, release-gap)
 endif
-GENOMIC_ON := $(if $(filter dir,$(DATASET)),$(filter fixture empty,$(GENOMIC)))
+GENOMIC_DIR ?=
+GENOMIC_EXPECT ?=
+GENOMIC_PANEL_PRESENCE ?= $(CURDIR)/fixtures/genomic-panel-presence.tsv
+GENOMIC_PANEL_CHROMOSOMES ?= $(CURDIR)/fixtures/genomic-panel-chromosomes.tsv
+GENOMIC_FULL_SCAN ?=
+GENOMIC_MIN_GROUP ?=
+GENOMIC_BUDGET ?=
+GENOMIC_GRAIN_BUDGET ?=
+ifeq ($(DATASET)$(GENOMIC),dirdir)
+ifeq ($(GENOMIC_DIR),)
+$(error GENOMIC=dir needs GENOMIC_DIR=<folder with the batchN/<chromosome>/ folders of the genomic release>)
+endif
+endif
+GENOMIC_ON := $(if $(filter dir,$(DATASET)),$(filter fixture empty dir release release-gap,$(GENOMIC)))
 GENOMIC_WORK := $(CURDIR)/work/genomic/$(GENOMIC)
 HPDS_GENOMIC_OPTS := $(if $(GENOMIC_ON),-Dhpds.genomicProcessor.impl=localPatientDistributed -DHPDS_GENOMIC_DATA_DIRECTORY=/opt/local/hpds/all/)
-GENOMIC_ROOT := $(if $(GENOMIC_ON),$(GENOMIC_WORK)/all)
+GENOMIC_ROOT := $(if $(GENOMIC_ON),$(if $(filter dir,$(GENOMIC_ON)),$(abspath $(GENOMIC_DIR)),$(GENOMIC_WORK)/all))
+# the modes that are checked against a genomic-expected.json: a real copy (dir) or the release-shaped fixture, which brings its own panels
+GENOMIC_SHAPED := $(filter release release-gap,$(GENOMIC_ON))
+GENOMIC_EXPECT_FILE := $(if $(filter dir,$(GENOMIC_ON)),$(GENOMIC_EXPECT),$(if $(GENOMIC_SHAPED),$(GENOMIC_WORK)/genomic-expected.json))
+GENOMIC_PRESENCE_FILE := $(if $(GENOMIC_SHAPED),$(GENOMIC_WORK)/genomic-panel-presence.tsv,$(GENOMIC_PANEL_PRESENCE))
+GENOMIC_CHROMOSOMES_FILE := $(if $(GENOMIC_SHAPED),$(GENOMIC_WORK)/genomic-panel-chromosomes.tsv,$(GENOMIC_PANEL_CHROMOSOMES))
+GENOMIC_MIN := $(or $(GENOMIC_MIN_GROUP),$(if $(GENOMIC_SHAPED),1))
 # the genomic mount is read-write (HPDS writes its variant index caches into it) only when it holds genomic data
 GENOMIC_ACCESS := $(if $(GENOMIC_ON),rw,ro)
 export HPDS_GENOMIC_OPTS GENOMIC_ROOT GENOMIC_ACCESS
@@ -187,7 +212,7 @@ ifeq ($(REBUILD),1)
 .PHONY: $(SPLITTER_JAR)
 endif
 
-.PHONY: help jars _jars _prepare _checkout-loaders split load up down restart clean clean-data run compare urls qa qa-scenarios qa-global test _up-hpds _up-api _up-dict _image-hpds _image-api _image-dict _hpds-lanes _hpds-dir _genomic-prepare _hpds-open _hpds-open-start _open-columnmeta
+.PHONY: help jars _jars _prepare _checkout-loaders split load up down restart clean clean-data run compare urls qa qa-scenarios qa-genomic qa-global test _up-hpds _up-api _up-dict _image-hpds _image-api _image-dict _hpds-lanes _hpds-dir _genomic-prepare _hpds-open _hpds-open-start _open-columnmeta
 
 help:
 	@sed -n '1,/^SHELL/p' Makefile | grep '^#' | sed 's/^# \{0,1\}//'
@@ -327,13 +352,17 @@ _hpds-dir:
 	$(COMPOSE) --profile hpds up -d hpds-dir
 	@$(call wait_hpds,hpds-dir,$(HPDS_DIR_PORT))
 
-# the genomic directory of hpds-dir (GENOMIC=fixture|empty), then the pre-flight on it: the same check qa makes, before HPDS is started on a
+# the genomic directory of hpds-dir (GENOMIC=fixture|empty|release|release-gap are built here; dir is served as it is), then the pre-flight on it: the same check qa makes, before HPDS is started on a
 # directory it cannot start on (GENOMIC_PREFLIGHT=off skips it, to see HPDS fail)
 _genomic-prepare:
 ifeq ($(GENOMIC_ON),fixture)
 	@$(GUARD_WORK)
 	@$(MAKE) --no-print-directory _prepare SVC=loader
 	@python3 genomic.py build fixture --out "$(GENOMIC_WORK)" --loader-jar "$$(python3 services_ref.py get loader vcf)" $(if $(GENOMIC_SPLIT_DIR),--split-dir "$(GENOMIC_SPLIT_DIR)")
+else ifneq ($(GENOMIC_SHAPED),)
+	@$(GUARD_WORK)
+	@$(MAKE) --no-print-directory _prepare SVC=loader
+	@python3 genomic.py build fixture --out "$(GENOMIC_WORK)" --loader-jar "$$(python3 services_ref.py get loader vcf)" $(if $(GENOMIC_SPLIT_DIR),--split-dir "$(GENOMIC_SPLIT_DIR)") --folder-prefix batch --orphans 1 --twice 1 $(if $(filter release-gap,$(GENOMIC_ON)),--drop-group auto)
 else ifeq ($(GENOMIC_ON),empty)
 	@$(GUARD_WORK)
 	@python3 genomic.py build empty --out "$(GENOMIC_WORK)"
@@ -454,6 +483,7 @@ urls:
 # says QA PASS, FAIL or INCONCLUSIVE). Reports: work/report/qa/qa.json and qa.tsv. Counts only.
 QA_HPDS_PORT = $(if $(filter dir,$(STORE)),$(HPDS_DIR_PORT),$(HPDS_LANE$(subst lane,,$(STORE))_PORT))
 qa:
+	@$(if $(and $(filter dir,$(GENOMIC_ON)),$(if $(GENOMIC_EXPECT),,1)),echo "GENOMIC=dir: qa needs GENOMIC_EXPECT=<genomic-expected.json> (the exact expectations of the release)" >&2; exit 2)
 	@python3 qa.py --hpds "http://$(HPDS_HOST):$(QA_HPDS_PORT)" --hpds-container "picsure-local-hpds-$(STORE)" --store "$(SERVE_ROOT)" --user-id "$(API_USER_ID)" \
 	  $(if $(and $(GEN_OVERRIDES),$(if $(OPEN_COLUMNMETA_DIR),,1)),--loader-jar-file "$(GEN_OVERRIDES).jar") \
 	  $(if $(filter-out dir,$(DATASET)),--dataset $(DATASET)) \
@@ -465,7 +495,13 @@ qa:
 	  $$(docker ps --format '{{.Names}}' | grep -qx picsure-local-hpds-open && echo --open http://$(HPDS_HOST):$(HPDS_OPEN_PORT)) \
 	  $$(docker ps --format '{{.Names}}' | grep -qx picsure-local-query && echo --api http://$(API_HOST):$(API_QUERY_PORT)) \
 	  $$(docker ps --format '{{.Names}}' | grep -qx picsure-local-dict-api && echo --dict http://$(API_HOST):$(DICT_API_PORT)) \
-	  $(if $(GENOMIC_ON),--genomic-dir "$(GENOMIC_ROOT)" --genomic-manifest "$(GENOMIC_WORK)/genomic.json") \
+	  $(if $(filter fixture empty release release-gap,$(GENOMIC_ON)),--genomic-dir "$(GENOMIC_ROOT)" --genomic-manifest "$(GENOMIC_WORK)/genomic.json") \
+	  $(if $(filter dir,$(GENOMIC_ON)),--genomic-dir "$(GENOMIC_ROOT)") \
+	  $(if $(GENOMIC_EXPECT_FILE),--genomic-expect "$(GENOMIC_EXPECT_FILE)" --genomic-panel-presence "$(GENOMIC_PRESENCE_FILE)" --genomic-panel-chromosomes "$(GENOMIC_CHROMOSOMES_FILE)") \
+	  $(if $(and $(GENOMIC_ON),$(GENOMIC_MIN)),--genomic-min-group "$(GENOMIC_MIN)") \
+	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_FULL_SCAN)),--genomic-full-scan) \
+	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_BUDGET)),--genomic-budget "$(GENOMIC_BUDGET)") \
+	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_GRAIN_BUDGET)),--genomic-grain-budget "$(GENOMIC_GRAIN_BUDGET)") \
 	  --report-dir "$(QA_REPORT)" $(QA_ARGS)
 
 # The three scenarios on a small phenotype dataset (SCENARIO_DATASET, loaded by the CSVLoader of the ref), each started and checked on its own:
@@ -489,6 +525,28 @@ qa-scenarios:
 	  printf '%s\texit %s\t%s\n' "$$s" "$$rc" "$$line" >> "$(WORK)/report/scenarios.txt"; \
 	done; $(MAKE) --no-print-directory down > /dev/null 2>&1; \
 	if [ $$bad = 0 ]; then echo "scenarios: as expected (off PASS, fixture PASS, empty FAIL with its cause)"; else echo "scenarios: NOT as expected"; fi; exit $$bad
+
+# A genomic store shaped like a release on the same small phenotype dataset (batch1, batch2 under all/; each holds the consent groups of its studies in one
+# union index), checked against its genomic-expected.json and gene panels, twice:
+#   release      one patient is in both batches (HPDS logs one duplicate, counted once), one is not in the phenotype data    expected: QA PASS, the gates PASS
+#   release-gap  every patient of one group is left out of the genomic store while the expectations still list the group  expected: QA FAIL, genomic.groups only
+# Exits 1 unless both came out as expected (genomic.py expect). Reports: work/report/qa-<scenario>/ with the genomic-<grain>.csv files.
+qa-genomic:
+	@$(GUARD_WORK)
+	@$(if $(filter combined synth,$(SCENARIO_DATASET)),$(MAKE) --no-print-directory $(SPLITTER_JAR))
+	@$(MAKE) --no-print-directory REBUILD= split DATASET=$(SCENARIO_DATASET)
+	@$(MAKE) --no-print-directory REBUILD= load DATASET=$(SCENARIO_DATASET) FLOWS=csvloader-split
+	@set -u; store="$(WORK)/$(SCENARIO_DATASET)/csvloader-split/store"; split="$(WORK)/$(SCENARIO_DATASET)/split"; mkdir -p "$(WORK)/report"; \
+	vars="DATASET=dir HPDS_DIR=$$store KEY_FILE=$$store/encryption_key OPEN=0 GENOMIC_SPLIT_DIR=$$split"; bad=0; : > "$(WORK)/report/qa-genomic.txt"; \
+	for s in release release-gap; do \
+	  echo "=== genomic scenario $$s"; \
+	  $(MAKE) --no-print-directory up $$vars GENOMIC=$$s > "$(WORK)/report/up-$$s.log" 2>&1 || tail -3 "$(WORK)/report/up-$$s.log"; \
+	  $(MAKE) --no-print-directory qa $$vars GENOMIC=$$s QA_ARGS="--dataset $(SCENARIO_DATASET)" QA_REPORT="$(WORK)/report/qa-$$s" > "$(WORK)/report/qa-$$s.log" 2>&1; rc=$$?; \
+	  line=$$(grep '^QA ' "$(WORK)/report/qa-$$s.log" | tail -1); grep '^scenario:' "$(WORK)/report/qa-$$s.log" | head -1; echo "$$line"; \
+	  python3 genomic.py expect $$s "$(WORK)/report/qa-$$s/qa.json" "$(WORK)/report/qa-$$s.log" || { bad=1; echo "  scenario $$s: NOT as expected (qa exit $$rc): $(WORK)/report/qa-$$s.log"; }; \
+	  printf '%s\texit %s\t%s\n' "$$s" "$$rc" "$$line" >> "$(WORK)/report/qa-genomic.txt"; \
+	done; $(MAKE) --no-print-directory down > /dev/null 2>&1; \
+	if [ $$bad = 0 ]; then echo "genomic scenarios: as expected (release PASS, release-gap FAIL in genomic.groups only)"; else echo "genomic scenarios: NOT as expected"; fi; exit $$bad
 
 # The combined dataset on lane 2 (the CSVLoader of the ref; the only lane with a global partition), served with the open-mode HPDS and the API (the
 # query-service the website's open landing page asks), and checked by qa, twice:
