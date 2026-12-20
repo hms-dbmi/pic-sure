@@ -1186,7 +1186,8 @@ class ReleaseQaTest(GenomicQaBase):
                  "bytes negative": (["batches", "batch1", "bytes"], -2), "chromosomes not a list": (["chromosomes"], "1"), "chromosome a number": (["chromosomes"], [1]),
                  "info columns not strings": (["info_columns"], [None]), "group without batch": (["groups", "g", "batch"], None),
                  "group count a string": (["groups", "g", "index_patients"], "1"), "group entry a list": (["groups", "g"], []),
-                 "cross a string": (["cross_partition_patients_index"], "0"), "sum negative": (["patients_sum"], -1), "sum a bool": (["patients_sum"], True)}
+                 "cross a string": (["cross_partition_patients_index"], "0"), "sum negative": (["patients_sum"], -1), "sum a bool": (["patients_sum"], True),
+                 "no groups": (["groups"], {}), "no batches": (["batches"], {})}
         for name, (path, value) in cases.items():
             with open(self.expect, "w") as f:
                 json.dump(edit(path, value), f)

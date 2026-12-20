@@ -1264,7 +1264,7 @@ def read_expect(path):
     if not isinstance(data, dict) or data.get("version") != EXPECT_VERSION:
         return None, f"{name} is not version {EXPECT_VERSION}"
     bad = [k for k in ("chromosomes", "info_columns") if not is_names(data.get(k))]
-    bad += [k for k in ("batches", "groups") if not isinstance(data.get(k), dict)]
+    bad += [k for k in ("batches", "groups") if not isinstance(data.get(k), dict) or not data.get(k)]
     bad += [k for k in ("cross_partition_patients_index", "patients_sum") if not is_count(data.get(k))]
     if isinstance(data.get("batches"), dict):
         for b, e in data["batches"].items():
@@ -1433,7 +1433,7 @@ def check_genomic_groups(rep, hpds, consents, expect, presence, budget, min_grou
     check = "genomic.groups"
     groups = sorted(expect["groups"])
     if not groups:
-        rep.add(check, "groups", SKIP, "the expectations list no group")
+        rep.add(check, "groups", INCONCLUSIVE, "the expectations list no group")
         return
     clause = compare.values_filter(pheno.CONSENTS_PATH, groups)
     ans = timed(hpds, budget, consents, clause, "CATEGORICAL_CROSS_COUNT", gene_filter(presence))
@@ -1655,7 +1655,7 @@ def full_scan(rep, scan, hpds, presence, budget):
         rep.grain("release", metric="patients_with_any_annotated_variant", value="" if r["patients"] is None else r["patients"], note=r["note"])
         rep.grain("release", metric="variants_any_annotated", value="" if r["variants"] is None else r["variants"], note=r["note"])
     else:
-        rep.add(check, "any annotated variant", SKIP, "the values of Variant_severity are not listed")
+        rep.add(check, "any annotated variant", SKIP, scan.spent() or "the values of Variant_severity are not listed")
 
 
 def check_genomic_release(rep, hpds, opn, consents, expect, args, logs, manifest=None):
