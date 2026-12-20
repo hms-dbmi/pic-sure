@@ -205,6 +205,7 @@ def assign(ranked, members, orphans, n_groups, twice=0):
     taken = set()
     top = max([i for ids in members.values() for i in ids] or [FIRST_ID])
     orphan_ids = [top + 1000 + i for i in range(orphans)]
+    orphan_set = set(orphan_ids)  # the list is popped while dealing
     buckets.append((None, orphan_ids))
     plan, k = [], 0
     while k < len(ranked):
@@ -231,7 +232,7 @@ def assign(ranked, members, orphans, n_groups, twice=0):
         chosen = [(s, pid, o[0]) for s, pid, o in real if o][:twice]
         if len(chosen) < twice:  # no more patients who consent in two groups: the next patients go into the next group
             again = {pid for _, pid, _ in chosen}
-            chosen += [(s, pid, (g + 1) % n_groups) for s, pid, g in plan if pid not in again and pid not in orphan_ids][: twice - len(chosen)]
+            chosen += [(s, pid, (g + 1) % n_groups) for s, pid, g in plan if pid not in again and pid not in orphan_set][: twice - len(chosen)]
         plan = plan + chosen
     return plan
 
@@ -466,7 +467,7 @@ def build_fixture(out, loader_jar, split_dir=None, groups=2, orphans=3, vcf_dir=
         orphan_count = len(fixture_patients - set().union(*member_ids.values()))
         reachable = visible_estimate(members, variants, plan)
         silent = [p for p, n in reachable.items() if n == 0 and p != dropped and set(members[p]) & {pid for _, pid, _ in claimed}]
-        if silent:
+        if silent and (twice or drop or prefix != "group"):  # only the release-shaped builds need every group to be seen by a presence filter
             raise SystemExit(f"{len(silent)} group(s) of the fixture have no patient with a variant, so a presence filter could not see them: {', '.join(silent[:3])}")
     manifest = {
         "groups": {name: len({pid for _, pid, gg in plan if gg == i}) for i, name in enumerate(group_names) if any(gg == i for _, _, gg in plan)},
@@ -547,8 +548,6 @@ def problems(path):
     if not groups:
         return [f"{NO_FOLDERS}: {path} (it must hold one folder per study group, each with one folder per chromosome)"]
     out = []
-    if not os.access(path, os.W_OK):
-        out.append(f"the genomic data directory {path} is not writable: HPDS writes its cache files into the chromosome folders")
     if len(groups) > MAX_GROUPS:
         out.append(f"{len(groups)} study group folders under {path}: HPDS takes at most {MAX_GROUPS}")
     for g in groups:
@@ -561,6 +560,14 @@ def problems(path):
             if not os.path.isfile(os.path.join(path, g, c, "variantStore.javabin")):
                 out.append(f"{g}/{c} has no variantStore.javabin")
     return out
+
+
+def warnings(path):
+    """Sentences about a genomic directory that can be served but may not work as wanted (empty: none). HPDS runs as root in its container and writes
+    cache files into the chromosome folders; the user of this process may differ from it, so this is a warning: a load that cannot write shows in the log."""
+    if path and os.path.isdir(path) and not os.access(path, os.W_OK):
+        return [f"{path} is not writable by this user: HPDS writes its cache files into the chromosome folders (it runs as root in the container)"]
+    return []
 
 
 def summary(path):
@@ -652,6 +659,8 @@ def main(argv):
         if not found:
             g, c_ = summary(args.dir)
             say(f"genomic pre-flight: {g} study group(s), {c_} chromosome folder(s) in {args.dir}")
+            for w in warnings(args.dir):
+                sys.stderr.write(f"warning genomic pre-flight: {w}\n")
         return 1 if found else 0
     if args.kind == "empty":
         build_empty(args.out)

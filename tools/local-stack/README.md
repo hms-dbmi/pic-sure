@@ -360,15 +360,17 @@ release needs with `HPDS_JAVA_OPTS` (for example `-Xmx24g`).
 ```
 make up DATASET=dir HPDS_DIR=... KEY_FILE=... GENOMIC=dir GENOMIC_DIR=/data/genomic/releases/<release> HPDS_JAVA_OPTS=-Xmx24g
 make qa DATASET=dir HPDS_DIR=... KEY_FILE=... GENOMIC=dir GENOMIC_DIR=/data/genomic/releases/<release> GENOMIC_EXPECT=/data/genomic-expected.json \
-     [GENOMIC_PANEL_PRESENCE=<tsv> GENOMIC_PANEL_CHROMOSOMES=<tsv> GENOMIC_MIN_GROUP=50 GENOMIC_FULL_SCAN=1 GENOMIC_BUDGET=300 GENOMIC_GRAIN_BUDGET=120]
+     [GENOMIC_PANEL_PRESENCE=<tsv> GENOMIC_PANEL_CHROMOSOMES=<tsv> GENOMIC_MIN_GROUP=50 GENOMIC_FULL_SCAN=1 GENOMIC_BUDGET=300 GENOMIC_GRAIN_BUDGET=120 GENOMIC_SCAN_BUDGET=1800]
 ```
 
-`make qa` with `GENOMIC=dir` stops (exit 2) without `GENOMIC_EXPECT`. `qa.py` takes `--genomic-dir <dir>` and `--genomic-expect <json>`, optionally
+`GENOMIC=dir` needs `DATASET=dir` and `GENOMIC_DIR`; `make qa` with it stops at once (make's exit 2, before any recipe is listed or run, `make -n` included) without
+`GENOMIC_EXPECT`; `GENOMIC_DIR`, `GENOMIC_EXPECT` and the panel paths must hold no blank and no quote. The folder not being writable by the user who runs
+make is only a warning (HPDS runs as root in its container); a load that cannot write its cache shows in the log. `qa.py` takes `--genomic-dir <dir>` and `--genomic-expect <json>`, optionally
 `--genomic-panel-presence <tsv>`, `--genomic-panel-chromosomes <tsv>` (default `fixtures/genomic-panel-*.tsv`), `--genomic-min-group N` (default 50),
-`--genomic-full-scan`, `--genomic-budget S` (gating queries, 300 s) and `--genomic-grain-budget S` (the others, 120 s); the same flags work on the
-fixtures. `--genomic-expect` without `--genomic-dir`, or a panel or full-scan flag without `--genomic-expect`, is refused.
+`--genomic-full-scan`, `--genomic-budget S` (gating queries, 300 s), `--genomic-grain-budget S` (each other query, 120 s) and `--genomic-scan-budget S` (all
+the other queries together, 1800 s); the budgets must be above 0. The same flags work on the fixtures. `--genomic-expect` without `--genomic-dir`, or a panel or full-scan flag without `--genomic-expect`, is refused.
 
-`genomic-expected.json` (version 1, counts only): `{"version": 1, "release": str, "chromosomes": ["1", ..., "22", "X"], "info_columns": [str],
+`genomic-expected.json` (version 1, counts only; a file that does not have this shape gives one INCONCLUSIVE `genomic.expect` row naming what is wrong): `{"version": 1, "release": str, "chromosomes": ["1", ..., "22", "X"], "info_columns": [str],
 "batches": {"batchN": {"groups": [group], "patients": int, "objects": int|null, "bytes": int|null}}, "groups": {"<study>.<cN>": {"batch": str,
 "index_samples": int, "index_patients": int, "left_out_samples": int}}, "cross_partition_patients_index": int, "patients_sum": int, "definitions":
 {key: text}}`. `cross_partition_patients_index` is, over the patients, the batches holding them minus one: what HPDS logs as duplicate patients. A panel is a
@@ -383,14 +385,14 @@ reason, never INCONCLUSIVE, and these run. The rows are in `qa.json` under `resu
 | `genomic.load` | yes | from the whole container log: patients loaded + duplicates logged = `patients_sum`; duplicates <= `cross_partition_patients_index`; no duplicate line means none (HPDS writes it only above 0, so a line saying 0 is a FAIL) |
 | `genomic.columns` | yes | `INFO_COLUMN_LISTING` names exactly `info_columns` (a column several batches list counts once) |
 | `genomic.presence` | yes | a bounded filter, the union of the presence panel's genes (`Gene_with_variant`), counts patients: above 0 |
-| `genomic.groups` | yes | `CATEGORICAL_CROSS_COUNT` of `\_consents\` (the groups named as its values) under the presence filter, asked with every study partition and `_global`. Per group: FAIL only when no patient is visible and `index_patients` >= `--genomic-min-group`; visible above `index_patients` is a finding that gives the count (patients of the group that another batch loaded); the shortfall (index - left out - visible) is information; a group that is not a value of `\_consents\` is SKIP with the reason. Visible patients are those in the genomic and in the phenotype data |
+| `genomic.groups` | yes | an answer with no `\_consents\` map, or in which none of the expected groups is a value, is one INCONCLUSIVE row (the groups could not be looked at), not a pass. Otherwise `CATEGORICAL_CROSS_COUNT` of `\_consents\` (the groups named as its values) under the presence filter, asked with every study partition and `_global`. Per group: FAIL only when no patient is visible and `index_patients` >= `--genomic-min-group`; visible above `index_patients` is a finding that gives the count (patients of the group that another batch loaded); the shortfall (index - left out - visible) is information; a group that is not a value of `\_consents\` is SKIP with the reason. Visible patients are those in the genomic and in the phenotype data |
 | `genomic.open` | yes | the open HPDS (`--open`) does not return a count for a genomic filter (it has no genomic processor: its answer is an error); SKIP without `--open` |
 | `genomic.batch`, `chromosome`, `annotation`, `fullscan`, `release` | no | counts by grain: PASS, or SKIP with the reason; never INCONCLUSIVE |
 
 Outcome rules of a genomic query: every query has a time budget and its time is recorded (`seconds` in the row and in the CSV). A gating query over its
 budget is INCONCLUSIVE on purpose (a slow release is neither failed nor passed); a gating query that returns no usable answer is a FAIL. A non-gating query
 over its budget is SKIP, one that fails is SKIP with the reason (an HTTP 5xx of `VARIANT_COUNT_FOR_QUERY` is `service error`), and after three of them over
-their budget the rest of that scan is not asked. `--genomic-full-scan` adds the release as a whole: every annotation value with no gene, each gene of
+their budget, or when their total budget is spent, the rest of that scan is not asked (SKIP with that reason). `--genomic-full-scan` adds the release as a whole: every annotation value with no gene, each gene of
 the presence panel alone, and any annotated variant.
 
 Counts by grain are written next to `qa.json`, one CSV per grain (counts and the names of groups, genes, chromosomes and annotation values; no patient,

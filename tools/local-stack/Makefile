@@ -31,7 +31,7 @@
 # all/<group>/<chromosome>/), empty (the genomic directory with no dataset folder: HPDS cannot start, QA must FAIL) or off (phenotype only, no genomic
 # processor), dir (GENOMIC_DIR=<folder with batchN/<chromosome>/>: an existing genomic copy, served read-write: HPDS writes cache files into it; QA reads
 # GENOMIC_EXPECT=<genomic-expected.json> and the optional GENOMIC_PANEL_PRESENCE, GENOMIC_PANEL_CHROMOSOMES, GENOMIC_MIN_GROUP, GENOMIC_FULL_SCAN=1,
-# GENOMIC_BUDGET, GENOMIC_GRAIN_BUDGET; make clean leaves that folder alone), release and release-gap (the fixture shaped like a release, for
+# GENOMIC_BUDGET, GENOMIC_GRAIN_BUDGET, GENOMIC_SCAN_BUDGET; make clean leaves that folder alone), release and release-gap (the fixture shaped like a release, for
 # qa-genomic). GENOMIC_SPLIT_DIR (a directory of <partition>-allConcepts.csv) maps the fixture's samples to patients of the phenotype data;
 # GENOMIC_PREFLIGHT=off starts HPDS on a genomic directory that fails the pre-flight (it then dies at start, which qa reports). SCENARIO_DATASET
 # (combined) is the dataset of qa-scenarios (a well-formed one with patients in two consents; mini has a deliberately malformed partition).
@@ -125,9 +125,21 @@ GENOMIC_FULL_SCAN ?=
 GENOMIC_MIN_GROUP ?=
 GENOMIC_BUDGET ?=
 GENOMIC_GRAIN_BUDGET ?=
-ifeq ($(DATASET)$(GENOMIC),dirdir)
+GENOMIC_SCAN_BUDGET ?=
+# GENOMIC=dir serves a folder of DATASET=dir; its path and the expectations' path go into shell words, so no blank and no quote in them
+ifeq ($(GENOMIC),dir)
+ifneq ($(DATASET),dir)
+$(error GENOMIC=dir serves a genomic folder next to a partition set: it needs DATASET=dir (DATASET is "$(DATASET)"))
+endif
 ifeq ($(GENOMIC_DIR),)
 $(error GENOMIC=dir needs GENOMIC_DIR=<folder with the batchN/<chromosome>/ folders of the genomic release>)
+endif
+$(foreach v,GENOMIC_DIR GENOMIC_EXPECT GENOMIC_PANEL_PRESENCE GENOMIC_PANEL_CHROMOSOMES,$(if $(or $(findstring ",$($(v))),$(findstring ',$($(v))),$(word 2,$($(v)))),$(error $(v) must not contain a blank or a quote: "$($(v))")))
+# make qa stops here, before anything is asked, without the expectations (make -n shows the same refusal)
+ifneq ($(filter qa,$(MAKECMDGOALS)),)
+ifeq ($(GENOMIC_EXPECT),)
+$(error GENOMIC=dir needs GENOMIC_EXPECT=<genomic-expected.json> for make qa (the exact expectations of the release))
+endif
 endif
 endif
 GENOMIC_ON := $(if $(filter dir,$(DATASET)),$(filter fixture empty dir release release-gap,$(GENOMIC)))
@@ -483,7 +495,6 @@ urls:
 # says QA PASS, FAIL or INCONCLUSIVE). Reports: work/report/qa/qa.json and qa.tsv. Counts only.
 QA_HPDS_PORT = $(if $(filter dir,$(STORE)),$(HPDS_DIR_PORT),$(HPDS_LANE$(subst lane,,$(STORE))_PORT))
 qa:
-	@$(if $(and $(filter dir,$(GENOMIC_ON)),$(if $(GENOMIC_EXPECT),,1)),echo "GENOMIC=dir: qa needs GENOMIC_EXPECT=<genomic-expected.json> (the exact expectations of the release)" >&2; exit 2)
 	@python3 qa.py --hpds "http://$(HPDS_HOST):$(QA_HPDS_PORT)" --hpds-container "picsure-local-hpds-$(STORE)" --store "$(SERVE_ROOT)" --user-id "$(API_USER_ID)" \
 	  $(if $(and $(GEN_OVERRIDES),$(if $(OPEN_COLUMNMETA_DIR),,1)),--loader-jar-file "$(GEN_OVERRIDES).jar") \
 	  $(if $(filter-out dir,$(DATASET)),--dataset $(DATASET)) \
@@ -502,6 +513,7 @@ qa:
 	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_FULL_SCAN)),--genomic-full-scan) \
 	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_BUDGET)),--genomic-budget "$(GENOMIC_BUDGET)") \
 	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_GRAIN_BUDGET)),--genomic-grain-budget "$(GENOMIC_GRAIN_BUDGET)") \
+	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_SCAN_BUDGET)),--genomic-scan-budget "$(GENOMIC_SCAN_BUDGET)") \
 	  --report-dir "$(QA_REPORT)" $(QA_ARGS)
 
 # The three scenarios on a small phenotype dataset (SCENARIO_DATASET, loaded by the CSVLoader of the ref), each started and checked on its own:
