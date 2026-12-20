@@ -3,6 +3,7 @@ package edu.harvard.hms.dbmi.avillach.query.error;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.TypeMismatchException;
@@ -11,10 +12,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.context.request.ServletWebRequest;
 
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureExceptionAdvice;
+import edu.harvard.hms.dbmi.avillach.openapi.ErrorBodyAssertions;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsCommunicationException;
 
 /**
@@ -31,6 +34,19 @@ class GlobalExceptionHandlerTest {
 
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
         assertThat(resp.getBody()).containsEntry("errorType", "upstream_unavailable").containsEntry("message", "down");
+    }
+
+    @Test
+    void hpdsFailureBodyLeavesOutTheAddressThatWasCalled() {
+        HpdsCommunicationException failure = new HpdsCommunicationException(
+            "HPDS call failed", "http://hpds.internal:8080/PIC-SURE/v3/query",
+            new ResourceAccessException("I/O error on POST request for \"http://hpds.internal:8080/PIC-SURE/v3/query\": Connection refused")
+        );
+
+        ResponseEntity<Map<String, Object>> resp = handler.hpdsUnavailable(failure);
+
+        assertThat(resp.getBody()).containsEntry("message", "HPDS call failed");
+        ErrorBodyAssertions.assertHidesUpstreamDetail(resp.getStatusCode().value(), resp.getBody().toString(), Set.of("hpds.internal"));
     }
 
     @Test

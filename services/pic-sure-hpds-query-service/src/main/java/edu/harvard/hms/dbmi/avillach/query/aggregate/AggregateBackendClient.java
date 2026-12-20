@@ -66,7 +66,7 @@ public class AggregateBackendClient {
         try {
             return post(uri, chain(req)).retrieve().toEntity(String.class);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("Aggregate query/sync call failed: " + uri, e);
+            throw new HpdsCommunicationException("Aggregate query/sync call failed", uri, e);
         }
     }
 
@@ -76,7 +76,7 @@ public class AggregateBackendClient {
         try {
             return withAuth(http.post().uri(uri).contentType(MediaType.APPLICATION_JSON)).body(vizRequest).retrieve().body(String.class);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("Aggregate bin/continuous call failed: " + uri, e);
+            throw new HpdsCommunicationException("Aggregate bin/continuous call failed", uri, e);
         }
     }
 
@@ -106,7 +106,7 @@ public class AggregateBackendClient {
         try {
             return post(uri, body).retrieve().body(type);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("Aggregate backend call failed: " + uri, e);
+            throw new HpdsCommunicationException("Aggregate backend call failed", uri, e);
         }
     }
 

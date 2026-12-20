@@ -25,7 +25,8 @@ public class GlobalExceptionHandler extends PicsureErrorBodyAdvice {
     private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
-     * Answers a failed HPDS call with a 502 and logs its cause.
+     * Answers a failed HPDS call with a 502 and logs the address that was called and the cause. The body carries only the exception's fixed
+     * message, never the address.
      *
      * @param e the failure
      * @return the 502 response
@@ -34,7 +35,7 @@ public class GlobalExceptionHandler extends PicsureErrorBodyAdvice {
     public ResponseEntity<Map<String, Object>> hpdsUnavailable(HpdsCommunicationException e) {
         // The cause is a RestClientException whose message carries the HPDS status and response body. Without logging it
         // here, the 502 is undiagnosable from this service's logs.
-        logger.error("HPDS call failed, returning 502", e);
+        logger.error("HPDS call to {} failed, returning 502", e.getUpstreamUrl(), e);
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body("upstream_unavailable", e.getMessage()));
     }
 
