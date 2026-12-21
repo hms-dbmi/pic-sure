@@ -76,9 +76,10 @@ public class WorkbenchDownloadController {
         Map<String, LoggedCell> keptById = new LinkedHashMap<>();
         kept.forEach(cell -> keptById.put(cell.cellId(), cell));
         List<NotebookItem> items = log.effectiveLayout();
-        byte[] file = "ipynb".equals(format) ? NotebookBuilder.build(items, keptById, log.files())
-            : PyScriptBuilder.build(items, keptById, log.files());
+        boolean reproduced = log.reproduced();
+        byte[] file = "ipynb".equals(format) ? NotebookBuilder.build(items, keptById, log.files(), reproduced)
+            : PyScriptBuilder.build(items, keptById, log.files(), reproduced);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("X-Content-Type-Options", "nosniff")
-            .header("X-Download-Reproduced", String.valueOf(log.reproduced())).contentType(MediaType.APPLICATION_OCTET_STREAM).body(file);
+            .header("X-Download-Reproduced", String.valueOf(reproduced)).contentType(MediaType.APPLICATION_OCTET_STREAM).body(file);
     }
 }

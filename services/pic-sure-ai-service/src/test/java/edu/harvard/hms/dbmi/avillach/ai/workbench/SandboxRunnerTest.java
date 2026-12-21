@@ -637,6 +637,18 @@ class SandboxRunnerTest {
     }
 
     @Test
+    void aCloseThatLandsBeforeTheContainerExistsStillLeavesNoContainerBehind() {
+        load("alice");
+        // The close runs in the gap between the start's "not dead" check and the container being created: it has no container to remove.
+        bridge.beforeStart = () -> runner.close("alice");
+
+        assertThrows(WorkbenchException.class, () -> run("alice", "conv", "ok"));
+
+        runner.close("alice");
+        assertNothingLeft("alice");
+    }
+
+    @Test
     void closeDeletesTheSandboxTheFolderAndTheViews() {
         load("alice");
         run("alice", "conv", "ok");

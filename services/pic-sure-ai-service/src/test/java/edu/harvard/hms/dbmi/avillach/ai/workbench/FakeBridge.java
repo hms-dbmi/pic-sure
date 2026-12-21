@@ -23,6 +23,9 @@ class FakeBridge implements SandboxLauncher {
     volatile Consumer<FakeChannel> onChannel = channel -> {
     };
     volatile IOException startFailure;
+    /** Runs first in {@link #start}, before the container exists: where a test lands a close that races the start. */
+    volatile Runnable beforeStart = () -> {
+    };
 
     FakeBridge(FakeContainerRuntime runtime) {
         this.runtime = runtime;
@@ -30,6 +33,7 @@ class FakeBridge implements SandboxLauncher {
 
     @Override
     public BridgeChannel start(List<String> runtimeArgs, int maxLineBytes) throws IOException {
+        beforeStart.run();
         if (startFailure != null) {
             throw startFailure;
         }

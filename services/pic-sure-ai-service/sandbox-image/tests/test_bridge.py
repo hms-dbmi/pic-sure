@@ -83,6 +83,17 @@ def test_html_and_svg_get_no_such_result(bridge):
     assert "<b>" not in json.dumps(messages) and "<svg" not in json.dumps(messages)
 
 
+def test_a_bundle_with_no_allowed_form_is_reported_by_its_type_with_no_content(bridge):
+    messages = bridge.run(
+        "conv-a", 40,
+        "from IPython.display import display\n"
+        "display({'text/html': '<b>x</b>'}, raw=True)\n"
+        "display({'image/svg+xml': '<svg xmlns=\"http://www.w3.org/2000/svg\"/>'}, raw=True)\n",
+    )
+    assert [(m["mime"], m["body"]) for m in results(messages)] == [("text/html", ""), ("image/svg+xml", "")]
+    assert "<b>" not in json.dumps(messages) and "<svg" not in json.dumps(messages)
+
+
 def test_kernels_share_the_folder_but_not_variables(bridge):
     bridge.run("conv-b", 7, "secret = 41\nopen('cohort.csv', 'w').write('a\\n1\\n')")
     other = bridge.run("conv-c", 8, "import os\nprint(os.getcwd())\nprint(open('cohort.csv').read())\nsecret")

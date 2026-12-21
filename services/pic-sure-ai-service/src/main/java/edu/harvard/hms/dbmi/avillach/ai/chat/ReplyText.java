@@ -75,6 +75,16 @@ final class ReplyText {
             + "(?:selected variables|selection|variable list)\\b"
     );
     /** "No filters or selected variables were changed" says the opposite of a claim, and so does "nothing was added to your selection". */
+    private static final Pattern ASKS_ABOUT_EARLIER =
+        Pattern.compile("(?i)\\b(?:earlier|before|previous(?:ly)?|already|so far|last time|you (?:ran|did|loaded|set)|did you)\\b");
+    private static final Pattern ASKS_FOR_A_RUN = Pattern
+        .compile("(?i)\\b(?:run it|re-?run|run (?:this|that|the|these|those)|(?:run|do|try) (?:it )?again|execute|proceed|go ahead)\\b");
+
+    /** Whether a researcher's message asks about code that already ran, not for any to run now: a reply may then say "I ran". */
+    static boolean asksAboutEarlierCode(String message) {
+        return message != null && ASKS_ABOUT_EARLIER.matcher(message).find() && !ASKS_FOR_A_RUN.matcher(message).find();
+    }
+
     private static final Pattern NEGATION = Pattern.compile("(?i)\\b(?:no|none|not|nothing|never|unchanged)\\b|n't\\b");
     /**
      * The heading of a recap of the current state, "**Current state**", "Current screen state:" or "Current view:", with any text after it.
@@ -97,6 +107,29 @@ final class ReplyText {
         }
         for (String sentence : SENTENCE_END.split(text)) {
             if (QUERY_CLAIM.matcher(sentence).find() && !OFFER.matcher(sentence).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * "I've run the code", "the code raised an error", "I loaded the data": a sentence that says code ran or data was loaded. Only a
+     * sentence with no offer ("I can run it") and no negation ("I haven't run anything") counts.
+     */
+    private static final Pattern CODE_RAN_CLAIM = Pattern.compile(
+        "(?i)\\bI(?:'ve| have)?\\s+(?:just\\s+)?(?:run|ran|executed|loaded)\\b"
+            + "|\\b(?:the|your|this|that)\\s+(?:code|cell|script|snippet|analysis)\\s+(?:ran|was run|executed|raised|returned|printed|failed|produced|completed|finished)\\b"
+            + "|\\b(?:ran|executed)\\s+(?:successfully|without)\\b"
+    );
+
+    /** @return whether a sentence of the reply says code ran or data was loaded, as opposed to offering to or saying it did not */
+    static boolean claimsCodeRan(String text) {
+        if (text == null) {
+            return false;
+        }
+        for (String sentence : SENTENCE_END.split(text)) {
+            if (CODE_RAN_CLAIM.matcher(sentence).find() && !OFFER.matcher(sentence).find() && !NEGATION.matcher(sentence).find()) {
                 return true;
             }
         }

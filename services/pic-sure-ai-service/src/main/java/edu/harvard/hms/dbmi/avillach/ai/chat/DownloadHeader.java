@@ -13,6 +13,9 @@ final class DownloadHeader {
 
     static final String TITLE = "Analysis code from PIC-SURE";
     static final String NO_OUTPUTS = "This file holds the code only. Outputs are not included: no tables, figures or printed text.";
+    static final String REPRODUCED = "Reproduced: the assistant ran this code again in a clean session and got the same results.";
+    static final String NOT_REPRODUCED =
+        "Not reproduced: this code was not checked by running it again from scratch, so it may not give the same results when you run it.";
     static final String RUN_IT = "To run it, export the same cohort from PIC-SURE and save it beside this file as:";
     static final String NO_FILE = "No cohort file was recorded for this analysis.";
 

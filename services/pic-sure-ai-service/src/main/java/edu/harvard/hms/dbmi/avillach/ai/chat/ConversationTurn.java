@@ -14,7 +14,8 @@ import com.fasterxml.jackson.databind.JsonNode;
  *        then, and that is what counts
  * @param reply the reply the researcher was sent
  * @param toolResults every successful dictionary lookup this turn, in order, and every {@code run_code} cell that ran, with how it ended.
- *        Never shown to the model again; they rebuild what the guards have seen (see {@link EarlierTurns})
+ *        They rebuild what the guards have seen; only the {@code run_code} and {@code load_cohort} ones are shown to the model again (see
+ *        {@link EarlierTurns})
  * @param sentQuery the query the response sent the researcher, or null if it sent none. What the service proposed, not what is on their
  *        screen, which every request still carries: it is kept only to tell the model what the researcher has since removed by hand
  */

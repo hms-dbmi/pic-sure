@@ -44,6 +44,7 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ModelTurnResult;
 import edu.harvard.hms.dbmi.avillach.ai.model.ModelUnavailableException;
 import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 
@@ -142,6 +143,11 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
 
     static final String FALLBACK_TEXT =
         "I wasn't able to finish gathering the information for this request. Please try rephrasing, or ask again.";
+
+    /** Sent in place of a model reply: asked to wrap up with no results, gpt-oss wrote a results table that no code had computed. */
+    static final String UNFINISHED_ANALYSIS_TEXT =
+        "I reached the step limit for this message before the analysis was finished, so I'm not giving a summary. Only output shown "
+            + "in a code cell was computed. Say \"continue\" to carry on.";
 
     /**
      * What the researcher is told when the conversation they continued was dropped to make room; see {@link ConversationStore#evictionOf}.
@@ -339,6 +345,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         state.maxFilters = maxFilters;
         state.currentSearch = ChatStateValidator.searchText(request.search());
         state.asksToSelect = ProposalRules.asksToSelect(request.message());
+        state.asksAboutEarlierCode = ReplyText.asksAboutEarlierCode(request.message());
         // Before the request's own state, as the provenance.
         EarlierTurns.learnInto(state, earlier);
         // Only the modeled fields, the ones CurrentState shows the model: a path in authorizationFilters was never shown to it.
@@ -381,6 +388,13 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
                 log.debug("Reply says the selected variables changed but no query was accepted; asking the model to correct it");
                 history.add(new AssistantToolCallEntry(turn.text(), List.of()));
                 history.add(new UserEntry(SELECTION_REPAIR_MESSAGE));
+            } else if (claimsUnrunCode(turn, state)) {
+                // The model answers "Run: x = 1" with "I ran it" and no tool call, imitating its own earlier replies. One chance to run it.
+                state.codeClaimRepairAsked = true;
+                stats.corrections.add("codeClaimRepair");
+                log.debug("Reply says code ran or data loaded but no tool did this message; asking the model to run it or say so");
+                history.add(new AssistantToolCallEntry(turn.text(), List.of()));
+                history.add(new UserEntry(CODE_CLAIM_REPAIR_MESSAGE));
             } else {
                 break;
             }
@@ -388,7 +402,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         }
         // toolsStopped usually ends the loop on a reply in words, so it is checked first: the model answered after tool use was cut short.
         Stop stop = state.toolsStopped ? Stop.REPEATED_FAILURE : turn.hasToolCalls() ? Stop.ITERATION_CAP : Stop.NONE;
-        if (turn.hasToolCalls()) {
+        boolean unfinishedAnalysis = stop == Stop.ITERATION_CAP && state.workbenchOffered && isAnalysisUnfinished(turn.toolCalls(), state);
+        if (turn.hasToolCalls() && !unfinishedAnalysis) {
             // One last call so the model can answer from the results it has; the total stays bounded at maxIterations + 1.
             history.add(new AssistantToolCallEntry(turn.text(), turn.toolCalls()));
             turn.toolCalls().forEach(call -> history.add(new ToolResultEntry(call.id(), call.name(), CAP_REACHED_RESULT)));
@@ -401,9 +416,13 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             proposeCountedQuery(turn.text(), history, caller, state, stats);
         }
 
-        ChatResponse response =
-            respond(turn.hasToolCalls() ? null : turn.text(), state, request).withViews(state.viewRefs).withCohortLoads(state.cohortLoads)
-                .withCells(workbench ? workbenchTools.withChanges(owner, request.conversationId(), state.cells) : state.cells);
+        // Still claiming after the correction: no result is better than an invented one, and the claim is not kept for the model to copy.
+        boolean unrunClaim = !turn.hasToolCalls() && state.workbenchOffered && !state.analysisStepCalled && !state.asksAboutEarlierCode
+            && ReplyText.claimsCodeRan(turn.text());
+        String replyText =
+            unfinishedAnalysis ? UNFINISHED_ANALYSIS_TEXT : turn.hasToolCalls() ? null : unrunClaim ? NO_CODE_RAN_TEXT : turn.text();
+        ChatResponse response = respond(replyText, state, request).withViews(state.viewRefs).withCohortLoads(state.cohortLoads)
+            .withCells(workbench ? workbenchTools.withChanges(owner, request.conversationId(), state.cells) : state.cells);
         List<String> proposed = new ArrayList<>();
         if (response.query() != null) {
             proposed.add("query");
@@ -428,6 +447,18 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             LogSanitizer.clean(caller.userId()), LogSanitizer.clean(stats.summary())
         );
         return evicted.map(why -> response.withNotice(noticeFor(why))).orElse(response);
+    }
+
+    /**
+     * Whether the step limit cut an analysis short: code or a data load was still waiting to run, or the turn loaded data or ran code and
+     * no cell ran to the end. A cell that did run may only have been the model looking around, so waiting code counts on its own.
+     */
+    private static boolean isAnalysisUnfinished(List<RequestedToolCall> notRun, TurnState state) {
+        if (notRun.stream().anyMatch(call -> WorkbenchTools.ANALYSIS_STEPS.contains(call.name()))) {
+            return true;
+        }
+        boolean analysed = !state.cells.isEmpty() || !state.cohortLoads.isEmpty();
+        return analysed && state.cells.stream().noneMatch(cell -> cell.outcome() == CellOutcome.SUCCEEDED);
     }
 
     private static String noticeFor(ConversationStore.Eviction why) {
@@ -490,6 +521,21 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         "Your reply says the researcher's selected variables changed, but no proposal this message changed them: the propose_query "
             + "results say what their query, facets, and search are now. Write your whole reply to the researcher again, saying only what actually changed. "
             + "If you could not do what they asked, say so and what they can do instead. Do not mention this correction.";
+
+    static final String CODE_CLAIM_REPAIR_MESSAGE =
+        "Your reply says code ran or data was loaded, but you called no run_code or load_cohort tool for this message, so nothing ran. "
+            + "If the researcher asked for it, call the tool now. Otherwise write your whole reply again saying only what you actually did, "
+            + "and state no result you did not get from a tool. Do not mention this correction.";
+
+    static final String NO_CODE_RAN_TEXT =
+        "I didn't run any code or load any data for this message, so there are no results to report. Tell me what you'd like me to run, "
+            + "or say \"run it\" and I will.";
+
+    /** Whether the reply says code ran or data loaded when this message called nothing that could. */
+    private static boolean claimsUnrunCode(ModelTurnResult turn, TurnState state) {
+        return state.workbenchOffered && !turn.hasToolCalls() && !state.analysisStepCalled && !state.codeClaimRepairAsked
+            && !state.asksAboutEarlierCode && ReplyText.claimsCodeRan(turn.text());
+    }
 
     /** A counted query the reply says it applied is proposed after the loop instead, so that claim is left to it. */
     private static boolean claimsUnmadeSelectionChange(ModelTurnResult turn, TurnState state) {
@@ -593,6 +639,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             );
             long start = System.nanoTime();
             JsonNode arguments = readJson(call.argumentsJson());
+            state.analysisStepCalled |= WorkbenchTools.ANALYSIS_STEPS.contains(call.name());
             int runsBefore = state.codeRuns;
             state.cellOutcome = null;
             ToolResult result = state.toolsStopped ? ToolResult.failure(CAP_REACHED_RESULT)
@@ -614,7 +661,12 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
                 if (!WorkbenchTools.NAMES.contains(call.name())) {
                     state.learnPathsFrom(call.name(), result.content());
                 }
-                if (!ProposeQueryTool.NAME.equals(call.name()) && !WorkbenchTools.NAMES.contains(call.name())) {
+                // A cohort load is kept like a cell: only what the model was told (counts, column names, file name), so a later turn
+                // replays that the load happened instead of a bare reply that reads as if it were done in words.
+                if (
+                    WorkbenchTools.LOAD_COHORT.equals(call.name())
+                        || !ProposeQueryTool.NAME.equals(call.name()) && !WorkbenchTools.NAMES.contains(call.name())
+                ) {
                     state.toolOutputs.add(new ConversationTurn.ToolOutput(call.name(), call.argumentsJson(), result.content()));
                 }
                 if (SEARCH_CONCEPTS.equals(call.name())) {
@@ -637,7 +689,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             );
             log.debug(
                 "Tool result content: name={} id={} {}", LogSanitizer.clean(call.name()), LogSanitizer.clean(call.id()),
-                LogSanitizer.clean(result.content())
+                WorkbenchTools.SANDBOX_OUTPUT.contains(call.name()) ? "(sandbox output is not logged)"
+                    : LogSanitizer.clean(result.content())
             );
             history.add(new ToolResultEntry(call.id(), call.name(), result.content(), result.error()));
         }

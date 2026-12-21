@@ -226,6 +226,19 @@ class LoadCohortTest {
     }
 
     @Test
+    void aFilterChangedEarlierInTheSameTurnIsTheOneLoaded() {
+        stubHappyPath(CSV);
+        String narrowed = "{\"query\":{\"phenotypicClause\":{\"phenotypicFilterType\":\"FILTER\",\"conceptPath\":"
+            + "\"\\\\phs1\\\\demo\\\\sex\\\\\",\"values\":[\"Male\"]}}}";
+        Harness harness = new Harness(tools(loader()), toolCall("propose_query", narrowed), toolCall("load_cohort", "{}"), done("Loaded."));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        String submitted = server.findAll(postRequestedFor(urlEqualTo("/hpds/auth/query"))).getLast().getBodyAsString();
+        assertEquals("[\"Male\"]", args(submitted).path("query").path("phenotypicClause").path("values").toString(), submitted);
+    }
+
+    @Test
     void anExtraSelectedPathTheModelWasShownIsAddedAndCanonicalised() {
         stubHappyPath(CSV);
         String bmi = "\\phs1\\demo\\bmi\\";
@@ -716,6 +729,20 @@ class LoadCohortTest {
     }
 
     @Test
+    void aLoadThatSucceededIsKeptWithTheTurnSoALaterTurnCanSeeItHappened() {
+        stubHappyPath(CSV);
+        Harness harness = new Harness(tools(loader()), toolCall("load_cohort", "{}"), done("Loaded."));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        ConversationTurn.ToolOutput stored =
+            harness.store.turns(new ConversationStore.Key(CALLER.owner(), "conv-1")).get(0).toolResults().get(0);
+        assertEquals("load_cohort", stored.toolName());
+        assertTrue(stored.content().contains("\"rows\":3"), stored.content());
+        assertFalse(stored.content().contains(CANARY));
+    }
+
+    @Test
     void aFailedLoadLeavesNoCohortLoadInTheReply() {
         server.stubFor(post(urlEqualTo("/hpds/auth/query")).willReturn(aResponse().withStatus(403)));
         Harness harness = new Harness(tools(loader()), toolCall("load_cohort", "{}"), done("You do not have access."));
@@ -879,13 +906,12 @@ class LoadCohortTest {
     private static final class Harness {
 
         final FakeModel model;
+        final ConversationStore store = ToolUseLoopService.newConversationStore();
         final ToolUseLoopService loop;
 
         Harness(WorkbenchTools tools, ModelTurnResult... turns) {
             model = new FakeModel(turns);
-            loop = new ToolUseLoopService(
-                model, new NoGateway(), new ProposeQueryTool(JSON), 8, Set.of(), ToolUseLoopService.newConversationStore(), tools
-            );
+            loop = new ToolUseLoopService(model, new NoGateway(), new ProposeQueryTool(JSON), 8, Set.of(), store, tools);
         }
     }
 
