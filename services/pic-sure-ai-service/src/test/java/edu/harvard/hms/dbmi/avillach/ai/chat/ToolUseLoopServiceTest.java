@@ -91,20 +91,21 @@ class ToolUseLoopServiceTest {
     private static final CallerContext OPEN_CALLER = new CallerContext("Bearer picsure_s_x", "req-1", null, "open");
 
     @Test
-    void anAuthorizedCallerGetsBothTheExactAndTheOpenCountTools() {
+    void anAuthorizedCallerGetsOnlyTheExactCountTools() {
         FakeModelClient model = FakeModelClient.returning(doneTurn("ok"));
 
         new ToolUseLoopService(model, FakeToolGateway.listingCountTools(), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, AUTHORIZED_CALLER);
 
         assertEquals(
             List.of(
-                "search_concepts", "count_participants", "cross_count", "authorized_count_participants", "authorized_cross_count",
-                "authorized_study_counts", "propose_query"
+                "search_concepts", "authorized_count_participants", "authorized_cross_count", "authorized_study_counts", "propose_query"
             ), model.lastToolNames
         );
         assertFalse(model.lastSystemPrompt.contains("cannot count"), model.lastSystemPrompt);
         assertTrue(model.lastSystemPrompt.contains("exact counts"), model.lastSystemPrompt);
-        assertTrue(model.lastSystemPrompt.contains("say which kind it is"), model.lastSystemPrompt);
+        assertFalse(model.lastSystemPrompt.contains("The open count tools"), model.lastSystemPrompt);
+        assertTrue(model.lastSystemPrompt.contains("zero is a real result"), model.lastSystemPrompt);
+        assertTrue(model.lastSystemPrompt.contains("request access"), model.lastSystemPrompt);
         assertFalse(model.lastSystemPrompt.contains("{{"), "every placeholder is filled");
     }
 
@@ -163,7 +164,7 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void anAuthorizedCallersOpenCountCallReachesTheGateway() {
+    void anAuthorizedCallersOpenCountCallIsRefusedEvenIfTheModelMakesIt() {
         String searchResult = "{\"concepts\":[{\"conceptPath\":\"\\\\demo\\\\body\\\\bmi\\\\\"}]}";
         String count =
             "{\"query\":{\"phenotypicClause\":{\"phenotypicFilterType\":\"REQUIRED\",\"conceptPath\":\"\\\\demo\\\\body\\\\bmi\\\\\"}}}";
@@ -174,25 +175,25 @@ class ToolUseLoopServiceTest {
 
         new ToolUseLoopService(model, tools, PROPOSE_QUERY_TOOL, 8).handle(REQUEST, AUTHORIZED_CALLER);
 
-        assertEquals(List.of("search_concepts", "count_participants"), tools.calls.stream().map(c -> c.name).toList());
+        assertEquals(List.of("search_concepts"), tools.calls.stream().map(c -> c.name).toList());
     }
 
     @Test
     void aPathOnlyACrossCountReturnedIsStillUnseen() {
-        // An open CROSS_COUNT is keyed by internal consent paths the open channel put in; they must not pass the path guard.
+        // A CROSS_COUNT can be keyed by internal consent paths; they must not pass the path guard.
         String consentPath = "\\\\_studies_consents\\\\phs000001\\\\";
         String crossCountResult = "{\"cells\":[{\"conceptPath\":\"" + consentPath + "\",\"count\":40}]}";
         String proposal =
             "{\"query\":{\"phenotypicClause\":{\"phenotypicFilterType\":\"REQUIRED\",\"conceptPath\":\"" + consentPath + "\"}}}";
         FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
+            toolCallTurn("authorized_cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
             toolCallTurn("authorized_count_participants", proposal), doneTurn("Done")
         );
         FakeToolGateway tools = FakeToolGateway.returning(crossCountResult);
 
         new ToolUseLoopService(model, tools, PROPOSE_QUERY_TOOL, 8).handle(REQUEST, AUTHORIZED_CALLER);
 
-        assertEquals(List.of("cross_count"), tools.calls.stream().map(c -> c.name).toList());
+        assertEquals(List.of("authorized_cross_count"), tools.calls.stream().map(c -> c.name).toList());
     }
 
     @Test
@@ -200,7 +201,7 @@ class ToolUseLoopServiceTest {
         String consentPath = "\\\\_studies_consents\\\\phs000001\\\\";
         String crossCountResult = "{\"cells\":[{\"conceptPath\":\"" + consentPath + "\",\"count\":40}]}";
         FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
+            toolCallTurn("authorized_cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
             doneTurn("About 40 participants are in `\\_studies_consents\\phs000001\\`.")
         );
 
@@ -1614,19 +1615,6 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void anAuthorizedCallersOpenCountedQueryIsProposedForReviewLikeAnyCount() {
-        FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("count_participants", "{\"query\":" + AGE_QUERY + "}"),
-            doneTurn("About 3,102 participants. I included the age variable in the query.")
-        );
-
-        ChatResponse response = new ToolUseLoopService(model, FakeToolGateway.returning(DICTIONARY_RESULT), PROPOSE_QUERY_TOOL, 8)
-            .handle(REQUEST, AUTHORIZED_CALLER);
-
-        assertEquals(AGE_PATH, response.query().path("phenotypicClause").path("conceptPath").asText());
-    }
-
-    @Test
     void aCountedQueryIsNotProposedWhenTheReplyOnlyOffersToChangeTheQuery() {
         FakeModelClient model = FakeModelClient.returning(
             toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("count_participants", "{\"query\":" + AGE_QUERY + "}"),
@@ -2273,7 +2261,7 @@ class ToolUseLoopServiceTest {
 
         private List<ToolDefinition> listed = List.of();
 
-        /** A gateway that lists a search tool and both open-only count tools, as the real MCP endpoint does. */
+        /** A gateway that lists a search tool and the open and the authorized count tools, as the real MCP endpoint does. */
         static FakeToolGateway listingCountTools() {
             FakeToolGateway gateway = new FakeToolGateway();
             gateway.listed = List.of(

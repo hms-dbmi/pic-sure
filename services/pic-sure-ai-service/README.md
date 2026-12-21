@@ -83,10 +83,10 @@ The gateway's MCP tools (from `pic-sure-mcp`) plus one local tool, minus exclusi
 - `authorized_count_participants`, `authorized_cross_count`, `authorized_study_counts`: exact counts filtered by the caller's own
   consents, run with their token. `authorized_study_counts` is participants per study: by study consent concept when the open channel
   lists them per study, otherwise (the usual case) by dataset from the dictionary (see `pic-sure-mcp`). **Offered to logged-in (`authorized`) callers only.**
-- `count_participants`, `cross_count`: obfuscated open-access counts that ignore consents. Offered to every caller. A logged-in
-  researcher can see both the open and the authorized pages, so they get both kinds of count; their system prompt says to prefer an
-  exact count for data they can access, to name which kind each number is, and never to combine or compare the two.
-  Open-access callers get only these, with a prompt that says counts are obfuscated, but they are rejected with 403 before the tool set is chosen (see [Who may use the assistant](#who-may-use-the-assistant)), so that path is currently unreachable through the gateway.
+- `count_participants`, `cross_count`: obfuscated open-access counts that ignore consents. Offered only to open-access turns: a
+  request with `openAccess: true` (the Discover page), or an open-access caller. A turn never gets both kinds of count, so an
+  obfuscated number is not mistaken for the researcher's own. Open-access callers are rejected with 403 before the tool set is chosen
+  (see [Who may use the assistant](#who-may-use-the-assistant)), so through the gateway only the `openAccess` flag reaches these.
 - `get_adapter_code`: withheld by default (`AI_MCP_EXCLUDED_TOOLS`).
 - `propose_query` (local, never sent to the gateway): proposes a query, facet selection and/or search for the researcher to review.
   The selected variables are a change (`addSelect` / `removeSelect`), not a list.

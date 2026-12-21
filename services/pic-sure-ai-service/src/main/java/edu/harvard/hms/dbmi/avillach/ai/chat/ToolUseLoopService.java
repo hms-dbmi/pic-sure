@@ -80,15 +80,15 @@ class ToolUseLoopService implements ChatOrchestrator {
     );
 
     /**
-     * A logged-in researcher may see both the open and the authorized pages, so they get both kinds of count: exact ones on the authorized
-     * channel with their own token, and obfuscated open ones. The prompt keeps the two apart. Open callers get no authorized tools.
+     * A logged-in researcher on an authorized page gets exact counts only, so an obfuscated number is never taken for theirs. Open-access
+     * pages and open callers get the open counts instead; the two are never offered together.
      */
     static final String AUTHORIZED_PROMPT = PROMPT_TEMPLATE.replace(
         "{{capabilities}}",
-        "You can search the data dictionary, list facets, and run exact counts filtered by the researcher's own consents as well as obfuscated open-access counts,"
+        "You can search the data dictionary, list facets, and run exact counts filtered by the researcher's own consents,"
     ).replace(
         "{{counts}}",
-        "The authorized count tools give exact counts, limited to the studies and consents the researcher can access, so they find no one in a study outside that access. The open count tools give obfuscated open-access counts that ignore their consents. Use an exact count by default; use an open count when they ask for a feasibility check or an open-access number, or when an exact count finds no one or is refused for lack of access and the data may be outside what they can access. Report each number separately and say which kind it is; you may say an open count was run because the exact count found no one or was refused, but never present an open count as exact, add the two, or treat their difference as meaningful."
+        "The authorized count tools give exact counts, limited to the studies and consents the researcher can access. A count of zero is a real result: report it as zero and do not guess why. If a count is refused for lack of access, say so and that they may need to request access to that data. You have no open-access counts here; if they ask for an open-access number or a feasibility check beyond their access, say the Discover page gives those."
     );
 
     private static final String AUTHORIZED_COUNT_PARTICIPANTS = "authorized_count_participants";
@@ -96,6 +96,9 @@ class ToolUseLoopService implements ChatOrchestrator {
     /** Tools that run on the authorized channel with the caller's token, which an open caller's token cannot use. */
     static final Set<String> AUTHORIZED_ONLY_TOOLS =
         Set.of(AUTHORIZED_COUNT_PARTICIPANTS, "authorized_cross_count", "authorized_study_counts");
+
+    /** The obfuscated count tools, withheld from an authorized turn. */
+    static final Set<String> OPEN_ONLY_TOOLS = Set.of("count_participants", "cross_count");
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -240,7 +243,7 @@ class ToolUseLoopService implements ChatOrchestrator {
     }
 
     private boolean isExcluded(String tool, CallerContext caller) {
-        return excludedTools.contains(tool) || !isAuthorized(caller) && AUTHORIZED_ONLY_TOOLS.contains(tool);
+        return excludedTools.contains(tool) || (isAuthorized(caller) ? OPEN_ONLY_TOOLS : AUTHORIZED_ONLY_TOOLS).contains(tool);
     }
 
     private ChatResponse handleTurn(
