@@ -89,6 +89,11 @@ final class SandboxSession {
             kill("start failed");
             throw new WorkbenchException("The analysis sandbox could not be started.", e);
         }
+        if (dead.get()) {
+            // A kill ran while the container was being created. It had nothing to remove, and it cannot run twice, so this does it.
+            removeLateStart();
+            throw new WorkbenchException(STOPPED);
+        }
         reader = Thread.ofVirtual().name("sbx-reader-" + sessionId).start(this::readLoop);
         BridgeEvent first = next(config.readyTimeout());
         if (first == null) {
@@ -100,6 +105,18 @@ final class SandboxSession {
             throw new WorkbenchException("The analysis sandbox did not start correctly.");
         }
         verifyImage();
+    }
+
+    /** Removes a container that came up after the session was already killed. Never throws. */
+    private void removeLateStart() {
+        BridgeChannel current = channel;
+        if (current != null) {
+            current.destroy();
+            current.closeInput();
+        }
+        String name = SandboxSpec.containerName(sessionId);
+        bestEffort(List.of("kill", name));
+        bestEffort(List.of("rm", "--force", name));
     }
 
     /** True once the container has been started, whether or not it is still alive. */

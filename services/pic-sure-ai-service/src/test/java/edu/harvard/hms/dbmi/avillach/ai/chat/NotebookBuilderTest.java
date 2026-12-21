@@ -57,12 +57,31 @@ class NotebookBuilderTest {
         return cells;
     }
 
+    private static byte[] built(List<NotebookItem> items, Map<String, LoggedCell> cells, List<String> files) {
+        return NotebookBuilder.build(items, cells, files, false);
+    }
+
+    @Test
+    void theHeaderSaysWhetherTheCodeWasReproduced() throws Exception {
+        LoggedCell one = cell("c1", "x = 1", CellOutcome.SUCCEEDED);
+        List<NotebookItem> layout = NotebookItem.defaultLayout(List.of(one));
+
+        String matched = notebook(NotebookBuilder.build(layout, byId(one), List.of(), true)).path("cells").get(0).path("source").toString();
+        String unchecked =
+            notebook(NotebookBuilder.build(layout, byId(one), List.of(), false)).path("cells").get(0).path("source").toString();
+
+        assertTrue(matched.contains(DownloadHeader.REPRODUCED), matched);
+        assertFalse(matched.contains(DownloadHeader.NOT_REPRODUCED), matched);
+        assertTrue(unchecked.contains(DownloadHeader.NOT_REPRODUCED), unchecked);
+        assertFalse(unchecked.contains(DownloadHeader.REPRODUCED), unchecked);
+    }
+
     @Test
     void theFileHoldsNoCanaryAndEveryCodeCellHasEmptyOutputsAndNullExecutionCount() throws Exception {
         LoggedCell one = cell("c1", "print(df.age.mean())", CellOutcome.SUCCEEDED);
         LoggedCell two = cell("c2", "df.plot()", CellOutcome.SUCCEEDED);
 
-        byte[] bytes = NotebookBuilder.build(NotebookItem.defaultLayout(List.of(one, two)), byId(one, two), List.of("q1.csv"));
+        byte[] bytes = built(NotebookItem.defaultLayout(List.of(one, two)), byId(one, two), List.of("q1.csv"));
 
         assertFalse(new String(bytes, StandardCharsets.UTF_8).contains("CANARY"));
         for (JsonNode code : codeCells(notebook(bytes))) {
@@ -75,7 +94,7 @@ class NotebookBuilderTest {
     void theNotebookHasTheNbformat4Point5Shape() throws Exception {
         LoggedCell one = cell("c1", "x = 1", CellOutcome.SUCCEEDED);
 
-        JsonNode notebook = notebook(NotebookBuilder.build(NotebookItem.defaultLayout(List.of(one)), byId(one), List.of("q1.csv")));
+        JsonNode notebook = notebook(built(NotebookItem.defaultLayout(List.of(one)), byId(one), List.of("q1.csv")));
 
         assertEquals(4, notebook.path("nbformat").asInt());
         assertEquals(5, notebook.path("nbformat_minor").asInt());
@@ -103,8 +122,7 @@ class NotebookBuilderTest {
         LoggedCell two = cell("c2", "second", CellOutcome.SUCCEEDED);
         LoggedCell three = cell("c3", "third", CellOutcome.SUCCEEDED);
 
-        JsonNode notebook =
-            notebook(NotebookBuilder.build(NotebookItem.defaultLayout(List.of(one, two, three)), byId(one, two, three), List.of("q1.csv")));
+        JsonNode notebook = notebook(built(NotebookItem.defaultLayout(List.of(one, two, three)), byId(one, two, three), List.of("q1.csv")));
 
         assertEquals("markdown", notebook.path("cells").get(0).path("cell_type").asText(), "the header comes first");
         assertEquals(List.of("first", "second", "third"), codeCells(notebook).stream().map(NotebookBuilderTest::joined).toList());
@@ -117,7 +135,7 @@ class NotebookBuilderTest {
         List<NotebookItem> items =
             List.of(new NotebookItem.Markdown("# Age"), new NotebookItem.CellRef("c2"), new NotebookItem.Markdown("Done"));
 
-        JsonNode notebook = notebook(NotebookBuilder.build(items, byId(one, two), List.of()));
+        JsonNode notebook = notebook(built(items, byId(one, two), List.of()));
 
         List<String> kinds = new java.util.ArrayList<>();
         notebook.path("cells").forEach(cell -> kinds.add(cell.path("cell_type").asText() + ":" + joined(cell)));
@@ -143,24 +161,21 @@ class NotebookBuilderTest {
             all.put(id, log.find(id).orElseThrow());
         }
 
-        JsonNode notebook = notebook(NotebookBuilder.build(NotebookItem.defaultLayout(log.kept()), all, List.of("q1.csv")));
+        JsonNode notebook = notebook(built(NotebookItem.defaultLayout(log.kept()), all, List.of("q1.csv")));
 
         assertEquals(List.of("good version"), codeCells(notebook).stream().map(NotebookBuilderTest::joined).toList());
     }
 
     @Test
     void aLayoutNamingACellTheMapDoesNotHoldIsRefused() {
-        assertThrows(
-            IllegalArgumentException.class, () -> NotebookBuilder.build(List.of(new NotebookItem.CellRef("c9")), Map.of(), List.of())
-        );
+        assertThrows(IllegalArgumentException.class, () -> built(List.of(new NotebookItem.CellRef("c9")), Map.of(), List.of()));
     }
 
     @Test
     void theHeaderListsTheCohortFilesFromTheRecordsAndNotFromTheCode() throws Exception {
         LoggedCell one = cell("c1", "pd.read_csv('other.csv')", CellOutcome.SUCCEEDED);
 
-        JsonNode notebook =
-            notebook(NotebookBuilder.build(NotebookItem.defaultLayout(List.of(one)), byId(one), List.of("11111111-2222.csv")));
+        JsonNode notebook = notebook(built(NotebookItem.defaultLayout(List.of(one)), byId(one), List.of("11111111-2222.csv")));
 
         String header = joined(notebook.path("cells").get(0));
         assertTrue(header.contains("11111111-2222.csv"), header);
@@ -173,7 +188,7 @@ class NotebookBuilderTest {
         LoggedCell one = cell("c1", "x", CellOutcome.SUCCEEDED);
         List<String> files = List.of("../etc/passwd", "a b.csv", "`; rm -rf ~`.csv", "q1\n# injected.csv", "ok.csv");
 
-        JsonNode notebook = notebook(NotebookBuilder.build(NotebookItem.defaultLayout(List.of(one)), byId(one), files));
+        JsonNode notebook = notebook(built(NotebookItem.defaultLayout(List.of(one)), byId(one), files));
 
         String header = joined(notebook.path("cells").get(0));
         assertTrue(header.contains("ok.csv"), header);
@@ -187,14 +202,14 @@ class NotebookBuilderTest {
         String tricky = "s = \"\"\"triple\nquoted\"\"\"\r\n%matplotlib inline\n!ls -la\nprint('héllo ✓ \u2028 end')\n";
         LoggedCell one = cell("c1", tricky, CellOutcome.SUCCEEDED);
 
-        JsonNode notebook = notebook(NotebookBuilder.build(NotebookItem.defaultLayout(List.of(one)), byId(one), List.of("q1.csv")));
+        JsonNode notebook = notebook(built(NotebookItem.defaultLayout(List.of(one)), byId(one), List.of("q1.csv")));
 
         assertEquals(tricky, joined(codeCells(notebook).get(0)));
     }
 
     @Test
     void anEmptyLayoutStillMakesAValidNotebookWithOnlyTheHeader() throws Exception {
-        JsonNode notebook = notebook(NotebookBuilder.build(List.of(), Map.of(), List.of()));
+        JsonNode notebook = notebook(built(List.of(), Map.of(), List.of()));
 
         assertEquals(1, notebook.path("cells").size());
         assertEquals("markdown", notebook.path("cells").get(0).path("cell_type").asText());

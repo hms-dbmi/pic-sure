@@ -24,10 +24,11 @@ final class NotebookBuilder {
      * @param items the cells and markdown to include, in order
      * @param cellsById the log's cells, by id
      * @param cohortFiles the cohort files the session loaded, from the service's records
+     * @param reproduced whether a replay of exactly these cells matched, which the header says
      * @return the notebook, as UTF-8 JSON
      * @throws IllegalArgumentException when an item names a cell that is not in {@code cellsById}
      */
-    static byte[] build(List<NotebookItem> items, Map<String, LoggedCell> cellsById, List<String> cohortFiles) {
+    static byte[] build(List<NotebookItem> items, Map<String, LoggedCell> cellsById, List<String> cohortFiles, boolean reproduced) {
         ObjectNode notebook = JSON.createObjectNode();
         notebook.put("nbformat", 4);
         notebook.put("nbformat_minor", 5);
@@ -36,7 +37,7 @@ final class NotebookBuilder {
         metadata.putObject("language_info").put("name", "python");
         ArrayNode cells = notebook.putArray("cells");
         int[] counter = {0};
-        cells.add(markdown(counter, headerMarkdown(DownloadHeader.usableFiles(cohortFiles))));
+        cells.add(markdown(counter, headerMarkdown(DownloadHeader.usableFiles(cohortFiles), reproduced)));
         for (NotebookItem item : items) {
             if (item instanceof NotebookItem.CellRef ref) {
                 LoggedCell cell = cellsById.get(ref.cellId());
@@ -55,9 +56,9 @@ final class NotebookBuilder {
         }
     }
 
-    private static String headerMarkdown(List<String> files) {
-        StringBuilder text =
-            new StringBuilder("# ").append(DownloadHeader.TITLE).append("\n\n").append(DownloadHeader.NO_OUTPUTS).append("\n\n");
+    private static String headerMarkdown(List<String> files, boolean reproduced) {
+        StringBuilder text = new StringBuilder("# ").append(DownloadHeader.TITLE).append("\n\n").append(DownloadHeader.NO_OUTPUTS)
+            .append("\n\n").append(reproduced ? DownloadHeader.REPRODUCED : DownloadHeader.NOT_REPRODUCED).append("\n\n");
         if (files.isEmpty()) {
             return text.append(DownloadHeader.NO_FILE).toString();
         }

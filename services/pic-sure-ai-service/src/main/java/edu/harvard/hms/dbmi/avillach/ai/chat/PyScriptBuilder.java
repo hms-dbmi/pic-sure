@@ -17,13 +17,15 @@ final class PyScriptBuilder {
      * @param items the cells and markdown to include, in order
      * @param cellsById the log's cells, by id
      * @param cohortFiles the cohort files the session loaded, from the service's records
+     * @param reproduced whether a replay of exactly these cells matched, which the header says
      * @return the script, as UTF-8
      * @throws IllegalArgumentException when an item names a cell that is not in {@code cellsById}
      */
-    static byte[] build(List<NotebookItem> items, Map<String, LoggedCell> cellsById, List<String> cohortFiles) {
+    static byte[] build(List<NotebookItem> items, Map<String, LoggedCell> cellsById, List<String> cohortFiles, boolean reproduced) {
         StringBuilder script = new StringBuilder();
         comment(script, DownloadHeader.TITLE);
         comment(script, DownloadHeader.NO_OUTPUTS);
+        comment(script, reproduced ? DownloadHeader.REPRODUCED : DownloadHeader.NOT_REPRODUCED);
         List<String> files = DownloadHeader.usableFiles(cohortFiles);
         if (files.isEmpty()) {
             comment(script, DownloadHeader.NO_FILE);

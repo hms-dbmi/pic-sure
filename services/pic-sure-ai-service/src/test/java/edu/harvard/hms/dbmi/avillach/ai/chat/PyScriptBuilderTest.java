@@ -30,7 +30,20 @@ class PyScriptBuilderTest {
     }
 
     private static String script(List<NotebookItem> items, Map<String, LoggedCell> cells, List<String> files) {
-        return new String(PyScriptBuilder.build(items, cells, files), StandardCharsets.UTF_8);
+        return new String(PyScriptBuilder.build(items, cells, files, false), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void theHeaderSaysWhetherTheCodeWasReproduced() {
+        LoggedCell one = cell("c1", "x = 1");
+        List<NotebookItem> layout = NotebookItem.defaultLayout(List.of(one));
+
+        String matched = new String(PyScriptBuilder.build(layout, byId(one), List.of(), true), StandardCharsets.UTF_8);
+        String unchecked = new String(PyScriptBuilder.build(layout, byId(one), List.of(), false), StandardCharsets.UTF_8);
+
+        assertTrue(matched.contains("# " + DownloadHeader.REPRODUCED), matched);
+        assertFalse(matched.contains(DownloadHeader.NOT_REPRODUCED), matched);
+        assertTrue(unchecked.contains("# " + DownloadHeader.NOT_REPRODUCED), unchecked);
     }
 
     @Test
@@ -87,7 +100,7 @@ class PyScriptBuilderTest {
     @Test
     void aLayoutNamingAnUnknownCellIsRefused() {
         assertThrows(
-            IllegalArgumentException.class, () -> PyScriptBuilder.build(List.of(new NotebookItem.CellRef("c9")), Map.of(), List.of())
+            IllegalArgumentException.class, () -> PyScriptBuilder.build(List.of(new NotebookItem.CellRef("c9")), Map.of(), List.of(), false)
         );
     }
 }

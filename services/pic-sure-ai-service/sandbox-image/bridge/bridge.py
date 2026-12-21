@@ -39,6 +39,7 @@ from jupyter_client.manager import KernelManager
 TABLE_MIME = "application/vnd.picsure.table+json"
 FIGURE_META_MIME = "application/vnd.picsure.figure+json"
 KERNEL_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+MIME_NAME = re.compile(r"[a-z]{1,20}/[A-Za-z0-9.+-]{1,60}")
 STARTUP = (Path(__file__).with_name("kernel_startup.py")).read_text()
 KERNEL_CWD = os.environ.get("SBX_CWD", "/scratch")
 RUNTIME_DIR = os.environ.get("SBX_RUNTIME_DIR", "/tmp/kernels")
@@ -84,6 +85,10 @@ def result_for(data):
         return message
     if "text/plain" in data:
         return {"mime": "text/plain", "body": data["text/plain"]}
+    # Nothing allowed: say what kind of output there was, never its content, so the researcher is told it was withheld.
+    for mime in data:
+        if isinstance(mime, str) and MIME_NAME.fullmatch(mime):
+            return {"mime": mime, "body": ""}
     return None
 
 
