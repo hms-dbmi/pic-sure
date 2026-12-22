@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.conventions;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -116,17 +117,11 @@ public final class SchemaRules {
         ModuleRegistry registry, Map<String, JavaClasses> modules, List<String> sharedModelModules
     ) {
         List<String> violations = new ArrayList<>();
-        Map<String, JavaClasses> checked = new LinkedHashMap<>();
-        for (String module : registry.documentedModules()) {
-            if (modules.containsKey(module)) {
-                checked.put(module, modules.get(module));
-            }
-        }
+        Map<String, JavaClasses> checked = compiled(registry.documentedModules(), modules);
         List<String> documented = List.copyOf(checked.keySet());
+        checked.putAll(compiled(sharedModelModules, modules));
         for (String library : sharedModelModules) {
-            if (modules.containsKey(library)) {
-                checked.put(library, modules.get(library));
-            } else {
+            if (!modules.containsKey(library)) {
                 violations.add(library + " holds shared models but was not compiled (run make build)");
             }
         }
@@ -145,6 +140,23 @@ public final class SchemaRules {
             }
         }
         return violations;
+    }
+
+    /**
+     * Picks the compiled modules out of a list of module paths, in the list's order.
+     *
+     * @param paths the module paths wanted
+     * @param modules module path mapped to that module's imported classes, holding only the modules that compiled
+     * @return each path in {@code paths} that {@code modules} holds, mapped to its classes; a path that did not compile is left out
+     */
+    private static Map<String, JavaClasses> compiled(Collection<String> paths, Map<String, JavaClasses> modules) {
+        Map<String, JavaClasses> compiled = new LinkedHashMap<>();
+        for (String path : paths) {
+            if (modules.containsKey(path)) {
+                compiled.put(path, modules.get(path));
+            }
+        }
+        return compiled;
     }
 
     /**
@@ -255,18 +267,9 @@ public final class SchemaRules {
     public static List<String> htmlMembersAreSanitized(
         ModuleRegistry registry, Map<String, JavaClasses> modules, List<String> sharedModelModules
     ) {
-        Map<String, JavaClasses> checked = new LinkedHashMap<>();
-        for (String module : registry.documentedModules()) {
-            if (modules.containsKey(module)) {
-                checked.put(module, modules.get(module));
-            }
-        }
+        Map<String, JavaClasses> checked = compiled(registry.documentedModules(), modules);
         List<String> documented = List.copyOf(checked.keySet());
-        for (String library : sharedModelModules) {
-            if (modules.containsKey(library)) {
-                checked.put(library, modules.get(library));
-            }
-        }
+        checked.putAll(compiled(sharedModelModules, modules));
         List<String> violations = new ArrayList<>();
         HtmlWalk walk = new HtmlWalk(checked, new TreeSet<>(), violations);
         for (String module : documented) {
