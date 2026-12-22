@@ -25,6 +25,8 @@ GLOBAL = "\\DCC Harmonized data set\\age\\"
 STIG = "\\phs000000\\pht000001\\phv00000001\\Var 01\\"
 V1, V2 = STIG, "\\phs000000\\pht000001\\phv00000002\\Var 02\\"
 W1 = "\\phs999999\\pht000001\\phv00000001\\Var 01\\"
+HARM = "DCC Harmonized data set"
+H1, H2 = "\\DCC Harmonized data set\\one\\", "\\DCC Harmonized data set\\two\\"
 
 CONSENTS = "\\_consents\\"
 SOURCE_IDS = "\\_source_subject_id\\"
@@ -151,6 +153,7 @@ class FakeDict(http.server.BaseHTTPRequestHandler):
     category = "dataset_id"  # the facet category that lists the studies ("" = no facets at all)
     studies = (STUDY_A, STUDY_B)  # the entries of that category
     empty = False  # no concept at all
+    data = DATA
 
     def do_GET(self):
         self.send_response(200)
@@ -164,10 +167,10 @@ class FakeDict(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps([{"name": self.category, "facets": [{"name": s} for s in self.studies]}] if self.category else []).encode())
             return
-        studies = {c.split(".")[0] for c in body["consents"] if c in DATA} if body["consents"] else {STUDY_A, STUDY_B}  # no consents: the open request
+        studies = {c.split(".")[0] for c in body["consents"] if c in self.data} if body["consents"] else {STUDY_A, STUDY_B}  # no consents: the open request
         out = []
         for study in sorted(studies):
-            seen = {c for p, cs in DATA.items() if p.split(".")[0] == study for c in cs if not c.startswith("\\DCC")}
+            seen = {c for p, cs in self.data.items() if p.split(".")[0] == study for c in cs if not c.startswith("\\DCC")}
             out += [{"dataset": study, "conceptPath": c} for c in sorted(seen)]
         if studies:
             out.append({"dataset": "DCC Harmonized data set", "conceptPath": GLOBAL})
@@ -546,6 +549,111 @@ class QaTest(unittest.TestCase):
         with serve(variant(Fake)) as hpds, serve(variant(FakeDict, extra=(("DCC Harmonized data set", "\\DCC Harmonized data set\\ghost\\"),))) as dic:
             rep = self.run_qa(hpds, dic=dic)
         self.assertEqual(self.failing(rep), {"dict.global_paths"})
+        failing = [(r["case"], r["detail"]) for r in rep.results if r["status"] == qa.FAIL]
+        self.assertEqual([c for c, _ in failing], [HARM])
+        self.assertIn("ghost", failing[0][1])
+        self.assertEqual({r["status"] for r in rep.results if r["check"] == "dict.global_paths" and r["case"] != HARM}, {qa.PASS})
+
+    def harmonized_release(self, a=(), b=(), glob=()):
+        """DATA where phs000000 holds the harmonized paths in `a`, phs999999 those in `b`, the global partition those in `glob`, and GLOBAL only phs000000;
+        returns the fake authorized HPDS and dictionary classes (the dictionary returns H1 and H2 for the consents of every study)."""
+        data = {p: dict(c) for p, c in DATA.items()}
+        del data["phs999999.c1"][GLOBAL]
+        for h in a:
+            data["phs000000.c1"][h] = {1}
+        for h in b:
+            data["phs999999.c1"][h] = {3}
+        for h in glob:
+            data["global"][h] = {1}
+        auth, _ = self.global_release(data=data)
+        return auth, variant(FakeDict, data=data, extra=((HARM, H1), (HARM, H2)))
+
+    def harmonized_rows(self, rep):
+        study = {r["case"]: r for r in rep.results if r["check"] == "dict.global_paths" and r["case"] in (STUDY_A, STUDY_B)}
+        union = [r for r in rep.results if r["check"] == "dict.global_paths" and r["case"] not in (STUDY_A, STUDY_B)]
+        return study, union
+
+    def test_studies_each_holding_part_of_the_harmonized_paths_pass_together(self):
+        auth, dic_cls = self.harmonized_release(a=(H1,), b=(H2,))
+        with serve(auth) as hpds, serve(dic_cls) as dic:
+            rep = self.run_qa(hpds, dic=dic)
+        self.assertEqual(self.failing(rep), set())
+        study, union = self.harmonized_rows(rep)
+        self.assertEqual({s: (r["status"], r["detail"], r["expected"], r["got"]) for s, r in study.items()},
+                         {STUDY_A: (qa.PASS, "holds 2 of 3 global paths", 3, 2), STUDY_B: (qa.PASS, "holds 1 of 3 global paths", 3, 1)})
+        self.assertEqual([(r["case"], r["status"], r["expected"], r["got"]) for r in union], [(HARM, qa.PASS, 0, 0)])
+        self.assertIn("from 2 of 2 studies", union[0]["detail"])
+        self.assertNotIn("holding none", union[0]["detail"])
+
+    def test_a_study_that_holds_none_of_the_harmonized_paths_passes_and_is_named(self):
+        auth, dic_cls = self.harmonized_release(a=(H1, H2))
+        with serve(auth) as hpds, serve(dic_cls) as dic:
+            rep = self.run_qa(hpds, dic=dic)
+        self.assertEqual(self.failing(rep), set())
+        study, union = self.harmonized_rows(rep)
+        self.assertEqual((study[STUDY_B]["status"], study[STUDY_B]["detail"], study[STUDY_B]["got"]), (qa.PASS, "holds 0 of 3 global paths", 0))
+        self.assertEqual((union[0]["status"], union[0]["case"]), (qa.PASS, HARM))
+        self.assertIn(f"studies holding none: {STUDY_B}", union[0]["detail"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            qa.print_summary(rep, self.tmp.name, False)
+        self.assertIn(f"  harmonized coverage ({HARM}): 2 studies, 3 paths; 1 hold none: {STUDY_B}", out.getvalue().splitlines())
+
+    def test_a_harmonized_path_held_only_by_a_study_that_is_not_sampled_is_found(self):
+        auth, dic_cls = self.harmonized_release(a=(H1,), b=(H2,))
+        with serve(auth) as hpds, serve(dic_cls) as dic:
+            rep = self.run_qa(hpds, dic=dic, extra=["--max-partitions", "1"])
+        self.assertEqual(self.failing(rep), set())
+        study, union = self.harmonized_rows(rep)
+        self.assertEqual(set(study), {STUDY_A})
+        self.assertEqual([(r["case"], r["status"]) for r in union], [(HARM, qa.PASS)])
+
+    def test_a_harmonized_path_held_only_by_the_global_partition_is_found(self):
+        auth, dic_cls = self.harmonized_release(a=(H1,), glob=(H2,))
+        with serve(auth) as hpds, serve(dic_cls) as dic:
+            rep = self.run_qa(hpds, dic=dic)
+        self.assertEqual(self.failing(rep), set())
+
+    def test_a_harmonized_path_in_no_partition_fails_the_dataset_row_and_a_partition_without_columnmeta_makes_it_inconclusive(self):
+        auth, dic_cls = self.harmonized_release(a=(H1,))  # H2 is returned and held by no partition
+        with serve(auth) as hpds, serve(dic_cls) as dic:
+            rep = self.run_qa(hpds, dic=dic)
+            study, union = self.harmonized_rows(rep)
+            self.assertEqual([(r["case"], r["status"], r["got"]) for r in union], [(HARM, qa.FAIL, 1)])
+            self.assertIn(H2, union[0]["detail"])
+            self.assertEqual({r["status"] for r in study.values()}, {qa.PASS})
+            os.remove(os.path.join(self.store, "phs999999.c1", "columnMeta.csv"))
+            rep = self.run_qa(hpds, dic=dic)
+        study, union = self.harmonized_rows(rep)
+        self.assertEqual([(r["case"], r["status"]) for r in union], [(HARM, qa.INCONCLUSIVE)])
+        self.assertIn("phs999999.c1", union[0]["detail"])
+        self.assertEqual((study[STUDY_A]["status"], study[STUDY_B]["status"]), (qa.PASS, qa.INCONCLUSIVE))
+
+    def test_a_partition_without_columnmeta_does_not_fail_harmonized_paths_that_are_all_found(self):
+        auth, dic_cls = self.harmonized_release(a=(H1, H2))
+        with serve(auth) as hpds, serve(dic_cls) as dic:
+            os.remove(os.path.join(self.store, "phs999999.c1", "columnMeta.csv"))
+            rep = self.run_qa(hpds, dic=dic)
+        study, union = self.harmonized_rows(rep)
+        self.assertEqual([(r["case"], r["status"]) for r in union], [(HARM, qa.PASS)])
+        self.assertNotIn("holding none", union[0]["detail"])  # its columnMeta is unknown: it cannot be told to hold none
+
+    def test_a_global_concept_without_a_dataset_id_has_its_own_row(self):
+        auth, dic_cls = self.harmonized_release(a=(H1, H2))
+        with serve(auth) as hpds, serve(variant(dic_cls, extra=((None, H1),))) as dic:
+            rep = self.run_qa(hpds, dic=dic)
+        _, union = self.harmonized_rows(rep)
+        self.assertEqual(sorted((r["case"], r["status"]) for r in union), [(HARM, qa.PASS), ("unknown dataset", qa.PASS)])
+
+    def test_the_harmonized_paths_change_no_row_of_another_check(self):
+        def rows(rep):
+            return sorted((r["check"], r["case"], r["status"], str(r["expected"]), str(r["got"]), r["detail"]) for r in rep.results if r["check"] != "dict.global_paths")
+        with serve(variant(Fake)) as hpds, serve(FakeDict) as dic:
+            plain = rows(self.run_qa(hpds, dic=dic))
+        auth, dic_cls = self.harmonized_release(a=(H1,))
+        with serve(auth) as hpds, serve(dic_cls) as dic:
+            ghost = rows(self.run_qa(hpds, dic=dic))
+        self.assertEqual([r for r in plain if r[0].startswith("dict.")], [r for r in ghost if r[0].startswith("dict.")])
 
     def test_an_unreachable_hpds_is_a_setup_problem(self):
         rep = self.run_qa("http://127.0.0.1:9")

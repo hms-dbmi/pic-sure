@@ -57,7 +57,9 @@ Checks (each one is reported per partition or per case, as PASS, FAIL, INCONCLUS
                           --api or --open (the dictionary rows are SKIP without --dict, and absent without --api or --open)
   dict.consent            the dictionary's concepts for a consent filter belong to that consent's study (or are global/harmonized)
   dict.study_paths        per-study dictionary concept paths are a subset of the study's partition columnMeta paths
-  dict.global_paths       global / harmonized dictionary paths (not under a study), compared separately, against the same partitions
+  dict.global_paths       global / harmonized dictionary paths (not under a study): a study row holds "N of M" and always passes (a study holds only
+                          its share of a harmonized dataset); one row per dataset FAILs the paths found in no partition of the release, the global
+                          partition included, and names the studies that hold none of them (also on a summary line)
   dict.unknown            a consent with no partition and no dataset returns no dictionary concepts
 
   genomic.*               with --genomic-dir (the HPDS runs the BDC genomic settings over a genomic directory laid out all/<group>/<chromosome>/):
@@ -123,6 +125,7 @@ import services_ref
 
 PASS, FAIL, INCONCLUSIVE, SKIP = "PASS", "FAIL", "INCONCLUSIVE", "SKIP"
 UNKNOWN_CONSENT = "unknown.c9"
+UNKNOWN_DATASET = "unknown dataset"  # the case of the global paths whose concept has no dataset id
 API_QUERY_PATH = "/hpds/auth/query/sync"
 STUDIES_CONSENTS = "\\_studies_consents\\"
 # what the website sends (the request bodies, routes and headers of the frontend, recorded with the commit they come from)
@@ -472,6 +475,7 @@ class Report:
     def __init__(self):
         self.results = []
         self.grains = None  # {grain: [row dicts]} of the genomic counts by grain: set by a run with --genomic-expect
+        self.harmonized = {}  # {dataset: {"studies": n, "paths": n, "none": [study]}}: the global datasets the dictionary returned, set by check_dictionary
 
     def add(self, check, case, status, detail="", expected=None, got=None, seconds=None):
         row = {"check": check, "case": case, "status": status, "detail": detail, "expected": expected, "got": got}
@@ -920,12 +924,14 @@ def check_open_dictionary(rep, base, studies, exact=False):
         rep.add(check, "dictionary studies", PASS, note, ">= 1", len(entries))
 
 
-def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=None):
-    """parts: the partitions under test; all_parts: every partition (default: parts): studies, and so what counts as another study's
-    concept, are classified against all of them, so a sampled run does not take a study it did not sample for a global dataset."""
+def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=None, glob=()):
+    """parts: the partitions under test; all_parts: every study partition (default: parts): studies, and so what counts as another study's
+    concept, are classified against all of them, so a sampled run does not take a study it did not sample for a global dataset; glob: the
+    global partitions, which are no study but whose paths count for the global datasets (each shared by the studies that return it)."""
     studies = {}
     for p in all_parts or parts:
         studies.setdefault(pheno.study_of(p), []).append(p)
+    shared = {}  # global dataset -> {"paths": set, "studies": {study: its paths}, "cut": number of studies whose fetch was cut}
     paths_of = {s: set().union(*[set(meta.get(p) or {}) for p in ps]) for s, ps in studies.items()}
     no_meta = {s: [p for p in ps if not meta.get(p)] for s, ps in studies.items()}
     try:
@@ -940,6 +946,10 @@ def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=Non
                     leaks += 1
                 else:
                     global_concepts.append(path)
+                    of = shared.setdefault(ds or UNKNOWN_DATASET, {"studies": {}, "cut": set()})
+                    of["studies"].setdefault(s, set()).add(path)
+                    if trunc:
+                        of["cut"].add(s)
             note = f" (sampled {len(fetched)} of {total})" if trunc else ""
             rep.add("dict.consent", s, FAIL if leaks else PASS if study_concepts else INCONCLUSIVE,
                     f"{leaks} concept(s) of another study returned for the consents of {s}" if leaks else "" if study_concepts else f"no dictionary concept for {s}", 0, leaks)
@@ -956,21 +966,46 @@ def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=Non
             rep.add("dict.study_paths", s, FAIL if missing else PASS if study_concepts else INCONCLUSIVE,
                     (f"{len(missing)} of {len(set(study_concepts))} dictionary paths are not in the partitions: " + "; ".join(missing[:MAX_SHOWN])) if missing else ("" if study_concepts else "no dictionary concepts") + note,
                     0, len(missing))
-            gmissing = sorted(set(global_concepts) - paths_of[s])
             if global_concepts:
-                rep.add("dict.global_paths", s, FAIL if gmissing else PASS,
-                        (f"{len(gmissing)} of {len(set(global_concepts))} global paths are not in the partitions of {s}: " + "; ".join(gmissing[:MAX_SHOWN])) if gmissing else note,
-                        0, len(gmissing))
+                wanted = set(global_concepts)
+                held = len(wanted & paths_of[s])
+                rep.add("dict.global_paths", s, PASS, f"holds {held} of {len(wanted)} global paths" + note, len(wanted), held)
             else:
                 rep.add("dict.global_paths", s, SKIP, "the dictionary returned no global or harmonized concept for the consents of " + s)
             for p in ps:  # a single consent: only that study's (and global) concepts
                 fetched, _, _ = dict_concepts(base, [p], page_size, 1)
                 other = sum(1 for ds, _ in fetched if ds != s and ds in studies)
                 rep.add("dict.consent", p, FAIL if other else PASS, f"{other} concept(s) of another study" if other else "", 0, other)
+        check_shared_paths(rep, shared, list(all_parts or parts) + list(glob), meta, paths_of, len({pheno.study_of(p) for p in parts}))
         fetched, _, _ = dict_concepts(base, [UNKNOWN_CONSENT], page_size, 1)
         rep.add("dict.unknown", UNKNOWN_CONSENT, FAIL if fetched else PASS, f"{len(fetched)} concept(s) returned for a consent with no partition" if fetched else "", 0, len(fetched))
     except OSError as e:
         rep.add("dict.consent", "service", INCONCLUSIVE, str(e))
+
+
+def check_shared_paths(rep, shared, every, meta, paths_of, tested):
+    """One dict.global_paths row per global dataset: each path the dictionary returned for any tested study is in some partition's columnMeta,
+    taken over every partition (the global ones too), whatever the sample. A study holds only its share of a harmonized dataset, so what a
+    study lacks is not a failure; the studies that hold none of it are named, in the row and in rep.harmonized."""
+    cols = {p: set(meta.get(p) or {}) for p in every}
+    found = set().union(*cols.values()) if cols else set()
+    no_meta = [p for p in every if not cols[p]]
+    for ds in sorted(shared):
+        held = shared[ds]["studies"]
+        paths = set().union(*held.values())
+        lost = sorted(paths - found)
+        # a study with partitions lacking a columnMeta cannot be told to hold none
+        none = sorted(s for s, got in held.items() if s in paths_of and not (got & paths_of[s]) and not any(p in no_meta for p in every if pheno.study_of(p) == s))
+        rep.harmonized[ds] = {"studies": len(held), "paths": len(paths), "none": none}
+        tail = f"; from {len(held)} of {tested} studies" + (f"; studies holding none: {', '.join(none)}" if none else "")
+        if shared[ds]["cut"]:
+            tail += f"; the fetch was cut by --dict-max-pages for {len(shared[ds]['cut'])} studies"
+        if not lost:
+            rep.add("dict.global_paths", ds, PASS, f"all {len(paths)} global paths are in the partitions" + tail, 0, 0)
+        elif no_meta:
+            rep.add("dict.global_paths", ds, INCONCLUSIVE, f"{len(lost)} of {len(paths)} global paths are in no columnMeta, and {len(no_meta)} partitions have none ({names_of(no_meta)}): give --columnmeta-root" + tail, 0, len(lost))
+        else:
+            rep.add("dict.global_paths", ds, FAIL, f"{len(lost)} of {len(paths)} global paths are in no partition: " + "; ".join(lost[:MAX_SHOWN]) + tail, 0, len(lost))
 
 
 # ----------------------------------------------------------------------------------------------------------------------------
@@ -1754,6 +1789,8 @@ def print_summary(rep, out_dir, verbose):
     for r in rep.results:
         if r["check"] == "stigvar.open" and r["case"] == "coverage":
             print(f"  stigvar coverage: {r['detail']}")
+    for ds, h in sorted(rep.harmonized.items()):
+        print(f"  harmonized coverage ({ds}): {h['studies']} studies, {h['paths']} paths; {len(h['none'])} hold none" + (f": {', '.join(h['none'])}" if h["none"] else ""))
     for status in (FAIL, INCONCLUSIVE):
         shown = [r for r in rep.results if r["status"] == status]
         for r in shown[: (len(shown) if verbose else MAX_SHOWN * 4)]:
@@ -1896,7 +1933,7 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
     else:
         rep.add("api.same", "query-service", SKIP, "no query-service (--api)")
     if args.dict:
-        check_dictionary(rep, args.dict, parts, meta, args.dict_page_size, args.dict_max_pages, all_parts)
+        check_dictionary(rep, args.dict, parts, meta, args.dict_page_size, args.dict_max_pages, all_parts, glob)
     else:
         rep.add("dict.consent", "dictionary", SKIP, "no dictionary (--dict)")
     check_open_route(rep, opn, api, sample, args.obfuscation_threshold)
