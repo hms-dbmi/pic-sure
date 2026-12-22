@@ -24,6 +24,13 @@ public interface ConversationStore {
     /** Adds a finished turn to the end of the conversation, starting the conversation if it is new. */
     void append(Key key, ConversationTurn turn);
 
+    /**
+     * Registers a conversation that has no turns yet, or marks a known one as used, so something can be kept with it before its first
+     * message is answered. It counts towards the caller's limit like any other. A conversation that was dropped for room is still reported
+     * by {@link #evictionOf} until its next turn. Every drop this causes or finds is reported before it returns.
+     */
+    default void open(Key key) {}
+
     /** Why a store dropped a conversation its caller had not left idle. */
     enum Eviction {
         /** The caller started more conversations than are kept at once, and this was their least recently used. */
@@ -45,4 +52,10 @@ public interface ConversationStore {
      * kept per owner elsewhere, such as their stored turn results, can go with it. A store that does not report this ignores it.
      */
     default void onOwnerDropped(Consumer<String> listener) {}
+
+    /**
+     * Registers a listener told of every conversation the store drops, for whatever reason, once the call that caused it is done, so
+     * anything kept per conversation elsewhere can go with it. A store that does not report this ignores it.
+     */
+    default void onConversationDropped(Consumer<Key> listener) {}
 }

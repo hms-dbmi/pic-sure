@@ -67,6 +67,8 @@ passed to the model so it does not add it back.
 - **State is lost on restart and is not shared between instances.** Run one instance, or sticky sessions, until a shared store
   exists (a new implementation of `ConversationStore` / `TurnResultStore`, selected by `AI_CONVERSATION_STORE`).
 - A failed turn, or one that ends in the fallback text, is not stored, so a retry starts from the same place.
+- A turn cut off after it found something is stored, and its reply asks the researcher to say "continue". The next turn is shown its lookups
+  (at most 100,000 characters, the latest first), so it does not search again. Once a turn finishes, they are no longer shown.
 - The owner key is the gateway user id for logged-in callers, and a hash of the token for anything else.
 
 > [!WARNING]
@@ -106,7 +108,22 @@ While a turn is still running, `GET /ai/workbench/chat/{requestId}` answers 202 
 `{"cells": [{cellId?, language, code, status, outcome?, viewRef?}], "updates": [{text}]}`, both in order. `status` is `running` or
 `done`; `cellId`, `outcome` and `viewRef` come only once a cell is `done`, because the sandbox names a cell when it ends. A cell the
 sandbox could not run is taken out again. An entry never holds output, error text or view content. A turn with no cells and no updates
-answers a 202 with no body, as plain chat always does. Nothing sends updates yet.
+answers a 202 with no body, as plain chat always does.
+
+The updates are what the assistant sent with a third local tool, `update_user`, while still working: at most 5 a message, each up to 4,000
+characters. The finished reply repeats them as `updates`. Each of the first two gives the turn a fresh `AI_MAX_TOOL_ITERATIONS` rounds, so a
+workbench turn makes at most three times that many model calls, plus one. A message sent with a paper starts with
+`AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS` rounds instead, and an update never leaves it fewer than it had. The limits on code runs and loads never start again.
+
+`POST /ai/workbench/paper?conversationId=...` attaches a research paper to a conversation. The body is the PDF itself
+(`Content-Type: application/pdf`), and the answer is `{"paperId", "pages"}`. The PDF is read in the caller's sandbox, never in this service.
+A refusal carries a message for the researcher and one of these `errorType`s: `paper_too_large` (413), `paper_not_pdf` (415, or 422 when the
+content is not a PDF), `paper_damaged`, `paper_locked`, `paper_no_text`, `paper_too_many_pages`, `paper_too_much_text`, `paper_timeout` or
+`paper_already_attached` (422), or `paper_unavailable` (503, worth another try). A conversation takes one paper. A chat message names it in
+`paperId`, and its text then goes to the model as `untrusted_paper`, ahead of the oldest kept message sent with it, so the model provider
+sees the paper's text. The text is held in memory only, for as long as the conversation, and is never logged. A message naming a paper the
+service no longer holds, such as after a restart, gets a 410 `paper_gone`. Before the turn's first load with a paper, the model must send an
+update saying what it is about to load.
 
 `GET /ai/workbench/view/{viewRef}` returns what one cell produced, for the reference a reply's `cells[].viewRef` / `views[]` carries:
 `{"items": [...]}` in the order produced. Each item is one of `text` (`stream?`, `text`), `table` (`columns[{name,dtype}]`, `rows`,
@@ -185,7 +202,7 @@ rootless Podman). The classes are in `ai.workbench`; the settings are in the tab
 | `AI_MODEL_HTTP_BASE_URL` | yes, if `AI_MODEL_PROVIDER=http` | Base URL the Converse POST is sent to. |
 | `AI_MODEL_HTTP_API_TOKEN` | yes, if `AI_MODEL_PROVIDER=http` | Bearer token sent as `Authorization`. |
 | `AI_MODEL_HTTP_MODEL_ID` | yes, if `AI_MODEL_PROVIDER=http` | Model id substituted into `/model/{modelId}/converse`. |
-| `AI_MAX_TOOL_ITERATIONS` | no, default `8` | Hard cap on tool-call round-trips per chat turn. Reaching it costs one more model call, asking the model to answer from what it has (see [Guarding against model behavior](docs/GUARDS.md)), so a turn makes at most this many plus one model calls. |
+| `AI_MAX_TOOL_ITERATIONS` | no, default `8` | Hard cap on tool-call round-trips per chat turn. Reaching it costs one more model call, asking the model to answer from what it has (see [Guarding against model behavior](docs/GUARDS.md)), so a turn makes at most this many plus one model calls. On the workbench, `update_user` can extend that to three times this many plus one (see [Analysis workbench](#analysis-workbench-run_code)). |
 | `AI_MAX_FILTERS` | no, default `100` | Most filters (subqueries count too) a query may hold and still be read or proposed by the model; at least 1. Over it, the researcher's query is withheld from the model and the model's own proposals are refused (see [Guarding against model behavior](docs/GUARDS.md)). The UI has no such limit: it only bounds what is resent to the model on every call, and the model is told the limit is its own. |
 | `AI_WORKBENCH_ENABLED` | no, default `false` | `true` (with `AI_ENABLED`) registers `/ai/workbench/chat` and the code-execution tools; see [Analysis workbench](#analysis-workbench-run_code). |
 | `AI_WORKBENCH_MAX_RUNS_PER_TURN` | no, default `5` | Most `run_code` calls in one turn; the next gets a tool error and the model is told to answer. At least 1. |
@@ -204,6 +221,11 @@ rootless Podman). The classes are in `ai.workbench`; the settings are in the tab
 | `AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN` | no, default `2` | Most `load_cohort` calls in one turn, failed ones included. At least 1. |
 | `AI_WORKBENCH_LOAD_MAX_ROWS` / `AI_WORKBENCH_LOAD_MAX_BYTES` | no, defaults `1000000` / `67108864` | The most data rows and CSV bytes one cohort may hold. A larger result is refused before copying when the query service reports its size, else the load stops when the stream passes the cap. Either way nothing is loaded and the session's earlier data is untouched. Keep `AI_WORKBENCH_LOAD_MAX_BYTES` well below `AI_WORKBENCH_MEMORY`: pandas needs several times a CSV's size to read it, and the 64 MiB default is sized for the 1g default. |
 | `AI_WORKBENCH_LOAD_SUBMIT_TIMEOUT` / `_POLL_TIMEOUT` / `_POLL_INTERVAL` / `_FETCH_TIMEOUT` | no, defaults `20s` / `120s` / `2s` / `60s` | The submit call's wait; the whole wait for the query to finish (a status call never outlasts what is left of it, and a 5xx answer is retried until then); the first poll wait, which must be 10ms to 10s (startup fails otherwise) and doubles up to 10s; the result call's wait without receiving data. |
+| `AI_WORKBENCH_PAPER_MAX_BYTES` | no, default `10485760` | Largest PDF accepted. The gateway refuses a body over 10 MB itself, so raising this alone changes nothing. |
+| `AI_WORKBENCH_PAPER_MAX_PAGES` / `AI_WORKBENCH_PAPER_MAX_TEXT_CHARS` | no, defaults `50` / `100000` | Most pages and characters of text in a paper. One over a limit is refused, never cut. The text goes with every model call of the conversation. |
+| `AI_WORKBENCH_PAPER_MIN_TEXT_CHARS` | no, default `500` | A paper with less text than this is refused as a likely scan. |
+| `AI_WORKBENCH_PAPER_PARSE_TIMEOUT` | no, default `30s` | The longest reading one paper may take. At least `1s`. |
+| `AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS` | no, default `20` | `AI_MAX_TOOL_ITERATIONS` for a message sent with a paper, which needs many searches before it can load anything. A value below `AI_MAX_TOOL_ITERATIONS` counts as that one. With the defaults such a message makes at most 37 model calls, each carrying the whole paper, and the browser waits about 5 minutes for a reply. |
 | `AI_WORKBENCH_VIEWS_PER_OWNER` | no, default `50` | Full views kept in memory per caller; the oldest go first past this or the byte budget below. |
 | `AI_WORKBENCH_VIEW_BYTES_PER_OWNER` | no, default `134217728` | Characters of views kept in memory per caller (a rough size); the newest view is always kept. |
 | `AI_WORKBENCH_VIEW_MAX_IMAGE_BYTES` | no, default `5242880` | Largest PNG the browser is shown; a larger one is withheld. Raise `AI_WORKBENCH_MAX_LINE_BYTES` with it. |

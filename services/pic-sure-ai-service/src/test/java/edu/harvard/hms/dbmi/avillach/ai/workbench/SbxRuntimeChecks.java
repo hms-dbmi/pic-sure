@@ -73,6 +73,7 @@ public final class SbxRuntimeChecks {
             "Runner: replay restarts the kernel, clears all but the cohort files and reproduces the output hashes",
             SbxRuntimeChecks::runnerReplay
         );
+        CHECKS.put("Runner: a paper is read with a cohort loaded, and the folder is unchanged", SbxRuntimeChecks::runnerPaper);
         CHECKS.put("Runner: the start-up sweep removes this check's leftovers only", SbxRuntimeChecks::runnerSweep);
     }
 
@@ -134,8 +135,9 @@ public final class SbxRuntimeChecks {
             RunnerConfig config = tweak.apply(RunnerConfig.defaults(sandboxImage, SANDBOX_USER));
             // The scratch helpers always run from the real image, so a bad sandbox image fails at the sandbox and not at the first load.
             return new SandboxRunner(
-                new ScratchStorage(runtime, IMAGE, SANDBOX_USER), runtime, SandboxLauncher.cli(RUNTIME), config,
-                new ModelViewGate(ModelViewGate.Limits.defaults()), new InMemoryViewSink(20)
+                new ScratchStorage(runtime, IMAGE, SANDBOX_USER), runtime,
+                WorkbenchConfig.paperRuntime(RUNTIME, new PaperLimits(1_000_000, 50, 100_000, 5, Duration.ofSeconds(30))),
+                SandboxLauncher.cli(RUNTIME), config, new ModelViewGate(ModelViewGate.Limits.defaults()), new InMemoryViewSink(20)
             );
         }
 
@@ -751,6 +753,58 @@ public final class SbxRuntimeChecks {
             runner.close("owner");
             requireNothingLeft(run, "close");
         }
+    }
+
+    /**
+     * The parse script through the real {@code exec}, beside a loaded cohort: before it there is no session, after it the data is as it
+     * was.
+     */
+    private static void runnerPaper(Run run) throws Exception {
+        PaperLimits limits = new PaperLimits(1_000_000, 50, 100_000, 5, Duration.ofSeconds(30));
+        String list = "import os\nprint(sorted((n, os.stat(n).st_size, os.stat(n).st_mtime_ns) for n in os.listdir('.')))";
+        try (SandboxRunner runner = run.runner(c -> c, IMAGE)) {
+            PaperText first = runner.readPaper("owner", pdf("hello paper"), limits);
+            require(first.pages().size() == 1 && first.pages().getFirst().contains("hello paper"), "the text read is " + first.pages());
+
+            runner.loadData("owner", "q1.csv", csv());
+            CellResult before = runner.run("owner", "conv", list, CELL, 2);
+            require(before.outcome() == CellOutcome.SUCCEEDED && shown(before).contains("q1.csv"), "no cohort file: " + shown(before));
+
+            PaperText second = runner.readPaper("owner", pdf("second paper"), limits);
+            require(second.pages().getFirst().contains("second paper"), "the text read is " + second.pages());
+            try {
+                runner.readPaper("owner", "not a pdf".getBytes(StandardCharsets.UTF_8), limits);
+                throw new IllegalStateException("a file that is not a PDF was read");
+            } catch (PaperException e) {
+                require(e.reason() == PaperException.Reason.NOT_PDF, "a file that is not a PDF was refused as " + e.reason());
+            }
+
+            CellResult after = runner.run("owner", "conv", list, CELL, 2);
+            require(shown(after).equals(shown(before)), "the folder changed: " + shown(before) + " became " + shown(after));
+            runner.close("owner");
+            requireNothingLeft(run, "close");
+        }
+    }
+
+    /** A one-page PDF showing {@code text}. */
+    private static byte[] pdf(String text) {
+        String stream = "BT /F1 12 Tf 72 700 Td (" + text + ") Tj ET";
+        List<String> objects = List.of(
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [5 0 R] >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Length " + stream.length() + " >>\nstream\n" + stream + "\nendstream",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 3 0 R >> >> >>"
+        );
+        StringBuilder out = new StringBuilder("%PDF-1.4\n");
+        StringBuilder xref = new StringBuilder("xref\n0 " + (objects.size() + 1) + "\n0000000000 65535 f \n");
+        for (int i = 0; i < objects.size(); i++) {
+            xref.append(String.format("%010d 00000 n \n", out.length()));
+            out.append(i + 1).append(" 0 obj\n").append(objects.get(i)).append("\nendobj\n");
+        }
+        int start = out.length();
+        out.append(xref).append("trailer\n<< /Size ").append(objects.size() + 1).append(" /Root 1 0 R >>\nstartxref\n").append(start)
+            .append("\n%%EOF\n");
+        return out.toString().getBytes(StandardCharsets.US_ASCII);
     }
 
     /** The sweep, limited to this check's own leftovers: it must not remove other sandboxes on a shared runtime. */

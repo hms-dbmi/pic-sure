@@ -23,7 +23,8 @@ public record WorkbenchProperties(
     @DefaultValue("60s") Duration restartTimeout, @DefaultValue("5s") Duration killGrace, @DefaultValue("30s") Duration reapInterval,
     @DefaultValue("true") boolean sweepOnStart, @DefaultValue("256") int pidsLimit, @DefaultValue("1g") String memory,
     @DefaultValue("1.0") String cpus, @DefaultValue("") String seccompProfile, @DefaultValue("8388608") int maxLineBytes,
-    @DefaultValue("16777216") long maxOutputBytes, @DefaultValue("50") int viewsPerOwner, @DefaultValue Gate gate, @DefaultValue View view
+    @DefaultValue("16777216") long maxOutputBytes, @DefaultValue("50") int viewsPerOwner, @DefaultValue Gate gate, @DefaultValue View view,
+    @DefaultValue Paper paper
 ) {
 
     /** What the browser may be shown and how much of it is kept; see {@link ViewRenderer.Limits}. */
@@ -34,6 +35,17 @@ public record WorkbenchProperties(
 
         public ViewRenderer.Limits limits() {
             return new ViewRenderer.Limits(maxImageBytes, maxTableRows, maxTextChars, maxImagePixels);
+        }
+    }
+
+    /** What a paper the researcher attaches may be; see {@link PaperLimits}. */
+    public record Paper(
+        @DefaultValue("10485760") int maxBytes, @DefaultValue("50") int maxPages, @DefaultValue("100000") int maxTextChars,
+        @DefaultValue("500") int minTextChars, @DefaultValue("30s") Duration parseTimeout
+    ) {
+
+        public PaperLimits limits() {
+            return new PaperLimits(maxBytes, maxPages, maxTextChars, minTextChars, parseTimeout);
         }
     }
 

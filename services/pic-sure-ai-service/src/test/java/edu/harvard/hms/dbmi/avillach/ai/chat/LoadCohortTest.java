@@ -795,8 +795,8 @@ class LoadCohortTest {
 
     @Test
     void aFileNameIsAFixedFunctionOfTheQueryText() {
-        // A known answer, so the naming rule cannot change unnoticed: the first 32 hex characters of SHA-256 over the query's JSON.
-        assertEquals("cohort-a93b68f979247d6dcd8ac0bb0f820dc5.csv", CohortLoader.fileFor(args("{\"query\":{\"select\":[\"x\"]}}")));
+        // A known answer, so the naming rule cannot change unnoticed: the first 8 hex characters of SHA-256 over the query's JSON.
+        assertEquals("cohort-a93b68f9.csv", CohortLoader.fileFor(args("{\"query\":{\"select\":[\"x\"]}}")));
     }
 
     @Test
@@ -891,6 +891,90 @@ class LoadCohortTest {
         String dockerfile = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("basedir", "."), "Dockerfile"));
         assertTrue(dockerfile.contains("-XX:-HeapDumpOnOutOfMemoryError"));
         assertFalse(dockerfile.contains("+HeapDumpOnOutOfMemoryError"));
+    }
+
+    // ---- with a paper, the researcher hears what is about to be loaded first ----
+
+    private static final String UPDATE_FIRST =
+        "Send the researcher an update first: call update_user with the cohort and how each variable matches, then load.";
+
+    private TurnState paperTurn() {
+        TurnState state = turn();
+        state.paper = new Paper("paper-1", new edu.harvard.hms.dbmi.avillach.ai.workbench.PaperText(List.of("text")));
+        return state;
+    }
+
+    @Test
+    void withAPaperALoadBeforeAnUpdateIsRefusedAndCallsNoGateway() {
+        stubHappyPath(CSV);
+        TurnState state = paperTurn();
+
+        ToolResult result = tools(loader()).call("load_cohort", args("{}"), CALLER, state);
+
+        assertTrue(result.error());
+        assertEquals(UPDATE_FIRST, result.content());
+        assertTrue(server.getAllServeEvents().isEmpty());
+        assertEquals(0, state.cohortLoadAttempts, "a refusal is not an attempt");
+    }
+
+    @Test
+    void anUpdateThenALoadInOneRoundLoads() {
+        stubHappyPath(CSV);
+        ConversationStore conversations = ToolUseLoopService.newConversationStore();
+        PaperStore papers = new PaperStore(conversations);
+        ConversationStore.Key key = new ConversationStore.Key(CALLER.owner(), "conv-1");
+        conversations.open(key);
+        papers.putIfAbsent(key, new Paper("paper-1", new edu.harvard.hms.dbmi.avillach.ai.workbench.PaperText(List.of("text"))));
+        FakeModel model = new FakeModel(
+            new ModelTurnResult(
+                false, null,
+                List.of(
+                    new RequestedToolCall("call-1", "update_user", "{\"message\":\"Loading age and sex.\"}"),
+                    new RequestedToolCall("call-2", "load_cohort", "{}")
+                ), 10, 5
+            ), done("Loaded.")
+        );
+        ToolUseLoopService loop =
+            new ToolUseLoopService(model, new NoGateway(), new ProposeQueryTool(JSON), 8, Set.of(), conversations, tools(loader()), papers);
+
+        ChatResponse response =
+            loop.handleWorkbench(new ChatRequest("load it", "conv-1", "req-1", queryJson(), null, null, null, "paper-1"), CALLER);
+
+        assertEquals(1, response.cohortLoads().size());
+        assertEquals("Loading age and sex.", response.updates().getFirst().text());
+    }
+
+    @Test
+    void aCohortAlreadyLoadedNeedsNoUpdate() {
+        stubHappyPath(CSV);
+        WorkbenchTools tools = tools(loader());
+        tools.call("load_cohort", args("{}"), CALLER, turn());
+
+        ToolResult again = tools.call("load_cohort", args("{}"), CALLER, paperTurn());
+
+        assertFalse(again.error(), again.content());
+        assertTrue(again.content().contains("already_loaded"), again.content());
+    }
+
+    @Test
+    void withoutAPaperALoadNeedsNoUpdate() {
+        stubHappyPath(CSV);
+
+        assertFalse(tools(loader()).call("load_cohort", args("{}"), CALLER, turn()).error());
+    }
+
+    @Test
+    void anUpdateDoesNotResetTheLoadLimit() {
+        server.stubFor(post(urlEqualTo("/hpds/auth/query")).willReturn(aResponse().withStatus(403)));
+        TurnState state = turn();
+        WorkbenchTools tools = tools(loader());
+        tools.call("load_cohort", args("{}"), CALLER, state);
+        tools.call("load_cohort", args("{}"), CALLER, state);
+
+        assertFalse(tools.call("update_user", args("{\"message\":\"Trying again.\"}"), CALLER, state).error());
+        ToolResult third = tools.call("load_cohort", args("{}"), CALLER, state);
+
+        assertTrue(third.content().startsWith("Not loaded: the limit on load_cohort calls"), third.content());
     }
 
     // ---- fakes ----

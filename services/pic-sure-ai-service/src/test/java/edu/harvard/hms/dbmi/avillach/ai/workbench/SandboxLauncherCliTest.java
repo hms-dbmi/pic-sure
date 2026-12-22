@@ -1,8 +1,10 @@
 package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -11,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Uses {@code cat} as a stand-in for the runtime: it echoes what it is sent, which is all the launcher's plumbing needs. */
@@ -63,5 +66,27 @@ class SandboxLauncherCliTest {
     @Test
     void aMissingRuntimeBinaryIsAnIoException() {
         assertThrows(IOException.class, () -> SandboxLauncher.cli("/no/such/runtime").start(List.of(), 100));
+    }
+
+    @Test
+    void aCommandThatPrintsPastTheCapIsKilled() {
+        assumeTrue(Files.isExecutable(Path.of("/usr/bin/yes")));
+        long start = System.nanoTime();
+
+        // `yes` prints for ever: only killing it at the cap ends the call before the timeout.
+        IOException e =
+            assertThrows(IOException.class, () -> RuntimeCommands.cli("yes", Duration.ofSeconds(30), 10_000).run(List.of(), null));
+
+        assertTrue(e.getMessage().contains("too much"), e.getMessage());
+        assertTrue(System.nanoTime() - start < Duration.ofSeconds(10).toNanos());
+    }
+
+    @Test
+    void aCommandThatPrintsExactlyTheCapIsKept() throws Exception {
+        needCat();
+
+        var result = RuntimeCommands.cli("cat", Duration.ofSeconds(30), 4).run(List.of(), new ByteArrayInputStream("abcd".getBytes()));
+
+        assertEquals("abcd", result.stdout());
     }
 }

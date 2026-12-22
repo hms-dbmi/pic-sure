@@ -65,7 +65,8 @@ import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
  * iteration cap is hit, whatever was already accepted still counts; a proposal still being repaired simply never was.
  *
  * <p>A turn starts from its conversation's earlier turns ({@link EarlierTurns}) and, once it has a response, is added to them. A turn that
- * fails, or ends in the fallback reply, is not added, so its retry starts from the same place.
+ * fails, or ends in the fallback reply, is not added, so its retry starts from the same place. One cut off after it found something is
+ * added, and the next turn is shown what it found, so "continue" does not start over.
  */
 @Service
 class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
@@ -94,7 +95,17 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         "The authorized count tools give exact counts, limited to the studies and consents the researcher can access. A count of zero is a real result: report it as zero and do not guess why. If a count is refused for lack of access, say so and that they may need to request access to that data. You have no open-access counts here; if they ask for an open-access number or a feasibility check beyond their access, say the Discover page gives those."
     );
 
+    /** The updates to the researcher that each give the turn a fresh {@link #maxIterations}, so telling them something costs no work. */
+    private static final int UPDATES_WITH_FRESH_ROUNDS = 2;
+
     static final Pattern WORKBENCH_CONVERSATION_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
+
+    static PicsureException invalidConversationId() {
+        return new PicsureException(
+            HttpStatus.BAD_REQUEST, "invalid_conversation_id",
+            "conversationId must be 1 to 128 letters, digits, dots, colons, underscores or hyphens."
+        );
+    }
 
     private static final String WORKBENCH_PROMPT = loadPrompt("/prompts/workbench-prompt.txt");
 
@@ -144,6 +155,10 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
     static final String FALLBACK_TEXT =
         "I wasn't able to finish gathering the information for this request. Please try rephrasing, or ask again.";
 
+    /** Sent in place of the fallback when the turn found something: it is kept, with its lookups, so "continue" picks up from there. */
+    static final String CONTINUE_TEXT =
+        "I haven't finished this yet, but I've kept what I found so far. Say \"continue\" and I'll carry on from here.";
+
     /** Sent in place of a model reply: asked to wrap up with no results, gpt-oss wrote a results table that no code had computed. */
     static final String UNFINISHED_ANALYSIS_TEXT =
         "I reached the step limit for this message before the analysis was finished, so I'm not giving a summary. Only output shown "
@@ -161,10 +176,14 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
     private final McpToolGateway toolGateway;
     private final ProposeQueryTool proposeQueryTool;
     private final int maxIterations;
+    /** {@link #maxIterations} for a message sent with a paper: finding its variables takes many searches before any data is loaded. */
+    private final int paperMaxIterations;
     private final Set<String> excludedTools;
     private final ConversationStore conversations;
     /** Null when the workbench is switched off, so no turn can offer or run its tools. */
     private final WorkbenchTools workbenchTools;
+    /** Null when the workbench is switched off, like {@link #workbenchTools}. */
+    private final PaperStore papers;
 
     ToolUseLoopService(ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool, int maxIterations) {
         this(modelClient, toolGateway, proposeQueryTool, maxIterations, newConversationStore());
@@ -201,20 +220,42 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool,
         @Value("${picsure.ai.max-tool-iterations:8}") int maxIterations,
         @Value("${picsure.ai.mcp.excluded-tools:get_adapter_code}") Set<String> excludedTools, ConversationStore conversations,
-        ObjectProvider<WorkbenchTools> workbenchTools
+        ObjectProvider<WorkbenchTools> workbenchTools, ObjectProvider<PaperStore> papers,
+        @Value("${picsure.ai.workbench.paper.max-tool-iterations:20}") int paperMaxIterations
     ) {
-        this(modelClient, toolGateway, proposeQueryTool, maxIterations, excludedTools, conversations, workbenchTools.getIfAvailable());
+        this(
+            modelClient, toolGateway, proposeQueryTool, maxIterations, excludedTools, conversations, workbenchTools.getIfAvailable(),
+            papers.getIfAvailable(), paperMaxIterations
+        );
     }
 
     ToolUseLoopService(
         ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool, int maxIterations,
         Set<String> excludedTools, ConversationStore conversations, WorkbenchTools workbenchTools
     ) {
+        this(modelClient, toolGateway, proposeQueryTool, maxIterations, excludedTools, conversations, workbenchTools, null);
+    }
+
+    ToolUseLoopService(
+        ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool, int maxIterations,
+        Set<String> excludedTools, ConversationStore conversations, WorkbenchTools workbenchTools, PaperStore papers
+    ) {
+        this(
+            modelClient, toolGateway, proposeQueryTool, maxIterations, excludedTools, conversations, workbenchTools, papers, maxIterations
+        );
+    }
+
+    ToolUseLoopService(
+        ConverseModelClient modelClient, McpToolGateway toolGateway, ProposeQueryTool proposeQueryTool, int maxIterations,
+        Set<String> excludedTools, ConversationStore conversations, WorkbenchTools workbenchTools, PaperStore papers, int paperMaxIterations
+    ) {
+        this.papers = papers;
         this.workbenchTools = workbenchTools;
         this.modelClient = modelClient;
         this.toolGateway = toolGateway;
         this.proposeQueryTool = proposeQueryTool;
         this.maxIterations = maxIterations;
+        this.paperMaxIterations = Math.max(maxIterations, paperMaxIterations);
         this.excludedTools = Set.copyOf(excludedTools);
         this.conversations = conversations;
     }
@@ -241,10 +282,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             ProposeQueryInput currentQuery = ChatStateValidator.requireValid(request);
             if (workbench && !WORKBENCH_CONVERSATION_ID.matcher(request.conversationId()).matches()) {
                 // The id names a kernel in the sandbox, so it is held to a plain shape before it gets there.
-                throw new PicsureException(
-                    HttpStatus.BAD_REQUEST, "invalid_conversation_id",
-                    "conversationId must be 1 to 128 letters, digits, dots, colons, underscores or hyphens."
-                );
+                throw invalidConversationId();
             }
             if (workbench && request.openAccessRequested()) {
                 throw new PicsureException(
@@ -287,7 +325,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
     }
 
     /** One sentence per line in the file, so prompt edits diff cleanly; joined back into one paragraph. */
-    private static String loadPrompt(String resource) {
+    static String loadPrompt(String resource) {
         try (InputStream in = ToolUseLoopService.class.getResourceAsStream(resource)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().map(String::strip).filter(line -> !line.isEmpty())
                 .collect(Collectors.joining(" "));
@@ -321,6 +359,10 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         ChatRequest request, String owner, CallerContext caller, TurnStats stats, ProposeQueryInput currentQuery, boolean workbench,
         TurnProgress progress
     ) {
+        ConversationStore.Key conversation = new ConversationStore.Key(owner, request.conversationId());
+        List<ConversationTurn> earlier = conversations.turns(conversation);
+        // After the turns are read, which drops a conversation that has idled out, and its paper with it.
+        Paper paper = workbench ? requirePaper(request.paperId(), conversation) : null;
         List<ToolDefinition> tools = new ArrayList<>(listTools(caller).stream().filter(tool -> !isExcluded(tool.name(), caller)).toList());
         String systemPrompt = isAuthorized(caller) ? AUTHORIZED_PROMPT : OPEN_PROMPT;
         tools.add(proposeQueryTool.definition());
@@ -329,16 +371,20 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             tools.addAll(workbenchTools.definitions());
             systemPrompt = systemPrompt + " " + WORKBENCH_PROMPT;
         }
-        ConversationStore.Key conversation = new ConversationStore.Key(owner, request.conversationId());
-        List<ConversationTurn> earlier = conversations.turns(conversation);
+        if (paper != null) {
+            systemPrompt = systemPrompt + " " + PaperPrompt.RULES;
+        }
         Optional<ConversationStore.Eviction> evicted = earlier.isEmpty() ? conversations.evictionOf(conversation) : Optional.empty();
-        List<ConversationEntry> history = new ArrayList<>(EarlierTurns.entries(earlier));
+        List<ConversationEntry> history = new ArrayList<>(EarlierTurns.entries(earlier, paper));
         int maxFilters = proposeQueryTool.maxFilters();
         String message =
             CurrentState.appendedTo(request, currentQuery, EarlierTurns.removedByHand(earlier, currentQuery, maxFilters), maxFilters);
         log.debug("Message as the model sees it (earlierTurns={}): {}", earlier.size(), LogSanitizer.clean(message));
-        history.add(new UserEntry(message));
+        // After the log line, so the paper's text is in none.
+        history
+            .add(new UserEntry(paper == null || EarlierTurns.anySentWith(earlier, paper) ? message : PaperPrompt.before(paper, message)));
         TurnState state = new TurnState(currentQuery);
+        state.paper = paper;
         state.workbenchOffered = workbench;
         state.progress = progress;
         state.owner = owner;
@@ -359,15 +405,21 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         }
         state.knownFacets.learnFrom(request.facets());
 
-        log.debug("Chat turn start: tools={} maxIterations={}", tools.stream().map(ToolDefinition::name).toList(), maxIterations);
+        int callBudget = paper == null ? maxIterations : paperMaxIterations;
+        log.debug("Chat turn start: tools={} maxIterations={}", tools.stream().map(ToolDefinition::name).toList(), callBudget);
 
         ModelTurnResult turn = callModel(systemPrompt, history, tools, stats);
         int emptyRetries = 0;
-        while (stats.modelCalls < maxIterations && !state.toolsStopped) {
+        while (stats.modelCalls < callBudget && !state.toolsStopped) {
             List<String> unknownPaths = turn.hasToolCalls() || state.pathRepairAsked ? List.of() : unknownPathsIn(turn.text(), state);
             if (turn.hasToolCalls()) {
                 history.add(new AssistantToolCallEntry(turn.text(), turn.toolCalls()));
+                int updatesBefore = state.updates.size();
                 dispatchToolCalls(turn.toolCalls(), history, caller, state, stats);
+                if (state.updates.size() > updatesBefore && updatesBefore < UPDATES_WITH_FRESH_ROUNDS) {
+                    // Never fewer than the turn already had: a paper's own limit can be further off than this.
+                    callBudget = Math.max(callBudget, stats.modelCalls + maxIterations);
+                }
             } else if (isEmptyReply(turn) && !state.hasProposal() && emptyRetries < MAX_EMPTY_RETRIES) {
                 // gpt-oss sometimes ends with no content right after tool results; asking again samples a fresh reply.
                 emptyRetries++;
@@ -406,7 +458,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         Stop stop = state.toolsStopped ? Stop.REPEATED_FAILURE : turn.hasToolCalls() ? Stop.ITERATION_CAP : Stop.NONE;
         boolean unfinishedAnalysis = stop == Stop.ITERATION_CAP && state.workbenchOffered && isAnalysisUnfinished(turn.toolCalls(), state);
         if (turn.hasToolCalls() && !unfinishedAnalysis) {
-            // One last call so the model can answer from the results it has; the total stays bounded at maxIterations + 1.
+            // One last call so the model can answer from the results it has; the total stays bounded at callBudget + 1.
             history.add(new AssistantToolCallEntry(turn.text(), turn.toolCalls()));
             turn.toolCalls().forEach(call -> history.add(new ToolResultEntry(call.id(), call.name(), CAP_REACHED_RESULT)));
             turn = callModel(systemPrompt, history, tools, stats);
@@ -424,7 +476,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         String replyText =
             unfinishedAnalysis ? UNFINISHED_ANALYSIS_TEXT : turn.hasToolCalls() ? null : unrunClaim ? NO_CODE_RAN_TEXT : turn.text();
         ChatResponse response = respond(replyText, state, request).withViews(state.viewRefs).withCohortLoads(state.cohortLoads)
-            .withCells(workbench ? workbenchTools.withChanges(owner, request.conversationId(), state.cells) : state.cells);
+            .withCells(workbench ? workbenchTools.withChanges(owner, request.conversationId(), state.cells) : state.cells)
+            .withUpdates(state.updates);
         List<String> proposed = new ArrayList<>();
         if (response.query() != null) {
             proposed.add("query");
@@ -436,19 +489,39 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             proposed.add("search");
         }
         boolean fallback = FALLBACK_TEXT.equals(response.response());
+        boolean unfinished = unfinishedAnalysis || CONTINUE_TEXT.equals(response.response());
         // A fallback is no answer to replay: the model would read it as its own earlier reply.
         if (fallback) {
             resetKernelAfterFailedTurn(owner, request.conversationId(), stats);
         } else {
-            conversations
-                .append(conversation, new ConversationTurn(request.message(), response.response(), state.toolOutputs, response.query()));
+            conversations.append(
+                conversation,
+                new ConversationTurn(
+                    request.message(), response.response(), state.toolOutputs, response.query(), paper == null ? null : paper.id(),
+                    unfinished
+                )
+            );
         }
         log.info(
-            "Chat turn: outcome={} stop={} proposed=[{}] earlierTurns={} userId={} {}", fallback ? "fallback" : "answered",
-            stop.name().toLowerCase(Locale.ROOT), LogSanitizer.clean(String.join(", ", proposed)), earlier.size(),
-            LogSanitizer.clean(caller.userId()), LogSanitizer.clean(stats.summary())
+            "Chat turn: outcome={} stop={} proposed=[{}] earlierTurns={} userId={} {}",
+            fallback ? "fallback" : unfinished ? "unfinished" : "answered", stop.name().toLowerCase(Locale.ROOT),
+            LogSanitizer.clean(String.join(", ", proposed)), earlier.size(), LogSanitizer.clean(caller.userId()),
+            LogSanitizer.clean(stats.summary())
         );
         return evicted.map(why -> response.withNotice(noticeFor(why))).orElse(response);
+    }
+
+    /**
+     * @return the conversation's paper, or null when the message was sent without one
+     * @throws PicsureException a 410 when the service no longer holds the paper the message names, such as after a restart
+     */
+    private Paper requirePaper(String paperId, ConversationStore.Key conversation) {
+        if (paperId == null) {
+            return null;
+        }
+        return Optional.ofNullable(papers).flatMap(store -> store.find(conversation)).filter(held -> held.id().equals(paperId)).orElseThrow(
+            () -> new PicsureException(HttpStatus.GONE, "paper_gone", "The paper is no longer available. Please attach it again.")
+        );
     }
 
     /**
@@ -595,7 +668,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             facets = narrowing == null || Set.copyOf(narrowing).equals(shownFacets) ? null : List.copyOf(narrowing);
         }
         if (reply == null || reply.isBlank()) {
-            reply = query != null || facets != null || search != null ? ReplyText.PROPOSAL_ATTACHED_TEXT : FALLBACK_TEXT;
+            reply = query != null || facets != null || search != null ? ReplyText.PROPOSAL_ATTACHED_TEXT
+                : state.toolOutputs.isEmpty() ? FALLBACK_TEXT : CONTINUE_TEXT;
         }
         return new ChatResponse(reply, query, facets, search);
     }
@@ -664,9 +738,10 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
                     state.learnPathsFrom(call.name(), result.content());
                 }
                 // A cohort load is kept like a cell: only what the model was told (counts, column names, file name), so a later turn
-                // replays that the load happened instead of a bare reply that reads as if it were done in words.
+                // replays that the load happened instead of a bare reply that reads as if it were done in words. An update is kept so the
+                // model knows what it has already told the researcher.
                 if (
-                    WorkbenchTools.LOAD_COHORT.equals(call.name())
+                    WorkbenchTools.LOAD_COHORT.equals(call.name()) || WorkbenchTools.UPDATE_USER.equals(call.name())
                         || !ProposeQueryTool.NAME.equals(call.name()) && !WorkbenchTools.NAMES.contains(call.name())
                 ) {
                     state.toolOutputs.add(new ConversationTurn.ToolOutput(call.name(), call.argumentsJson(), result.content()));

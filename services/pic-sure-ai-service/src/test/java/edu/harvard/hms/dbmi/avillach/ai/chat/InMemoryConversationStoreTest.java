@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -231,5 +232,80 @@ class InMemoryConversationStoreTest {
         assertEquals(1, store.turns(KEY).size());
         assertTrue(store.turns(other).isEmpty());
         assertEquals(ConversationStore.Eviction.CLEANUP, store.evictionOf(other).orElseThrow());
+    }
+
+    // ---- open: a paper can be attached before the first message ----
+
+    @Test
+    void anOpenedConversationHasNoTurnsAndCountsTowardsTheLimit() {
+        InMemoryConversationStore store = store(50);
+        store.append(key("owner-a", "c1"), turn("one"));
+        store.append(key("owner-a", "c2"), turn("two"));
+
+        store.open(key("owner-a", "c3"));
+
+        assertTrue(store.turns(key("owner-a", "c3")).isEmpty());
+        assertEquals(Optional.of(ConversationStore.Eviction.LIMIT), store.evictionOf(key("owner-a", "c1")));
+        assertFalse(store.turns(key("owner-a", "c2")).isEmpty());
+    }
+
+    @Test
+    void openingAKnownConversationKeepsItsTurnsAndCountsAsUse() {
+        InMemoryConversationStore store = store(50);
+        store.append(KEY, turn("one"));
+        nanos.addAndGet(Duration.ofMinutes(45).toNanos());
+
+        store.open(KEY);
+        nanos.addAndGet(Duration.ofMinutes(45).toNanos());
+
+        assertEquals(1, store.turns(KEY).size());
+    }
+
+    @Test
+    void eachDropIsReportedOnceWithItsKey() {
+        InMemoryConversationStore store = store(50);
+        List<ConversationStore.Key> dropped = new ArrayList<>();
+        store.onConversationDropped(dropped::add);
+        store.open(key("owner-a", "c1"));
+        store.append(key("owner-a", "c2"), turn("two"));
+
+        store.open(key("owner-a", "c3"));
+        assertEquals(List.of(key("owner-a", "c1")), dropped, "past the owner's limit");
+
+        store.turns(key("owner-a", "c3"));
+        nanos.addAndGet(Duration.ofMinutes(61).toNanos());
+        store.turns(key("owner-b", "c1"));
+        store.turns(key("owner-b", "c1"));
+        assertEquals(List.of(key("owner-a", "c1"), key("owner-a", "c2"), key("owner-a", "c3")), dropped, "idle");
+    }
+
+    @Test
+    void aConversationThatExpiredIsReportedBeforeOpeningItAgainReturns() {
+        InMemoryConversationStore store = store(50);
+        List<ConversationStore.Key> dropped = new ArrayList<>();
+        store.onConversationDropped(dropped::add);
+        store.append(KEY, turn("one"));
+        nanos.addAndGet(Duration.ofMinutes(61).toNanos());
+
+        store.open(KEY);
+        assertEquals(List.of(KEY), dropped);
+        store.append(KEY, turn("two"));
+
+        assertEquals(List.of(KEY), dropped, "the new conversation is not reported for the old one's expiry");
+        assertEquals(1, store.turns(KEY).size());
+    }
+
+    @Test
+    void openingAnEvictedConversationKeepsItsNotice() {
+        InMemoryConversationStore store = store(50);
+        store.append(key("owner-a", "c1"), turn("one"));
+        store.append(key("owner-a", "c2"), turn("two"));
+        store.append(key("owner-a", "c3"), turn("three"));
+
+        store.open(key("owner-a", "c1"));
+        assertTrue(store.evictionOf(key("owner-a", "c1")).isPresent());
+
+        store.append(key("owner-a", "c1"), turn("again"));
+        assertTrue(store.evictionOf(key("owner-a", "c1")).isEmpty());
     }
 }

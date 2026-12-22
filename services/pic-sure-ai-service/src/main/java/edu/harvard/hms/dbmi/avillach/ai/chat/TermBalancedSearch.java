@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -40,11 +41,11 @@ final class TermBalancedSearch {
     static final int DEFAULT_PAGE_SIZE = 25;
     static final int MAX_PAGE_SIZE = 50;
 
-    /**
-     * Most terms one call may search; {@code pic-sure-mcp} refuses a longer {@code terms} list, so a longer one is passed through for it to
-     * refuse.
-     */
+    /** Most terms {@code pic-sure-mcp} takes in one call; a longer list is searched in parts. */
     static final int MAX_TERMS = 10;
+
+    /** Most parts one call is split into. A list too long even for that is passed through for {@code pic-sure-mcp} to refuse. */
+    static final int MAX_PARTS = 3;
 
     /**
      * Pages fetched after the first, so one search takes at most 1 + this many dictionary calls and sees at most that many pages of
@@ -91,8 +92,11 @@ final class TermBalancedSearch {
      * Runs a several-term call as one OR search at the largest page size, then the rest of its pages in parallel, and gives each term an
      * equal share of the page the model sees. The pages come from the dictionary's own ranking of the terms together, where a term with
      * many matches can fill the first pages, so each page's concepts are grouped by the terms they matched and interleaved. A term the
-     * dictionary counted but that none of those pages hold is then searched on its own, so one call makes at most
+     * dictionary counted but that none of those pages hold is then searched on its own, so one OR search makes at most
      * {@code 1 + MAX_EXTRA_PAGES + MAX_TERMS} dictionary calls.
+     *
+     * <p>More than {@link #MAX_TERMS} terms are searched in up to {@link #MAX_PARTS} such searches, one after another, and answered as one.
+     * The page then holds as many concepts as the parts would have shown on their own, so a long list costs the model no detail.
      *
      * @param argumentsJson a {@code search_concepts} call's arguments
      * @param searchTerms runs one {@code search_concepts} call with the given arguments
@@ -108,17 +112,48 @@ final class TermBalancedSearch {
         if (arguments == null || arguments.path("page").asInt(0) > 0) {
             return null;
         }
-        List<String> given = terms(searchText(arguments));
-        Set<String> terms = new LinkedHashSet<>(given);
-        // Judged before duplicates are dropped, so a list pic-sure-mcp would refuse is not quietly shortened into one it accepts.
-        if (terms.size() < 2 || given.size() > MAX_TERMS) {
+        List<String> terms = terms(searchText(arguments)).stream().distinct().toList();
+        if (terms.size() < 2 || terms.size() > MAX_TERMS * MAX_PARTS) {
             return null;
         }
         int pageSize = Math.min(MAX_PAGE_SIZE, arguments.path("pageSize").asInt(DEFAULT_PAGE_SIZE));
         if (pageSize < 1) {
             return null;
         }
+        List<Part> parts = new ArrayList<>();
+        for (Set<String> some : split(terms)) {
+            Part part = searchPart(arguments, some, searchTerms);
+            if (part == null) {
+                return null;
+            }
+            parts.add(part);
+        }
+        return merge(parts, terms.size(), pageSize * parts.size());
+    }
 
+    /** @return the terms in order, in as few lists of at most {@link #MAX_TERMS} as they fit, of even length so none holds a single term */
+    private static List<Set<String>> split(List<String> terms) {
+        int count = (terms.size() + MAX_TERMS - 1) / MAX_TERMS;
+        List<Set<String>> lists = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            lists.add(new LinkedHashSet<>(terms.subList(i * terms.size() / count, (i + 1) * terms.size() / count)));
+        }
+        return lists;
+    }
+
+    /**
+     * What one OR search found.
+     *
+     * @param byTerm the concepts each term matched, by the term's name as the dictionary reported it
+     * @param termTotals how many concepts each term matches alone
+     * @param total how many concepts match any of the terms
+     * @param examined the most matches the fetched pages can hold; fewer than {@code total} when some were not looked at
+     */
+    private record Part(Map<String, List<JsonNode>> byTerm, ObjectNode termTotals, long total, long examined, int dictionaryCalls) {
+    }
+
+    /** @return what the terms found, or null when a call failed or the dictionary does not say which terms matched */
+    private static Part searchPart(JsonNode arguments, Set<String> terms, Function<String, ToolResult> searchTerms) {
         JsonNode first = fetchPage(arguments, terms, 0, searchTerms);
         if (first == null || !first.path("termTotals").isObject()) {
             return null;
@@ -197,6 +232,27 @@ final class TermBalancedSearch {
             }
         }
 
+        return new Part(byTerm, (ObjectNode) first.path("termTotals"), total, (long) pages * MAX_PAGE_SIZE, dictionaryCalls);
+    }
+
+    /** Gives each term of every part an equal share of one page of at most {@code pageSize} concepts. */
+    private static ToolResult merge(List<Part> parts, int termCount, int pageSize) {
+        Map<String, List<JsonNode>> byTerm = new LinkedHashMap<>();
+        ObjectNode termTotals = JSON.createObjectNode();
+        for (Part part : parts) {
+            part.byTerm().forEach((term, concepts) -> byTerm.computeIfAbsent(term, name -> new ArrayList<>()).addAll(concepts));
+            termTotals.setAll(part.termTotals());
+        }
+        long total = parts.stream().mapToLong(Part::total).sum();
+        long examined = parts.stream().mapToLong(part -> Math.min(part.examined(), part.total())).sum();
+        boolean sawAll = examined == total;
+        if (parts.size() > 1) {
+            long distinct = combineMatchedTerms(byTerm);
+            // Parts can find the same concept, so their totals add up to too many. Only with every match in hand can it be counted once.
+            total = sawAll ? distinct : total;
+        }
+        int dictionaryCalls = parts.stream().mapToInt(Part::dictionaryCalls).sum();
+
         ArrayNode merged = JSON.createArrayNode();
         Set<String> seen = new HashSet<>();
         List<List<JsonNode>> lists = new ArrayList<>(byTerm.values());
@@ -216,17 +272,35 @@ final class TermBalancedSearch {
             }
         }
 
-        log.info("Term search: terms={} total={} dictionaryCalls={} merged={}", terms.size(), total, dictionaryCalls, merged.size());
+        log.info("Term search: terms={} total={} dictionaryCalls={} merged={}", termCount, total, dictionaryCalls, merged.size());
         ObjectNode out = JSON.createObjectNode();
         out.put("page", 0);
         out.put("total", total);
         out.set("concepts", merged);
-        out.set("termTotals", first.path("termTotals"));
-        long examined = (long) pages * MAX_PAGE_SIZE;
-        if (total > examined) {
+        out.set("termTotals", termTotals);
+        if (!sawAll) {
             out.put("note", TRUNCATED_NOTE.formatted(examined, total));
         }
         return ToolResult.success(out.toString());
+    }
+
+    /**
+     * Each part names only its own terms on a concept, so a concept several parts found is given all of them.
+     *
+     * @return how many different concepts there are
+     */
+    private static long combineMatchedTerms(Map<String, List<JsonNode>> byTerm) {
+        Map<String, Set<String>> termsByPath = new HashMap<>();
+        byTerm.forEach(
+            (term, concepts) -> concepts.forEach(
+                concept -> termsByPath.computeIfAbsent(concept.path("conceptPath").asText(), path -> new LinkedHashSet<>()).add(term)
+            )
+        );
+        byTerm.values().forEach(concepts -> concepts.forEach(concept -> {
+            ArrayNode matched = ((ObjectNode) concept).putArray("matchedTerms");
+            termsByPath.get(concept.path("conceptPath").asText()).forEach(matched::add);
+        }));
+        return termsByPath.size();
     }
 
     private static CompletableFuture<JsonNode> async(ExecutorService executor, Map<String, String> logContext, Supplier<JsonNode> fetch) {

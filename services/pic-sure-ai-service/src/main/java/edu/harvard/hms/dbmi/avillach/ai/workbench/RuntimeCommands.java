@@ -42,8 +42,19 @@ public interface RuntimeCommands {
      * {@code read()} is released by closing it, so that works only for a stream whose {@code close()} unblocks a reader.
      */
     static RuntimeCommands cli(String binary, Duration timeout) {
+        return cli(binary, timeout, Integer.MAX_VALUE);
+    }
+
+    /**
+     * As {@link #cli(String, Duration)}, for a command whose output is not trusted to be short: one that prints more than
+     * {@code maxStdoutBytes} is killed and the call fails with an {@link IOException}.
+     */
+    static RuntimeCommands cli(String binary, Duration timeout, int maxStdoutBytes) {
         if (timeout == null || timeout.isZero() || timeout.isNegative()) {
             throw new IllegalArgumentException("The command timeout must be positive.");
+        }
+        if (maxStdoutBytes < 1) {
+            throw new IllegalArgumentException("The output cap must be positive.");
         }
         return (args, stdin) -> {
             List<String> command = new ArrayList<>();
@@ -66,7 +77,7 @@ public interface RuntimeCommands {
                 });
                 try {
                     // Drained while stdin is fed, or a command that prints before it has read everything fills the pipe and stalls.
-                    var stdoutBytes = new FutureTask<>(() -> process.getInputStream().readAllBytes());
+                    var stdoutBytes = new FutureTask<>(() -> readCapped(process, maxStdoutBytes));
                     Thread.ofVirtual().start(stdoutBytes);
                     feed(stdin, process.getOutputStream());
                     String stdout = new String(await(stdoutBytes), StandardCharsets.UTF_8);
@@ -88,6 +99,17 @@ public interface RuntimeCommands {
                 closeQuietly(stdin);
             }
         };
+    }
+
+    /** Kills the command at the cap: it may be blocked writing the rest, while this call is still feeding its stdin. */
+    private static byte[] readCapped(Process process, int max) throws IOException {
+        InputStream stdout = process.getInputStream();
+        byte[] bytes = stdout.readNBytes(max);
+        if (bytes.length == max && stdout.read() != -1) {
+            process.destroyForcibly();
+            throw new IOException("The container runtime command printed too much.");
+        }
+        return bytes;
     }
 
     private static byte[] await(FutureTask<byte[]> task) throws IOException, InterruptedException {

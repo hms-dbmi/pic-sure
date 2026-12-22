@@ -80,7 +80,7 @@ Things the diagram does not show:
 - `propose_query` is handled inside this service and never reaches the gateway. It is the model handing back structured state for
   the researcher to review, not a data-access call.
 - Every model call resends the whole in-turn history, so input tokens are summed over the turn (see the `Chat turn:` log line).
-- The loop is bounded: `AI_MAX_TOOL_ITERATIONS` round-trips, plus one final call that answers from what it has.
+- The loop is bounded: `AI_MAX_TOOL_ITERATIONS` round-trips (`AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS` for a message with a paper), plus one final call that answers from what it has.
 
 ## 3. Inside the loop
 
@@ -190,6 +190,7 @@ flowchart LR
 - The researcher's screen state (`query`, `facets`, `search`) is client-resent on every request and always wins over anything
   described earlier. The service keeps the query it last sent, only to tell the model what the researcher removed by hand since.
 - A failed turn, or one that ends in the fallback text, is not stored, so its retry starts from the same place.
+- A turn cut off after it found something is stored, and the next turn is shown its lookups, so "continue" picks up from there.
 
 ### Idempotency states for `requestId`
 

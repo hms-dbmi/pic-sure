@@ -163,10 +163,25 @@ class WorkbenchToolsLoopTest {
     }
 
     @Test
+    void describeDataMarksOnlyTheColumnsWhoseCellsHoldSeveralValues() {
+        Harness harness = new Harness(5, toolCallTurn("describe_data", "{}"), doneTurn("ok"));
+        harness.workbench.schema =
+            new DataSchema(List.of(new DataSchema.Column("age", "int64"), new DataSchema.Column("total_ige", "object", true)));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        JsonNode columns = parse(lastToolResult(harness.model)).path("untrusted_sandbox_output").path("columns");
+        assertTrue(columns.get(0).path("multiple_values").isMissingNode(), columns.toString());
+        assertTrue(columns.get(1).path("multiple_values").asBoolean(), columns.toString());
+    }
+
+    @Test
     void theSchemaTypeHasNoFieldThatCanHoldACellValue() {
         assertEquals(List.of("columns"), Stream.of(DataSchema.class.getRecordComponents()).map(c -> c.getName()).toList());
-        assertEquals(List.of("name", "type"), Stream.of(DataSchema.Column.class.getRecordComponents()).map(c -> c.getName()).toList());
-        assertTrue(Stream.of(DataSchema.Column.class.getRecordComponents()).allMatch(c -> c.getType() == String.class));
+        assertEquals(
+            List.of("name String", "type String", "multipleValues boolean"),
+            Stream.of(DataSchema.Column.class.getRecordComponents()).map(c -> c.getName() + " " + c.getType().getSimpleName()).toList()
+        );
     }
 
     @Test
@@ -309,7 +324,8 @@ class WorkbenchToolsLoopTest {
         assertEquals(3, ran.workbench.lastMaxKernels, "the cap on kernels is sent with every run");
 
         Harness failed = new Harness(5, toolCallTurn("run_code", RUN));
-        failed.loop.handleWorkbench(REQUEST, CALLER);
+        failed.model.failOnCall = 2;
+        assertThrows(PicsureException.class, () -> failed.loop.handleWorkbench(REQUEST, CALLER));
         assertEquals(List.of("conv-1"), failed.workbench.resetConversations);
     }
 
@@ -434,13 +450,13 @@ class WorkbenchToolsLoopTest {
     }
 
     @Test
-    void aTurnThatEndsInTheFallbackAfterRunningCodeRestartsTheKernelAndKeepsTheSession() {
+    void aTurnCutOffAfterRunningCodeKeepsItsKernelSoItCanBeContinued() {
         Harness harness = new Harness(5, toolCallTurn("run_code", RUN));
 
         ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
 
-        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
-        assertEquals(List.of(OWNER), harness.workbench.kernelResets);
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
+        assertTrue(harness.workbench.kernelResets.isEmpty());
         assertTrue(harness.workbench.closed.isEmpty());
     }
 
