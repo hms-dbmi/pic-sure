@@ -9,9 +9,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
-
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutput;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewRenderer;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewSink;
 import io.swagger.v3.oas.annotations.Operation;
@@ -44,7 +43,7 @@ public class WorkbenchViewController {
     @AuditEvent(type = "SEARCH", action = "ai.workbench.view")
     @PreAuthorize("hasAuthority('ASSISTED_SEARCH')")
     @GetMapping(value = "/workbench/view/{viewRef}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<ObjectNode> view(@PathVariable String viewRef, CallerContext caller) {
+    public ResponseEntity<CellOutput> view(@PathVariable String viewRef, CallerContext caller) {
         return views.get(caller.owner(), viewRef)
             .map(
                 view -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("X-Content-Type-Options", "nosniff")

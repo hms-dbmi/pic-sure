@@ -47,6 +47,14 @@ class WorkbenchViewControllerTest {
             .header("X-Picsure-Access-Type", "authorized").header("X-User-Privileges", privileges);
     }
 
+    /** The base64 of a PNG signature and header declaring 20 x 10. Not a decodable image. */
+    private static String png() {
+        ByteBuffer header = ByteBuffer.allocate(24);
+        header.put(new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}).putInt(13).put(new byte[] {'I', 'H', 'D', 'R'});
+        header.putInt(20).putInt(10);
+        return Base64.getEncoder().encodeToString(header.array());
+    }
+
     @Nested
     @WebMvcTest(WorkbenchViewController.class)
     @TestPropertySource(properties = {"picsure.ai.enabled=true", "picsure.ai.workbench.enabled=true"})
@@ -77,10 +85,7 @@ class WorkbenchViewControllerTest {
         @Test
         void aCellWithTextATableAndAFigureReturnsOneItemEachInOrder() throws Exception {
             ObjectMapper json = new ObjectMapper();
-            ByteBuffer header = ByteBuffer.allocate(24);
-            header.put(new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}).putInt(13).put(new byte[] {'I', 'H', 'D', 'R'});
-            header.putInt(20).putInt(10);
-            String png = Base64.getEncoder().encodeToString(header.array());
+            String png = png();
             String ref = store(
                 "user-a", new SandboxMessage.Stream("stdout", "mean age: 44.2"),
                 new SandboxMessage.Result(
@@ -97,6 +102,34 @@ class WorkbenchViewControllerTest {
                 .andExpect(jsonPath("$.items[1].truncated").value(false)).andExpect(jsonPath("$.items[2].kind").value("figure"))
                 .andExpect(jsonPath("$.items[2].png").value(png)).andExpect(jsonPath("$.items[2].alt").value("Ages"))
                 .andExpect(jsonPath("$.items[3].text").value("done"));
+        }
+
+        @Test
+        void theBodyIsExactlyTheJsonTheBrowserParsesForEveryKind() throws Exception {
+            String png = png();
+            String ref = store(
+                "user-a", new SandboxMessage.Stream("stderr", "w"),
+                new SandboxMessage.Result(ViewRenderer.TEXT_MIME, new TextNode("t"), null),
+                new SandboxMessage.Result(
+                    ViewRenderer.TABLE_MIME,
+                    new ObjectMapper().readTree(
+                        "{\"columns\":[{\"name\":\"a\",\"dtype\":\"object\"}],"
+                            + "\"rows\":[[1],[2.50],[12345678901234567890],[null],[true],[\"<b>\"]],\"totalRows\":9}"
+                    ), null
+                ), new SandboxMessage.Result(ViewRenderer.PNG_MIME, new TextNode(png), null),
+                new SandboxMessage.Error("E", null, List.of("line")), new SandboxMessage.Unknown("widget")
+            );
+
+            mockMvc.perform(fetch(ref, "user-a", "ASSISTED_SEARCH")).andExpect(status().isOk()).andExpect(
+                content().string(
+                    "{\"items\":[{\"kind\":\"text\",\"stream\":\"stderr\",\"text\":\"w\"},{\"kind\":\"text\",\"text\":\"t\"},"
+                        + "{\"kind\":\"table\",\"columns\":[{\"name\":\"a\",\"dtype\":\"object\"}],"
+                        + "\"rows\":[[1],[2.5],[12345678901234567890],[null],[true],[\"<b>\"]],\"totalRows\":9,\"truncated\":true},"
+                        + "{\"kind\":\"figure\",\"png\":\"" + png + "\"},"
+                        + "{\"kind\":\"error\",\"ename\":\"E\",\"evalue\":\"\",\"traceback\":[\"line\"]},"
+                        + "{\"kind\":\"withheld\",\"type\":\"widget\",\"reason\":\"This kind of output cannot be shown safely.\"}]}"
+                )
+            );
         }
 
         @Test

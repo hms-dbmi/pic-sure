@@ -107,9 +107,9 @@ class WorkbenchConfigTest {
             ViewRenderer.Limits limits = context.getBean(WorkbenchProperties.class).view().limits();
             assertEquals(new ViewRenderer.Limits(1000, 7, 5, 9), limits);
 
-            assertTrue(
-                context.getBean(ViewRenderer.class).render(new UiView(List.of(new SandboxMessage.Stream("stdout", "abcdefgh")))).toString()
-                    .contains("abcde\\n... truncated")
+            assertEquals(
+                List.of(new CellOutput.TextItem("stdout", "abcde\n... truncated", true)),
+                context.getBean(ViewRenderer.class).render(new UiView(List.of(new SandboxMessage.Stream("stdout", "abcdefgh")))).items()
             );
             ViewSink sink = context.getBean(ViewSink.class);
             UiView sixty = new UiView(List.of(new SandboxMessage.Stream("stdout", "x".repeat(60))));

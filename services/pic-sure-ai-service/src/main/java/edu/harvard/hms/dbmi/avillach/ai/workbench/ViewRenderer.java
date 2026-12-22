@@ -1,23 +1,21 @@
 package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * Turns a stored {@link UiView} into the document the browser fetches: {@code {"items": [...]}}, one item per piece of output, in the order
- * the cell produced it. The sandbox is untrusted, so this is an allowlist. Only these kinds leave it, each carrying nothing but strings,
- * numbers, booleans and nulls: <ul> <li>{@code text}: {@code {kind, stream?, text}}; consecutive output of one stream is joined. Always
- * plain text.</li> <li>{@code table}: {@code {kind, columns: [{name, dtype}], rows, totalRows, truncated}}, cut at the row limit.</li>
- * <li>{@code figure}: {@code {kind, png, alt?}}, the base64 of a PNG that starts with the PNG signature, has a sane IHDR header and is
- * within the size and pixel limits.</li> <li>{@code error}: {@code {kind, ename, evalue, traceback}}, up to the text limit; a cut ends in a
- * {@code ... truncated} line.</li> <li>{@code withheld}: {@code {kind, type, reason}} for anything else (HTML, SVG, scripts, widgets, a bad
- * PNG or table). Never any content.</li> </ul> Nothing here parses or interprets what the sandbox sent beyond that. A result of an allowed
- * type that fails its check is withheld, not repaired.
+ * Turns a stored {@link UiView} into the {@link CellOutput} the browser fetches: {@code {"items": [...]}}, one item per piece of output, in
+ * the order the cell produced it. The sandbox is untrusted, so this is an allowlist. Only these kinds leave it, each carrying nothing but
+ * strings, numbers, booleans and nulls: <ul> <li>{@code text}: {@code {kind, stream?, text}}; consecutive output of one stream is joined.
+ * Always plain text.</li> <li>{@code table}: {@code {kind, columns: [{name, dtype}], rows, totalRows, truncated}}, cut at the row
+ * limit.</li> <li>{@code figure}: {@code {kind, png, alt?}}, the base64 of a PNG that starts with the PNG signature, has a sane IHDR header
+ * and is within the size and pixel limits.</li> <li>{@code error}: {@code {kind, ename, evalue, traceback}}, up to the text limit; a cut
+ * ends in a {@code ... truncated} line.</li> <li>{@code withheld}: {@code {kind, type, reason}} for anything else (HTML, SVG, scripts,
+ * widgets, a bad PNG or table). Never any content.</li> </ul> Nothing here parses or interprets what the sandbox sent beyond that. A result
+ * of an allowed type that fails its check is withheld, not repaired.
  */
 public final class ViewRenderer {
 
@@ -25,7 +23,6 @@ public final class ViewRenderer {
     public static final String PNG_MIME = ModelViewGate.PNG_MIME;
     public static final String TEXT_MIME = ModelViewGate.TEXT_MIME;
 
-    private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     private static final int MAX_TYPE_CHARS = 100;
     private static final int MAX_ALT_CHARS = 300;
@@ -64,9 +61,8 @@ public final class ViewRenderer {
         this.limits = limits;
     }
 
-    public ObjectNode render(UiView view) {
-        ObjectNode document = JSON.objectNode();
-        ArrayNode items = document.putArray("items");
+    public CellOutput render(UiView view) {
+        List<CellOutput.Item> items = new ArrayList<>();
         StringBuilder pending = null;
         String pendingStream = null;
         for (SandboxMessage message : view.messages()) {
@@ -93,14 +89,14 @@ public final class ViewRenderer {
         if (pending != null) {
             items.add(text(pendingStream, pending));
         }
-        return document;
+        return new CellOutput(items);
     }
 
     private static boolean isStream(String stream) {
         return "stdout".equals(stream) || "stderr".equals(stream);
     }
 
-    private ObjectNode item(SandboxMessage message) {
+    private CellOutput.Item item(SandboxMessage message) {
         return switch (message) {
             case SandboxMessage.Stream stream -> withheld("stream", "Output of an unknown stream was withheld.");
             case SandboxMessage.Result result -> result(result);
@@ -109,7 +105,7 @@ public final class ViewRenderer {
         };
     }
 
-    private ObjectNode result(SandboxMessage.Result result) {
+    private CellOutput.Item result(SandboxMessage.Result result) {
         String mime = result.mime();
         if (TEXT_MIME.equals(mime) && result.body() != null && result.body().isTextual()) {
             return text(null, new StringBuilder(result.body().textValue()));
@@ -123,69 +119,50 @@ public final class ViewRenderer {
         return withheld(mime, "This kind of output cannot be shown safely.");
     }
 
-    private ObjectNode text(String stream, StringBuilder text) {
-        ObjectNode out = JSON.objectNode();
-        out.put("kind", "text");
-        if (stream != null) {
-            out.put("stream", stream);
-        }
+    private CellOutput.Item text(String stream, StringBuilder text) {
         boolean cut = text.length() > limits.maxTextChars();
-        out.put("text", cut ? text.substring(0, limits.maxTextChars()) + "\n" + TRUNCATED_NOTE : text.toString());
-        if (cut) {
-            out.put("truncated", true);
-        }
-        return out;
+        String shown = cut ? text.substring(0, limits.maxTextChars()) + "\n" + TRUNCATED_NOTE : text.toString();
+        return new CellOutput.TextItem(stream, shown, cut ? true : null);
     }
 
-    private ObjectNode table(JsonNode body) {
+    private CellOutput.Item table(JsonNode body) {
         if (body == null || !body.isObject() || !body.path("columns").isArray() || !body.path("rows").isArray()) {
             return withheld("table", "The table was not in a form that can be shown.");
         }
-        ArrayNode columns = JSON.arrayNode();
+        List<CellOutput.TableColumn> columns = new ArrayList<>();
         for (JsonNode column : body.get("columns")) {
             if (!column.isObject() || !column.path("name").isTextual() || !column.path("dtype").isTextual()) {
                 return withheld("table", "The table was not in a form that can be shown.");
             }
-            columns.addObject().put("name", column.get("name").textValue()).put("dtype", column.get("dtype").textValue());
+            columns.add(new CellOutput.TableColumn(column.get("name").textValue(), column.get("dtype").textValue()));
         }
-        ArrayNode source = (ArrayNode) body.get("rows");
+        JsonNode source = body.get("rows");
         int keep = Math.min(source.size(), limits.maxTableRows());
-        ArrayNode rows = JSON.arrayNode();
+        List<List<JsonNode>> rows = new ArrayList<>();
         for (int i = 0; i < keep; i++) {
             JsonNode row = source.get(i);
             if (!row.isArray() || row.size() != columns.size()) {
                 return withheld("table", "The table was not in a form that can be shown.");
             }
+            List<JsonNode> cells = new ArrayList<>();
             for (JsonNode cell : row) {
                 if (!cell.isValueNode() || cell.isBinary() || cell.isPojo()) {
                     return withheld("table", "The table held values that cannot be shown.");
                 }
+                cells.add(cell);
             }
-            rows.add(row);
+            rows.add(cells);
         }
         long reported = body.path("totalRows").canConvertToLong() ? body.path("totalRows").asLong() : source.size();
         long total = Math.max(reported, source.size());
-        ObjectNode out = JSON.objectNode();
-        out.put("kind", "table");
-        out.set("columns", columns);
-        out.set("rows", rows);
-        out.put("totalRows", total);
-        out.put("truncated", total > rows.size());
-        return out;
+        return new CellOutput.TableItem(columns, rows, total, total > rows.size());
     }
 
-    private ObjectNode figure(JsonNode body, JsonNode description) {
+    private CellOutput.Item figure(JsonNode body, JsonNode description) {
         if (!validPng(body)) {
             return withheld("image/png", "The figure was not a valid image within the size limit.");
         }
-        ObjectNode out = JSON.objectNode();
-        out.put("kind", "figure");
-        out.put("png", body.textValue());
-        String alt = altText(description);
-        if (alt != null) {
-            out.put("alt", alt);
-        }
-        return out;
+        return new CellOutput.FigureItem(body.textValue(), altText(description));
     }
 
     private boolean validPng(JsonNode body) {
@@ -250,14 +227,9 @@ public final class ViewRenderer {
         }
     }
 
-    private ObjectNode error(SandboxMessage.Error error) {
-        ObjectNode out = JSON.objectNode();
-        out.put("kind", "error");
-        boolean cut = false;
-        out.put("ename", clip(error.ename()));
-        out.put("evalue", clip(error.evalue()));
-        cut |= isCut(error.ename()) || isCut(error.evalue());
-        ArrayNode traceback = out.putArray("traceback");
+    private CellOutput.Item error(SandboxMessage.Error error) {
+        boolean cut = isCut(error.ename()) || isCut(error.evalue());
+        List<String> traceback = new ArrayList<>();
         long left = limits.maxTextChars();
         List<String> lines = error.traceback();
         for (String line : lines) {
@@ -272,10 +244,7 @@ public final class ViewRenderer {
             left -= line.length();
             traceback.add(line);
         }
-        if (cut) {
-            out.put("truncated", true);
-        }
-        return out;
+        return new CellOutput.ErrorItem(clip(error.ename()), clip(error.evalue()), traceback, cut ? true : null);
     }
 
     private boolean isCut(String value) {
@@ -290,12 +259,8 @@ public final class ViewRenderer {
         return isCut(value) ? value.substring(0, limits.maxTextChars()) + " " + TRUNCATED_NOTE : value;
     }
 
-    private static ObjectNode withheld(String type, String reason) {
-        ObjectNode out = JSON.objectNode();
-        out.put("kind", "withheld");
+    private static CellOutput.Item withheld(String type, String reason) {
         String clean = type == null ? "unknown" : type.strip();
-        out.put("type", clean.length() > MAX_TYPE_CHARS ? clean.substring(0, MAX_TYPE_CHARS) : clean);
-        out.put("reason", reason);
-        return out;
+        return new CellOutput.WithheldItem(clean.length() > MAX_TYPE_CHARS ? clean.substring(0, MAX_TYPE_CHARS) : clean, reason);
     }
 }
