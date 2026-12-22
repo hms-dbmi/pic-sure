@@ -64,11 +64,11 @@ class AggregateServiceTest {
     }
 
     private Query sync(String expectedResultType) {
-        return new Query(null, null, null, null, ResultType.valueOf(expectedResultType), null, null);
+        return new Query(null, null, null, null, null, ResultType.valueOf(expectedResultType), null, null);
     }
 
     private Query withoutResultType() {
-        return new Query(List.of("\\demographics\\SEX\\"), null, null, null, null, null, null);
+        return new Query(List.of("\\demographics\\SEX\\"), null, null, null, null, null, null, null);
     }
 
     @Test
@@ -238,7 +238,7 @@ class AggregateServiceTest {
     void crossCountUsesSelectField() {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         when(backend.search(any())).thenReturn(consentsSearch());
-        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{}"));
+        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{\"\\\\_studies_consents\\\\\":\"100\"}"));
         AggregateService svc = service(backend, new AggregateProperties());
 
         svc.querySync(sync("CROSS_COUNT"));
@@ -360,7 +360,7 @@ class AggregateServiceTest {
         AggregateService svc = service(backend, withVisualization());
 
         PhenotypicFilter ageFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\age\\", null, 18.0, 65.0, false);
-        svc.querySync(new Query(List.of("\\age\\"), null, ageFilter, null, ResultType.CONTINUOUS_CROSS_COUNT, null, null));
+        svc.querySync(new Query(List.of("\\age\\"), null, null, ageFilter, null, ResultType.CONTINUOUS_CROSS_COUNT, null, null));
 
         verify(backend).binContinuous(argThat(r -> r.ranges().equals(Map.of("\\age\\", new BinRange(0, 120)))));
     }

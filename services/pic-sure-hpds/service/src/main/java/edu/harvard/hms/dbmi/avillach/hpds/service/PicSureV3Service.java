@@ -1,9 +1,12 @@
 package edu.harvard.hms.dbmi.avillach.hpds.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import edu.harvard.dbmi.avillach.domain.*;
 import edu.harvard.hms.dbmi.avillach.hpds.crypto.Crypto;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.UserConsent;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import edu.harvard.hms.dbmi.avillach.hpds.data.genotype.InfoColumnMeta;
@@ -75,6 +78,7 @@ public class PicSureV3Service {
 
     private final TestDataService testDataService;
 
+
     @Autowired
     private HttpServletRequest httpRequest;
 
@@ -86,7 +90,7 @@ public class PicSureV3Service {
         if (searchJson.getQuery() != null) {
             AuditAttributes.putMetadata(httpRequest, "search_term", searchJson.getQuery().toString());
         }
-        Set<Entry<String, ColumnMeta>> allColumns = queryExecutor.getDictionary().entrySet();
+        Set<Entry<String, SummaryColumnMeta>> allColumns = queryExecutor.getDictionary().entrySet();
 
         // Phenotype Values
         Object phenotypeResults = searchJson.getQuery() != null ? allColumns.stream().filter((entry) -> {
@@ -94,6 +98,9 @@ public class PicSureV3Service {
             return entry.getKey().toLowerCase(Locale.ENGLISH).contains(lowerCaseSearchTerm) || (entry.getValue().isCategorical()
                 && entry.getValue().getCategoryValues().stream().map(String::toLowerCase).toList().contains(lowerCaseSearchTerm));
         }).collect(Collectors.toMap(Entry::getKey, Entry::getValue)) : allColumns;
+        if (phenotypeResults instanceof Map<?, ?> matches) {
+            log.info("Search for '{}' matched {} of {} phenotype concepts", searchJson.getQuery(), matches.size(), allColumns.size());
+        }
 
         // Info Values
         Map<String, Map<String, Object>> infoResults = new TreeMap<>();
@@ -144,12 +151,18 @@ public class PicSureV3Service {
     }
 
     private Query convertIncomingQuery(QueryRequest queryJson) throws IOException {
-        Object query = queryJson.getQuery();
-        if (query instanceof String) {
-            // The query is now being reset in wildfly and encoded as a string in JWTFilter
-            return mapper.readValue((String) query, Query.class);
+        Object queryObject = queryJson.getQuery();
+        Query query = deserializeQuery(queryObject);
+
+        return query;
+    }
+
+    private Query deserializeQuery(Object queryObject) throws JsonProcessingException {
+        if (queryObject instanceof String) {
+            // The queryObject is now being reset in wildfly and encoded as a string in JWTFilter
+            return mapper.readValue((String) queryObject, Query.class);
         } else {
-            String queryString = mapper.writeValueAsString(query);
+            String queryString = mapper.writeValueAsString(queryObject);
             return mapper.readValue(queryString, Query.class);
         }
     }

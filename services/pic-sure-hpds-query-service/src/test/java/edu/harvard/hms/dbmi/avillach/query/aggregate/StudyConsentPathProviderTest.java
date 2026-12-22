@@ -72,4 +72,14 @@ class StudyConsentPathProviderTest {
 
         verify(backend, times(1)).search(any());
     }
+
+    @Test
+    void doesNotCacheAnEmptyResult() {
+        when(backend.search(any())).thenReturn(new SearchResults().setResults(Map.of("phenotypes", Map.of())));
+
+        assertThat(provider.studyConsentPaths()).isEmpty();
+        assertThat(provider.studyConsentPaths()).isEmpty();
+
+        verify(backend, times(2)).search(any());
+    }
 }
