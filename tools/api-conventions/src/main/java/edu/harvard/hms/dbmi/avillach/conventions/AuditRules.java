@@ -1,12 +1,14 @@
 package edu.harvard.hms.dbmi.avillach.conventions;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaModifier;
 
 /**
  * The audit logging rules, as pure functions over imported classes. A service that audits its requests
@@ -19,7 +21,11 @@ public final class AuditRules {
     public static final String AUDIT_EVENT = "edu.harvard.dbmi.avillach.logging.AuditEvent";
     public static final String INTERNAL_ACTION_PREFIX = "internal_";
 
+    public static final String AUDIT_FILTER_BASE = "edu.harvard.hms.dbmi.avillach.commons.audit.AbstractAuditLoggingFilter";
+    public static final String TOKEN_FORWARDING_HOOK = "auditIdentity";
+
     private static final String INTERNAL_SEGMENT = "internal";
+    private static final String SERVLET_REQUEST = "jakarta.servlet.http.HttpServletRequest";
 
     private AuditRules() {}
 
@@ -93,6 +99,45 @@ public final class AuditRules {
             }
         }
         return violations;
+    }
+
+    /**
+     * {@code audit-filter-declares-token-forwarding}: every concrete class assignable to
+     * {@code AbstractAuditLoggingFilter} declares {@code auditIdentity(HttpServletRequest)} itself. The base class
+     * answers {@code UNVERIFIED} by default, which forwards whatever {@code Authorization} value the request carried
+     * to the logging service, so a filter that inherits the default forwards service tokens and user tokens without
+     * anyone having chosen to. Declaring the method records that choice where a reviewer reads the filter. A method
+     * inherited from an intermediate subclass does not count, and there is no exemption.
+     *
+     * @param module the module path, used in the violation text
+     * @param classes that module's imported classes
+     * @return one violation per concrete audit filter that does not declare the method, empty when each one does
+     */
+    public static List<String> auditFiltersDeclareTokenForwarding(String module, JavaClasses classes) {
+        List<String> violations = new ArrayList<>();
+        classes.stream()
+            .filter(AuditRules::isConcreteAuditFilter)
+            .filter(filter -> !declaresTokenForwarding(filter))
+            .sorted(Comparator.comparing(JavaClass::getName))
+            .forEach(
+                filter -> violations.add(
+                    module + " :: " + filter.getName() + " does not declare " + TOKEN_FORWARDING_HOOK
+                        + "(HttpServletRequest), so it forwards every caller's Authorization token to the logging service by default"
+                )
+            );
+        return violations;
+    }
+
+    private static boolean isConcreteAuditFilter(JavaClass type) {
+        return !type.isInterface() && !type.getModifiers().contains(JavaModifier.ABSTRACT) && type.isAssignableTo(AUDIT_FILTER_BASE);
+    }
+
+    private static boolean declaresTokenForwarding(JavaClass filter) {
+        return filter.getMethods().stream()
+            .anyMatch(
+                method -> method.getName().equals(TOKEN_FORWARDING_HOOK) && method.getRawParameterTypes().size() == 1
+                    && method.getRawParameterTypes().get(0).getName().equals(SERVLET_REQUEST)
+            );
     }
 
     private static boolean hasInternalSegment(String path) {

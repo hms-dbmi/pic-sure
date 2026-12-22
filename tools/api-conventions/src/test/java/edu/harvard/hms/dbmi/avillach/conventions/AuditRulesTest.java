@@ -67,6 +67,29 @@ class AuditRulesTest {
     }
 
     @Test
+    void flagsEveryConcreteAuditFilterThatDoesNotDeclareTokenForwarding() {
+        String fixturePackage = FIXTURES + ".tokenforwarding.inherited.";
+        String why = " does not declare auditIdentity(HttpServletRequest), so it forwards every caller's Authorization token "
+            + "to the logging service by default";
+
+        assertEquals(
+            List.of(
+                "inherited :: " + fixturePackage + "InheritingChildFilter" + why,
+                "inherited :: " + fixturePackage + "OverloadingFilter" + why,
+                "inherited :: " + fixturePackage + "SilentFilter" + why
+            ),
+            AuditRules.auditFiltersDeclareTokenForwarding("inherited", fixtures("tokenforwarding.inherited"))
+        );
+    }
+
+    @Test
+    void passesConcreteAuditFiltersThatDeclareTokenForwardingAndSkipsAbstractOnes() {
+        assertEquals(
+            List.of(), AuditRules.auditFiltersDeclareTokenForwarding("declared", fixtures("tokenforwarding.declared"))
+        );
+    }
+
+    @Test
     void passesPrefixedInternalHandlersAndUnprefixedPublicHandlers() {
         assertEquals(
             List.of(), AuditRules.internalHandlersUseInternalAuditAction("internalnamed", fixtures("internalnamed"))
