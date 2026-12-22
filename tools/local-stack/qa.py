@@ -931,7 +931,8 @@ def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=Non
     studies = {}
     for p in all_parts or parts:
         studies.setdefault(pheno.study_of(p), []).append(p)
-    shared = {}  # global dataset -> {"paths": set, "studies": {study: its paths}, "cut": number of studies whose fetch was cut}
+    shared = {}  # global dataset -> {"studies": {study: the paths its consents returned}}
+    cut = set()  # studies whose fetch was cut by --dict-max-pages
     paths_of = {s: set().union(*[set(meta.get(p) or {}) for p in ps]) for s, ps in studies.items()}
     no_meta = {s: [p for p in ps if not meta.get(p)] for s, ps in studies.items()}
     try:
@@ -939,6 +940,8 @@ def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=Non
             ps = studies[s]
             study_concepts, global_concepts, leaks, total, trunc = [], [], 0, 0, False
             fetched, total, trunc = dict_concepts(base, ps, page_size, max_pages)
+            if trunc:
+                cut.add(s)
             for ds, path in fetched:
                 if ds == s:
                     study_concepts.append(path)
@@ -946,10 +949,8 @@ def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=Non
                     leaks += 1
                 else:
                     global_concepts.append(path)
-                    of = shared.setdefault(ds or UNKNOWN_DATASET, {"studies": {}, "cut": set()})
+                    of = shared.setdefault(ds or UNKNOWN_DATASET, {"studies": {}})
                     of["studies"].setdefault(s, set()).add(path)
-                    if trunc:
-                        of["cut"].add(s)
             note = f" (sampled {len(fetched)} of {total})" if trunc else ""
             rep.add("dict.consent", s, FAIL if leaks else PASS if study_concepts else INCONCLUSIVE,
                     f"{leaks} concept(s) of another study returned for the consents of {s}" if leaks else "" if study_concepts else f"no dictionary concept for {s}", 0, leaks)
@@ -976,14 +977,14 @@ def check_dictionary(rep, base, parts, meta, page_size, max_pages, all_parts=Non
                 fetched, _, _ = dict_concepts(base, [p], page_size, 1)
                 other = sum(1 for ds, _ in fetched if ds != s and ds in studies)
                 rep.add("dict.consent", p, FAIL if other else PASS, f"{other} concept(s) of another study" if other else "", 0, other)
-        check_shared_paths(rep, shared, list(all_parts or parts) + list(glob), meta, paths_of, len({pheno.study_of(p) for p in parts}))
+        check_shared_paths(rep, shared, list(all_parts or parts) + list(glob), meta, paths_of, len({pheno.study_of(p) for p in parts}), cut)
         fetched, _, _ = dict_concepts(base, [UNKNOWN_CONSENT], page_size, 1)
         rep.add("dict.unknown", UNKNOWN_CONSENT, FAIL if fetched else PASS, f"{len(fetched)} concept(s) returned for a consent with no partition" if fetched else "", 0, len(fetched))
     except OSError as e:
         rep.add("dict.consent", "service", INCONCLUSIVE, str(e))
 
 
-def check_shared_paths(rep, shared, every, meta, paths_of, tested):
+def check_shared_paths(rep, shared, every, meta, paths_of, tested, cut=()):
     """One dict.global_paths row per global dataset: each path the dictionary returned for any tested study is in some partition's columnMeta,
     taken over every partition (the global ones too), whatever the sample. A study holds only its share of a harmonized dataset, so what a
     study lacks is not a failure; the studies that hold none of it are named, in the row and in rep.harmonized."""
@@ -994,12 +995,12 @@ def check_shared_paths(rep, shared, every, meta, paths_of, tested):
         held = shared[ds]["studies"]
         paths = set().union(*held.values())
         lost = sorted(paths - found)
-        # a study with partitions lacking a columnMeta cannot be told to hold none
-        none = sorted(s for s, got in held.items() if s in paths_of and not (got & paths_of[s]) and not any(p in no_meta for p in every if pheno.study_of(p) == s))
+        # a study with partitions lacking a columnMeta, or whose fetch was cut, cannot be told to hold none
+        none = sorted(s for s in held if s in paths_of and s not in cut and not (paths & paths_of[s]) and not any(p in no_meta for p in every if pheno.study_of(p) == s))
         rep.harmonized[ds] = {"studies": len(held), "paths": len(paths), "none": none}
         tail = f"; from {len(held)} of {tested} studies" + (f"; studies holding none: {', '.join(none)}" if none else "")
-        if shared[ds]["cut"]:
-            tail += f"; the fetch was cut by --dict-max-pages for {len(shared[ds]['cut'])} studies"
+        if cut:
+            tail += f"; the fetch was cut by --dict-max-pages for {len(cut)} studies"
         if not lost:
             rep.add("dict.global_paths", ds, PASS, f"all {len(paths)} global paths are in the partitions" + tail, 0, 0)
         elif no_meta:
