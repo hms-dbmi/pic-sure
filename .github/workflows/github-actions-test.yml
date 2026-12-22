@@ -55,7 +55,11 @@ jobs:
       # pom's default is already correct.
       - name: Check API conventions
         run: |
-          jacoco_version=$(mvn -B -q -N help:evaluate -Dexpression=jacoco.version -DforceStdout)
+          jacoco_version=$(sed -n 's:.*<jacoco.version>\(.*\)</jacoco.version>.*:\1:p' pom.xml)
+          if [ -z "$jacoco_version" ]; then
+            echo "::error::jacoco.version not found in the root pom.xml"
+            exit 1
+          fi
           mvn -B -f tools/api-conventions/pom.xml \
             "org.jacoco:jacoco-maven-plugin:${jacoco_version}:prepare-agent" \
             test \
