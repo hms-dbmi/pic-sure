@@ -54,7 +54,12 @@ jobs:
       # its working directory, so a relative value resolves against the wrong place. The
       # pom's default is already correct.
       - name: Check API conventions
-        run: mvn -B -f tools/api-conventions/pom.xml test
+        run: |
+          jacoco_version=$(mvn -B -q -N help:evaluate -Dexpression=jacoco.version -DforceStdout)
+          mvn -B -f tools/api-conventions/pom.xml \
+            "org.jacoco:jacoco-maven-plugin:${jacoco_version}:prepare-agent" \
+            test \
+            "org.jacoco:jacoco-maven-plugin:${jacoco_version}:report"
       # The root pom.xml pins the artifact root to the repository root (upload-artifact roots
       # it at the common ancestor of the matched files), so module paths survive the download.
       - name: Upload test and coverage reports
