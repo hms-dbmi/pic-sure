@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import IMAGE, RUNTIME, production_flags
+from conftest import IMAGE, RUNTIME, BridgeProcess, production_flags
+from pdf_samples import TWO_COLUMN, TWO_COLUMN_TEXT
 
 pytestmark = pytest.mark.skipif(
     not (RUNTIME and IMAGE), reason="needs a container runtime and SBX_IMAGE"
@@ -23,6 +24,7 @@ REQUIREMENTS = Path(__file__).parent.parent / "requirements.txt"
 BANNED = ["curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "netcat", "telnet", "ftp",
           "gcc", "cc", "c++", "g++", "clang", "make", "ld", "as", "rustc", "go",
           "apt", "apt-get", "dpkg", "pip", "pip3", "conda", "npm"]
+PARSE_PDF = ["/opt/sandbox/parse_pdf.py", "50", "100000", "5", "30"]
 SECRET_NAME = re.compile(r"SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIAL|AWS_", re.I)
 
 
@@ -55,7 +57,7 @@ def test_root_is_read_only_and_only_tmp_and_the_session_folder_are_writable(volu
 
 def test_the_bridge_files_are_readable_but_not_writable_by_the_sandbox_user(volume):
     # The modes come from the build checkout unless the Dockerfile sets them; a build host with umask 027 once made them root-only.
-    for name in ("bridge.py", "kernel_startup.py"):
+    for name in ("bridge.py", "kernel_startup.py", "parse_pdf.py"):
         assert sh(volume, f"cat /opt/sandbox/{name} > /dev/null").returncode == 0
         assert sh(volume, f"test ! -w /opt/sandbox/{name}").returncode == 0
 
@@ -107,3 +109,37 @@ def test_environment_and_image_hold_no_secrets(volume):
         "-not -path '/usr/share/*' -not -path '/usr/lib/ssl/*' 2>/dev/null",
     ).stdout
     assert files.strip() == ""
+
+
+def test_the_parse_script_reads_a_pdf_and_leaves_the_session_folder_alone(volume):
+    listing = "find /scratch -printf '%p %s %T@\\n' | sort"
+    assert sh(volume, "echo cohort > /scratch/cohort.csv").returncode == 0
+    before = sh(volume, listing).stdout
+    result = subprocess.run(
+        [RUNTIME, "run", "-i", *production_flags(volume), "--entrypoint", "/opt/venv/bin/python",
+         IMAGE, "-I", *PARSE_PDF], input=TWO_COLUMN, capture_output=True, timeout=120,
+    )
+    assert json.loads(result.stdout) == {"ok": True, "pages": TWO_COLUMN_TEXT}
+    assert "cohort.csv" in before
+    assert sh(volume, listing).stdout == before
+
+
+def test_the_parse_script_runs_beside_a_busy_kernel(volume):
+    name = f"sbx-test-{uuid.uuid4().hex[:12]}"
+    process = BridgeProcess(
+        [RUNTIME, "run", "-i", "--name", name, *production_flags(volume), IMAGE])
+    try:
+        assert process.next() == {"type": "ready", "kernels": []}
+        process.run("conv", 1, "import time")
+        process.send(type="exec", kernel="conv", cell=2,
+                     code="print('started', flush=True); time.sleep(5)")
+        assert process.next()["text"].strip() == "started"
+        result = subprocess.run(
+            [RUNTIME, "exec", "-i", name, "/opt/venv/bin/python", "-I", *PARSE_PDF],
+            input=TWO_COLUMN, capture_output=True, timeout=60,
+        )
+        assert json.loads(result.stdout) == {"ok": True, "pages": TWO_COLUMN_TEXT}
+        assert process.lines.empty(), "the cell ended before the parse did"
+        assert process.until_done(2)[-1]["status"] == "ok"
+    finally:
+        process.close()
