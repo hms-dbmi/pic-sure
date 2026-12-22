@@ -16,15 +16,19 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import edu.harvard.hms.dbmi.avillach.ai.config.WebSecurityConfig;
 import edu.harvard.hms.dbmi.avillach.ai.error.ValidationExceptionAdvice;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -58,6 +62,8 @@ class WorkbenchChatControllerTest {
         MockMvc mockMvc;
         @Autowired
         AtomicInteger calls;
+        @Autowired
+        TurnResultStore results;
 
         @BeforeEach
         void resetCalls() {
@@ -93,6 +99,46 @@ class WorkbenchChatControllerTest {
             mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "ASSISTED_SEARCH")).andExpect(status().isOk());
             mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "WORKBENCH"))
                 .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void theTurnsOwnCallerGetsItsProgressWhileItRuns() throws Exception {
+            TurnProgress progress = startTurnOf("user-a");
+            int first = progress.cellStarted("df.shape");
+            progress.cellFinished(first, new CellEntry("cell-1", "python", "df.shape", CellOutcome.SUCCEEDED, "view-1"));
+            progress.cellStarted("df.age.mean()");
+            progress.update("Matched 3 of 4 variables");
+            progress.update("Loading the cohort");
+
+            mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "ASSISTED_SEARCH"))
+                .andExpect(status().isAccepted()).andExpect(content().json("""
+                    {"cells":[
+                      {"cellId":"cell-1","language":"python","code":"df.shape","status":"done","outcome":"SUCCEEDED","viewRef":"view-1"},
+                      {"language":"python","code":"df.age.mean()","status":"running"}],
+                     "updates":[{"text":"Matched 3 of 4 variables"},{"text":"Loading the cohort"}]}""", JsonCompareMode.STRICT));
+        }
+
+        @Test
+        void anotherCallerGets404ForARunningTurn() throws Exception {
+            startTurnOf("user-b").cellStarted("df.shape");
+
+            mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "ASSISTED_SEARCH"))
+                .andExpect(status().isNotFound());
+        }
+
+        @Test
+        void aRunningTurnsProgressNeedsAssistedSearchToo() throws Exception {
+            startTurnOf("user-a").cellStarted("df.shape");
+
+            mockMvc.perform(asUser(get("/workbench/chat/r1").header("Authorization", TOKEN), "WORKBENCH"))
+                .andExpect(status().isForbidden());
+        }
+
+        /** Claims the turn as the endpoint does, and leaves it running. */
+        private TurnProgress startTurnOf(String user) {
+            String owner = new CallerContext(TOKEN, null, user, "authorized").owner();
+            TurnResultStore.Claim claim = results.claim(TurnGate.keyFor("/workbench/chat", owner, "r1"), "fingerprint");
+            return assertInstanceOf(TurnResultStore.Claim.Granted.class, claim).progress();
         }
 
         @Test
@@ -147,7 +193,7 @@ class WorkbenchChatControllerTest {
 
         @Bean
         WorkbenchOrchestrator workbenchOrchestrator(AtomicInteger calls) {
-            return (request, caller) -> {
+            return (request, caller, progress) -> {
                 calls.incrementAndGet();
                 return ChatResponse.textOnly("ok").withViews(List.of("view-1"));
             };

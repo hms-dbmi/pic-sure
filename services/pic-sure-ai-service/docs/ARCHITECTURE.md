@@ -206,6 +206,9 @@ stateDiagram-v2
 A reused `requestId` with different content is refused with 422. The same message sent under a new `requestId` while the first is
 still running gets 409 with the first id, so the client can `GET /ai/chat/{requestId}` for it.
 
+On the workbench endpoint the 202 also carries the turn's `TurnProgress`: its cells, running or done, and its updates. The store creates
+it with the claim, the turn's thread writes it, and it is dropped when the turn ends.
+
 ## 5. Package layout
 
 ```
