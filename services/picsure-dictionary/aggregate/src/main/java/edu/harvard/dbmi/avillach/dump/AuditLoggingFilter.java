@@ -25,17 +25,6 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
     }
 
     /**
-     * Returns the lowercase HTTP method.
-     *
-     * @param request the request being served
-     * @return the request's method in lowercase, such as {@code get}
-     */
-    @Override
-    protected String fallbackAction(HttpServletRequest request) {
-        return request.getMethod().toLowerCase(Locale.ROOT);
-    }
-
-    /**
      * Forwards the token without a verdict: the dump service does not authenticate its callers, so nothing here has checked it.
      *
      * @param request the request being served
@@ -44,5 +33,16 @@ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
     @Override
     protected AuditIdentity auditIdentity(HttpServletRequest request) {
         return AuditIdentity.UNVERIFIED;
+    }
+
+    /**
+     * Returns the lowercase HTTP method.
+     *
+     * @param request the request being served
+     * @return the request's method in lowercase, such as {@code get}
+     */
+    @Override
+    protected String fallbackAction(HttpServletRequest request) {
+        return request.getMethod().toLowerCase(Locale.ROOT);
     }
 }
