@@ -89,6 +89,8 @@ final class TurnState {
     final List<String> viewRefs = new ArrayList<>();
     /** Each run_code cell this turn, in run order: the model's code and how it ended, never output. */
     final List<CellEntry> cells = new ArrayList<>();
+    /** What the browser sees of this turn while it runs. Never null; the loop puts the turn's own here. */
+    TurnProgress progress = new TurnProgress();
     /** The cohorts this turn loaded, in order: counts from the loaded file only, never what the model said. */
     final List<CohortLoad> cohortLoads = new ArrayList<>();
     /** load_cohort calls this turn that reached the gateway, failed or not, counted against the per-turn cap. */
