@@ -23,6 +23,8 @@ class WorkbenchConfig {
     private static final Set<String> RUNTIMES = Set.of("docker", "podman");
     /** What a figure's line carries besides the base64 PNG: the description, message framing and the rest of the JSON. */
     private static final long FIGURE_LINE_HEADROOM = 64 * 1024;
+    /** The least the parse script may print; a higher text limit raises it. */
+    private static final long PAPER_STDOUT_BYTES = 2_000_000;
 
     @Bean
     @ConditionalOnMissingBean(ViewSink.class)
@@ -34,6 +36,11 @@ class WorkbenchConfig {
     @ConditionalOnMissingBean(ViewRenderer.class)
     ViewRenderer viewRenderer(WorkbenchProperties properties) {
         return new ViewRenderer(properties.view().limits());
+    }
+
+    @Bean
+    PaperLimits paperLimits(WorkbenchProperties properties) {
+        return properties.paper().limits();
     }
 
     @Bean(destroyMethod = "close")
@@ -48,9 +55,19 @@ class WorkbenchConfig {
         RuntimeCommands runtime = RuntimeCommands.cli(properties.runtime());
         ScratchStorage scratch = new ScratchStorage(runtime, config.image(), config.helperUser());
         ModelViewGate gate = new ModelViewGate(limits(properties.gate()));
-        SandboxRunner runner = new SandboxRunner(scratch, runtime, SandboxLauncher.cli(properties.runtime()), config, gate, views);
+        SandboxRunner runner = new SandboxRunner(
+            scratch, runtime, paperRuntime(properties.runtime(), properties.paper().limits()), SandboxLauncher.cli(properties.runtime()),
+            config, gate, views
+        );
         runner.startBackground(properties.reapInterval(), properties.sweepOnStart());
         return runner;
+    }
+
+    /** The parse script's own limit fires first, so a slow paper is a refusal and not a failure. */
+    static RuntimeCommands paperRuntime(String binary, PaperLimits limits) {
+        // The script prints ASCII, where one character outside the basic plane takes 12 bytes.
+        long stdout = Math.max(PAPER_STDOUT_BYTES, limits.maxTextChars() * 12L + FIGURE_LINE_HEADROOM);
+        return RuntimeCommands.cli(binary, limits.parseTimeout().plusSeconds(5), (int) Math.min(stdout, Integer.MAX_VALUE));
     }
 
     static RunnerConfig runnerConfig(WorkbenchProperties p, Duration conversationIdle) {

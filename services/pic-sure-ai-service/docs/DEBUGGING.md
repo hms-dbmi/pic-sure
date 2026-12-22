@@ -7,7 +7,7 @@ INFO is meant for dashboards and auditing: fixed `key=value` fields, no research
 - **Access** (`ai.access` logger): one line per HTTP request, `POST /ai/chat 200 4210ms`, the same format as the gateway's
   access log. Actuator requests are skipped.
 - **`Chat turn:`** one line per turn, whether it answers or fails:
-  - `outcome`: `answered`, `fallback` (no usable reply, so the canned fallback text went out) or `error`
+  - `outcome`: `answered`, `unfinished` (cut off, and the reply offers to continue), `fallback` (no usable reply and nothing found, so the canned fallback text went out) or `error`
   - `stop`: `none`, `iteration_cap` or `repeated_failure` (tool use was cut short and the model answered from what it had)
   - `proposed`: which of `query`/`facets`/`search` the response changes
   - `userId`, `durationMs`, `modelCalls`, and `inputTokens`/`outputTokens` summed over every model call (input is the billed total,

@@ -1011,7 +1011,7 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void aModelThatKeepsCallingToolsAfterTheCapNoticeGetsTheFallback() {
+    void aModelThatKeepsCallingToolsAfterTheCapNoticeOffersToContinue() {
         FakeModelClient model = FakeModelClient.returning(toolCallTurn("search_concepts", "{}"));
         FakeToolGateway tools = new FakeToolGateway();
 
@@ -1019,7 +1019,7 @@ class ToolUseLoopServiceTest {
 
         assertEquals(4, model.callCount, "the cap bounds model calls, not just tool calls: the cap plus one last call to answer");
         assertEquals(2, tools.calls.size(), "only two rounds are dispatched before the third call hits the cap");
-        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
     }
 
     @Test
@@ -1142,12 +1142,12 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void aModelThatEndsItsTurnWithNoTextGetsTheFallbackNotANullReply() {
+    void aModelThatEndsItsTurnWithNoTextAfterALookupOffersToContinue() {
         FakeModelClient model = FakeModelClient.returning(toolCallTurn("search_concepts", "{}"), doneTurn(null));
 
         ChatResponse response = new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
 
-        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
     }
 
     @Test
@@ -1162,12 +1162,12 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void aModelThatKeepsEndingEmptyIsRetriedTwiceThenGetsTheFallback() {
+    void aModelThatKeepsEndingEmptyIsRetriedTwiceThenOffersToContinue() {
         FakeModelClient model = FakeModelClient.returning(toolCallTurn("search_concepts", "{}"), doneTurn(null));
 
         ChatResponse response = new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
 
-        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
         assertEquals(4, model.callCount, "the tool-call turn, the empty turn, and two retries");
     }
 
@@ -1879,12 +1879,32 @@ class ToolUseLoopServiceTest {
     @Test
     void aTurnThatEndsInTheFallbackReplyIsNotKeptInTheConversation() {
         ConversationStore store = ToolUseLoopService.newConversationStore();
-        ChatResponse first = new ToolUseLoopService(
-            FakeModelClient.returning(toolCallTurn("search_concepts", "{}")), new FakeToolGateway(), PROPOSE_QUERY_TOOL, 3, store
-        ).handle(REQUEST, CALLER);
+        ChatResponse first =
+            new ToolUseLoopService(FakeModelClient.returning(doneTurn(null)), new FakeToolGateway(), PROPOSE_QUERY_TOOL, 3, store)
+                .handle(REQUEST, CALLER);
         assertEquals(ToolUseLoopService.FALLBACK_TEXT, first.response());
 
         assertTrue(store.turns(CONVERSATION).isEmpty());
+    }
+
+    @Test
+    void continuingACutOffTurnShowsTheModelWhatItHadFound() {
+        ConversationStore store = ToolUseLoopService.newConversationStore();
+        String search = "{\"search\":\"age\"}";
+        ChatResponse cutOff = new ToolUseLoopService(
+            FakeModelClient.returning(toolCallTurn("search_concepts", search)), FakeToolGateway.returning(DICTIONARY_RESULT),
+            PROPOSE_QUERY_TOOL, 2, store
+        ).handle(REQUEST, CALLER);
+        FakeModelClient model = FakeModelClient.returning(doneTurn("Here it is"));
+
+        new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8, store).handle(SECOND_REQUEST, CALLER);
+
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, cutOff.response());
+        List<ConversationEntry> history = model.historySeenOnCall(1);
+        assertEquals("hi", ((ConversationEntry.UserEntry) history.get(0)).text());
+        ConversationEntry.AssistantToolCallEntry calls = (ConversationEntry.AssistantToolCallEntry) history.get(1);
+        assertEquals(search, calls.toolCalls().getFirst().argumentsJson());
+        assertTrue(history.get(2).toString().contains(DICTIONARY_RESULT), history.get(2).toString());
     }
 
     @Test

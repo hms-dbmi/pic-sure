@@ -77,6 +77,8 @@ final class TurnState {
     final List<ConversationTurn.ToolOutput> toolOutputs = new ArrayList<>();
     /** Who owns the conversation, and so the workbench session ({@link CallerContext#owner()} of the original caller). */
     String owner;
+    /** The paper the message was sent with, or null. */
+    Paper paper;
     /** The conversation this turn belongs to, which has its own kernel in the owner's workbench session. */
     String conversationId;
     /** Whether this turn is on the workbench endpoint, so run_code and describe_data are offered. */
@@ -95,6 +97,8 @@ final class TurnState {
     final List<CohortLoad> cohortLoads = new ArrayList<>();
     /** load_cohort calls this turn that reached the gateway, failed or not, counted against the per-turn cap. */
     int cohortLoadAttempts;
+    /** The messages sent to the researcher this turn with update_user, in order. */
+    final List<TurnUpdate> updates = new ArrayList<>();
     /** The query of the latest successful count_participants or authorized_count_participants call, or null. */
     JsonNode lastCountedQuery;
 

@@ -24,7 +24,14 @@ class FakeContainerRuntime implements RuntimeCommands {
     volatile String reportedArchitecture;
     /** When set, a {@code kill} command waits for it, so a test can hold a cleanup half done. */
     volatile java.util.concurrent.CountDownLatch holdKill;
+    /** Answers {@code exec} with the command's stdin. Default: the container runtime knows no such command. */
+    volatile Exec onExec = (args, stdin) -> new Result(126, "");
     private final String configuredImage;
+
+    /** What a command run inside a live container does. */
+    interface Exec {
+        Result run(List<String> args, byte[] stdin) throws IOException, InterruptedException;
+    }
 
     FakeContainerRuntime(String configuredImage) {
         this.configuredImage = configuredImage;
@@ -39,6 +46,12 @@ class FakeContainerRuntime implements RuntimeCommands {
         String verb = args.getFirst();
         if (verb.equals("image") && args.contains("{{.Architecture}}")) {
             return new Result(0, (reportedArchitecture == null ? System.getProperty("os.arch") : reportedArchitecture) + "\n");
+        }
+        if (verb.equals("exec")) {
+            if (args.stream().noneMatch(containers::contains)) {
+                return new Result(1, "");
+            }
+            return onExec.run(List.copyOf(args), stdin == null ? new byte[0] : stdin.readAllBytes());
         }
         boolean containerCommand = verb.equals("kill") || verb.equals("inspect") || verb.equals("ps")
             || (verb.equals("rm") && (args.getLast().startsWith(SandboxSpec.NAME_PREFIX) || args.getLast().startsWith("sbx-helper-")));

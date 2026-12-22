@@ -120,6 +120,20 @@ class WorkbenchConfigTest {
     }
 
     @Test
+    void thePaperSettingsHaveTheirDefaultsAndBindFromTheirYamlKeys() {
+        runner.withPropertyValues("picsure.ai.workbench.sandbox-image=" + IMAGE).run(
+            context -> assertEquals(
+                new PaperLimits(10_485_760, 50, 100_000, 500, Duration.ofSeconds(30)), context.getBean(PaperLimits.class)
+            )
+        );
+        runner.withPropertyValues(
+            "picsure.ai.workbench.sandbox-image=" + IMAGE, "picsure.ai.workbench.paper.max-bytes=1",
+            "picsure.ai.workbench.paper.max-pages=2", "picsure.ai.workbench.paper.max-text-chars=3",
+            "picsure.ai.workbench.paper.min-text-chars=4", "picsure.ai.workbench.paper.parse-timeout=5s"
+        ).run(context -> assertEquals(new PaperLimits(1, 2, 3, 4, Duration.ofSeconds(5)), context.getBean(PaperLimits.class)));
+    }
+
+    @Test
     void aLineLimitTooSmallForTheLargestFigureFailsStartup() {
         // 5 MiB of PNG is about 6.7 MB as base64, so a 4 MiB line would end the session on a large figure.
         runner.withPropertyValues("picsure.ai.workbench.sandbox-image=" + IMAGE, "picsure.ai.workbench.max-line-bytes=4194304")

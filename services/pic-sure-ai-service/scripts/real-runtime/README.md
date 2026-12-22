@@ -70,7 +70,8 @@ usual one is `--cpus`: `enable-rootless-limits.sh` delegates the `cpu` controlle
   session volume mounted, a 64 MiB `/tmp`); conversations that share data and not variables, the kernel cap and `resetKernel`; a cell
   that ignores the interrupt, ended by the kernel shutdown with the data kept; a stopped bridge, ended by the container kill; a sandbox
   that cannot start; `restart` keeping the folder and its files; `replay` (a restarted kernel and a cleared folder, the cohort file kept,
-  the same output hashes as the first run, and a cell that needed a cleared file failing); and the sweep.
+  the same output hashes as the first run, and a cell that needed a cleared file failing); a paper read before
+  and beside a loaded cohort, with the folder unchanged; and the sweep.
 
 Not covered on a real runtime by these checks (fake tests only): idle expiry (it needs a 30 minute wait), a service crash and restart (`kill -9`
 the ai-service, restart it, look for `sbx-*` leftovers), a wrong image ID, and a second `loadData` into a running sandbox, including one that
