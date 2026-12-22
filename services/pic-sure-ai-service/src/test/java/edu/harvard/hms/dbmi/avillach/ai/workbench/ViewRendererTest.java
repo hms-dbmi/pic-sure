@@ -6,6 +6,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -19,7 +20,11 @@ class ViewRendererTest {
 
     private JsonNode render(SandboxMessage... messages) {
         // Through the wire form, so numbers compare as the browser would receive them.
-        return node(renderer.render(new UiView(List.of(messages))).toString());
+        try {
+            return node(JSON.writeValueAsString(renderer.render(new UiView(List.of(messages)))));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static JsonNode node(String json) {

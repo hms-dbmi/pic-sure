@@ -31,6 +31,18 @@
       "defaultValue": "30s"
     },
     {
+      "name": "picsure.ai.workbench.replay.max-cells",
+      "type": "java.lang.Integer",
+      "description": "Most cells one save_notebook or rerun_all replay runs; more is refused before the sandbox is asked. Must be at least 1. Maps from the AI_WORKBENCH_REPLAY_MAX_CELLS environment variable.",
+      "defaultValue": 50
+    },
+    {
+      "name": "picsure.ai.workbench.max-cell-logs",
+      "type": "java.lang.Long",
+      "description": "Most conversations whose list of cells is kept in memory; past it, one is dropped to make room.",
+      "defaultValue": 10000
+    },
+    {
       "name": "picsure.ai.model.http.base-url",
       "type": "java.lang.String",
       "description": "Base URL of the HTTP Converse endpoint ConverseHttpModelClient posts to ({base}/model/{modelId}/converse). Required when picsure.ai.model.provider=http; startup fails when blank.",
