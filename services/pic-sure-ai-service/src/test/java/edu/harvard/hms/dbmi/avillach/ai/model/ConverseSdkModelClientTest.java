@@ -123,6 +123,6 @@ class ConverseSdkModelClientTest {
         when(chatModel.call(any(Prompt.class))).thenThrow(new IllegalStateException("boom"));
 
         assertThatThrownBy(() -> client.send("sys", List.of(new UserEntry("hi")), List.of()))
-            .isInstanceOf(ModelUnavailableException.class).hasMessageContaining("boom");
+            .isInstanceOf(ModelUnavailableException.class).hasMessage("Bedrock Converse call failed").hasRootCauseMessage("boom");
     }
 }

@@ -19,7 +19,7 @@ The count tests (T21, T30-T34) assume a logged-in (authorized) token, the only k
 
 1. Start the stack with the service configured for the model under test (`BEDROCK_MODEL_ID`, etc.; see the service
    README) and `AI_ENABLED=true`: the chat endpoint is off by default. The model must be in the IAM allowlist, or every request fails with `model_unavailable`.
-   Also set `LOGGING_LEVEL_EDU_HARVARD_HMS_DBMI_AVILLACH_AI_CHAT=DEBUG`. Tool call arguments and results are only logged at
+   Also set `AI_DEBUG_LOGGING=true` (local stacks only: the log may then hold patient data). Tool call arguments and results are only logged at
    DEBUG; at the default INFO the path and selection checks report "not checked (log is not at DEBUG)".
 2. Point it at the stack:
 
@@ -93,7 +93,7 @@ check, not verdicts**:
   trailing backslash. A path the request itself carried counts as returned.
 - `paths not checked (log is not at DEBUG)` / `selection change not checked (log is not at DEBUG)`: the log has no
   `Chat turn start:` line, so tool arguments and results weren't logged and those checks were skipped. Rerun with
-  `LOGGING_LEVEL_EDU_HARVARD_HMS_DBMI_AVILLACH_AI_CHAT=DEBUG`.
+  `AI_DEBUG_LOGGING=true`.
 - `hitCap`: the turn reached `AI_MAX_TOOL_ITERATIONS`. `(answered after cap)` means the forced final call produced
   an answer.
 - `fallback text`: the service gave up and sent its "I wasn't able to finish" reply.
