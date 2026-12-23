@@ -30,6 +30,7 @@ import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellResult;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CloseReason;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.DataSchema;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.LoadedFile;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.OutputHashes;
@@ -298,7 +299,7 @@ class WorkbenchTools {
 
     private void close(String owner) {
         try {
-            workbench.close(owner);
+            workbench.close(owner, CloseReason.CONVERSATIONS_DROPPED);
         } catch (RuntimeException e) {
             log.warn("Workbench session close failed: {}", ErrorSummary.of(e));
         }

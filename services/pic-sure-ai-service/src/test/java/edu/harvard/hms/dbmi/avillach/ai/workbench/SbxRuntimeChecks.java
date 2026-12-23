@@ -16,6 +16,8 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
+
 /**
  * Manual checks that need a real Docker or Podman, run by hand on a machine that has one. Not a test class: Surefire does not pick it up,
  * and no CI job runs it yet. It builds the real {@link RuntimeCommands#cli} and {@link ScratchStorage} (no Spring, no model), runs each
@@ -137,7 +139,8 @@ public final class SbxRuntimeChecks {
             return new SandboxRunner(
                 new ScratchStorage(runtime, IMAGE, SANDBOX_USER), runtime,
                 WorkbenchConfig.paperRuntime(RUNTIME, new PaperLimits(1_000_000, 50, 100_000, 5, Duration.ofSeconds(30))),
-                SandboxLauncher.cli(RUNTIME), config, new ModelViewGate(ModelViewGate.Limits.defaults()), new InMemoryViewSink(20)
+                SandboxLauncher.cli(RUNTIME), config, new ModelViewGate(ModelViewGate.Limits.defaults()), new InMemoryViewSink(20),
+                WorkbenchAudit.none()
             );
         }
 

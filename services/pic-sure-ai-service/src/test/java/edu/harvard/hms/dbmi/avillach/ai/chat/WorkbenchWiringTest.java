@@ -18,6 +18,7 @@ import org.springframework.core.io.ClassPathResource;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConverseModelClient;
@@ -135,6 +136,11 @@ class WorkbenchWiringTest {
         @Bean
         ProposeQueryTool proposeQueryTool(ObjectMapper json) {
             return new ProposeQueryTool(json);
+        }
+
+        @Bean
+        WorkbenchAudit audit() {
+            return WorkbenchAudit.none();
         }
 
         @Bean
