@@ -19,13 +19,13 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.AuthorizationFilter;
  *
  * <p>The consent concept paths are the ones in {@link AuthorizationFilter#CONSENT_CONCEPT_PATHS}. The rules are the same whatever format
  * the query was stored in: <ul> <li>{@code authorizationFilters}, when the query has the member, becomes an empty list.</li>
- * <li>{@code userConsents} is removed.</li> <li>Every
- * filter in {@code phenotypicClause} whose {@code conceptPath} is a consent concept path is removed, at any depth. A group that loses its
- * last clause this way is removed as well, and so is the group above it when that was its last clause. When nothing is left,
- * {@code phenotypicClause} becomes null. A group that was stored with no clauses is kept.</li> <li>Every entry of {@code categoryFilters}
- * and {@code numericFilters}, the filter maps of a query stored before v3, whose key is a consent concept path is removed.</li> </ul>
- * Nothing else changes. {@code select}, and the field lists of a query stored before v3, keep a consent concept path they name, because a
- * path names a column and carries no value. A filter on any other path stays, {@code \_parent_consents\} included.
+ * <li>{@code userConsents} is removed.</li> <li>Every filter in {@code phenotypicClause} whose {@code conceptPath} is a consent concept
+ * path is removed, at any depth. A group that loses its last clause this way is removed as well, and so is the group above it when that was
+ * its last clause. When nothing is left, {@code phenotypicClause} becomes null. A group that was stored with no clauses is kept.</li>
+ * <li>Every entry of {@code categoryFilters} and {@code numericFilters}, the filter maps of a query stored before v3, whose key is a
+ * consent concept path is removed.</li> </ul> Nothing else changes. {@code select}, and the field lists of a query stored before v3, keep a
+ * consent concept path they name, because a path names a column and carries no value. A filter on any other path stays,
+ * {@code \_parent_consents\} included.
  *
  * <p>A body that is not a JSON object, and a body whose {@code query} member is neither an object nor text that holds one, has no query
  * these rules can read and is left as it is.

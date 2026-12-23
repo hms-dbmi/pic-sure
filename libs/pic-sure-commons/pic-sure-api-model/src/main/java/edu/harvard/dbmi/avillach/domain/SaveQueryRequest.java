@@ -16,8 +16,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * strings and the operations service answers 400 for a name or an encoding it cannot read.
  *
  * <p>{@code picsureId}, {@code userUuid}, {@code consents}, {@code trigger} and {@code queryToVariantUuid} travel together. A request
- * carries all five, with {@code consents} possibly an empty list, or none of them, and the operations service answers 400 for any other mix.
- * A request with none is stored as a new row under a random id with no owner and no general query.
+ * carries all five, with {@code consents} possibly an empty list, or none of them, and the operations service answers 400 for any other
+ * mix. A request with none is stored as a new row under a random id with no owner and no general query.
  *
  * <p>A request with all five is an upsert: the first one inserts the row under that id with its owner, and a later one updates the
  * consents, status and metadata of that row and never its body, version or owner. Each one records one run of the query. A later one that
@@ -56,9 +56,7 @@ public record SaveQueryRequest(
         description = "The UUID of the user who owns the row. It is written when the row is inserted and never changed afterward.",
         example = "5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11"
     ) UUID userUuid,
-    @Schema(
-        description = "The consents the query was scoped with, sorted.", example = "[\"phs000001.c1\"]"
-    ) List<String> consents,
+    @Schema(description = "The consents the query was scoped with, sorted.", example = "[\"phs000001.c1\"]") List<String> consents,
     @Schema(
         description = "Why the query was submitted to HPDS: FIRST_SUBMIT, RESUBMIT, CONSENT_CHANGE or LOST_RESULT. When present, one run is recorded. An unknown name is answered with 400.",
         example = "FIRST_SUBMIT"

@@ -29,7 +29,8 @@ public class QueryTest {
 
         PhenotypicSubquery phenotypicQuery =
             new PhenotypicSubquery(null, List.of(phenotypicSubquery, phenotypicSubquery2, phenotypicFilter), Operator.OR);
-        Query query = new Query(List.of("PATIENT_ID"), authorizationFilters, Set.of(), phenotypicQuery, List.of(), ResultType.COUNT, null, null);
+        Query query =
+            new Query(List.of("PATIENT_ID"), authorizationFilters, Set.of(), phenotypicQuery, List.of(), ResultType.COUNT, null, null);
 
         String serialized = objectMapper.writeValueAsString(query);
         System.out.println(serialized);
@@ -72,7 +73,8 @@ public class QueryTest {
 
         PhenotypicSubquery phenotypicQuery =
             new PhenotypicSubquery(null, List.of(phenotypicSubquery, phenotypicSubquery2, phenotypicFilter), null);
-        Query query = new Query(List.of("PATIENT_ID"), authorizationFilters, Set.of(), phenotypicQuery, List.of(), ResultType.COUNT, null, null);
+        Query query =
+            new Query(List.of("PATIENT_ID"), authorizationFilters, Set.of(), phenotypicQuery, List.of(), ResultType.COUNT, null, null);
 
         String serialized = objectMapper.writeValueAsString(query);
         System.out.println(serialized);

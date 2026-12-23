@@ -18,8 +18,7 @@ public record Query(
         description = "The caller's consents, which select the data partitions HPDS reads. The query service replaces any client-supplied "
             + "value with the consents PSAMA grants the caller.",
         example = "[{\"value\": \"phs000007.c1\"}]"
-    ) Set<UserConsent> userConsents,
-    @Schema(description = "An object specifying phenotypic filters.") PhenotypicClause phenotypicClause,
+    ) Set<UserConsent> userConsents, @Schema(description = "An object specifying phenotypic filters.") PhenotypicClause phenotypicClause,
     @Schema(description = "A list of genomic filters.") List<GenomicFilter> genomicFilters,
     @Schema(
         description = "The result to compute. Which result types a path accepts depends on the path and the backend; the Queries "
@@ -56,8 +55,8 @@ public record Query(
      * @param id the internally generated id of this query
      */
     public Query(
-        List<String> select, List<AuthorizationFilter> authorizationFilters, Set<UserConsent> userConsents, PhenotypicClause phenotypicClause,
-        List<GenomicFilter> genomicFilters, ResultType expectedResultType, UUID picsureId, UUID id
+        List<String> select, List<AuthorizationFilter> authorizationFilters, Set<UserConsent> userConsents,
+        PhenotypicClause phenotypicClause, List<GenomicFilter> genomicFilters, ResultType expectedResultType, UUID picsureId, UUID id
     ) {
         this(select, authorizationFilters, userConsents, phenotypicClause, genomicFilters, expectedResultType, picsureId, id, false);
     }
@@ -134,7 +133,7 @@ public record Query(
     public Set<UserConsent> userConsents() {
         return userConsents == null ? Set.of() : userConsents;
     }
-    
+
     public Set<String> consentValues() {
         return userConsents().stream().filter(Objects::nonNull).map(UserConsent::value).filter(Objects::nonNull)
             .collect(Collectors.toUnmodifiableSet());
@@ -142,8 +141,8 @@ public record Query(
 
     public Query setUserConsents(Set<UserConsent> userConsents) {
         return new Query(
-                this.select, this.authorizationFilters, userConsents != null ? userConsents : Set.of(), this.phenotypicClause, this.genomicFilters,
-                this.expectedResultType, this.picsureId, this.id, this.sample
+            this.select, this.authorizationFilters, userConsents != null ? userConsents : Set.of(), this.phenotypicClause,
+            this.genomicFilters, this.expectedResultType, this.picsureId, this.id, this.sample
         );
     }
 
