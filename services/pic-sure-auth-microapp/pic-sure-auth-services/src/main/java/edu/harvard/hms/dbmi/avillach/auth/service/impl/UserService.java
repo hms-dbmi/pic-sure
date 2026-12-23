@@ -77,8 +77,7 @@ public class UserService {
     public UserService(
         BasicMailService basicMailService, TOSService tosService, UserRepository userRepository, ConnectionRepository connectionRepository,
         RoleService roleService, UserConsentsRepository userConsentsRepository, UserTestProfileRepository userTestProfileRepository,
-        FenceMappingUtility fenceMappingUtility,
-        @Value("${application.token.expiration.time}") long tokenExpirationTime,
+        FenceMappingUtility fenceMappingUtility, @Value("${application.token.expiration.time}") long tokenExpirationTime,
         @Value("${application.long.term.token.expiration.time}") long longTermTokenExpirationTime, JWTUtil jwtUtil,
         @Value("${application.token.inclusionRoles}") String tokenInclusionRoles, LoggingClient loggingClient, SessionService sessionService
     ) {
@@ -282,8 +281,8 @@ public class UserService {
      *
      * @param requests the users to create
      * @return the persisted users, or {@code null} when the security context holds no user
-     * @throws IllegalArgumentException if a request names no role, an unknown role or an unknown connection, or grants {@code SUPER_ADMIN}
-     *         without the caller holding it
+     * @throws IllegalArgumentException if a request names no role, an unknown role or an unknown connection, has no email in either the
+     *         email member or the general metadata, or grants {@code SUPER_ADMIN} without the caller holding it
      */
     @Transactional
     public List<User> createFrom(List<UserCreateRequest> requests) {
@@ -315,6 +314,9 @@ public class UserService {
             if (user.getEmail() == null) {
                 user.setEmail(emailFromMetadata(user.getGeneralMetadata()));
             }
+            if (StringUtils.isBlank(user.getEmail())) {
+                throw new IllegalArgumentException("User must have an email.");
+            }
             if (!PlainTextValidator.isPlain(user.getEmail())) {
                 throw new IllegalArgumentException("The email in the user metadata must not contain '<' or '>'.");
             }
@@ -330,8 +332,8 @@ public class UserService {
      *
      * @param requests the users to update, each named by UUID
      * @return the persisted users, or {@code null} when the security context holds no user
-     * @throws IllegalArgumentException if a request names a user, role or connection that does not exist, or changes whether the user holds
-     *         {@code SUPER_ADMIN} without the caller holding it
+     * @throws IllegalArgumentException if a request names a user, role or connection that does not exist, sets a blank email, or changes
+     *         whether the user holds {@code SUPER_ADMIN} without the caller holding it
      */
     @Transactional
     public List<User> updateFrom(List<UserUpdateRequest> requests) {
@@ -359,6 +361,9 @@ public class UserService {
             }
 
             if (request.email() != null) {
+                if (StringUtils.isBlank(request.email())) {
+                    throw new IllegalArgumentException("The email must not be blank.");
+                }
                 user.setEmail(request.email());
             }
             if (request.generalMetadata() != null) {

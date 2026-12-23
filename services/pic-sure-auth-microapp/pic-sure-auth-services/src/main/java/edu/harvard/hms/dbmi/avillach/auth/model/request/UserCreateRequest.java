@@ -12,7 +12,8 @@ import java.util.Set;
  * flow owns is absent: {@code subject}, {@code passport}, the long-term {@code token}, {@code acceptedTOS}, {@code matched} and
  * {@code auth0metadata}.
  *
- * @param email the user's email; when absent it is read from an email key in {@code generalMetadata}
+ * @param email the user's email; when absent it is read from an email key in {@code generalMetadata}, and one of the two must hold a value
+ *        that is not blank
  * @param active whether the user is active; absent means active
  * @param generalMetadata a JSON object of profile metadata
  * @param connection the existing connection the user signs in through
@@ -24,7 +25,7 @@ import java.util.Set;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record UserCreateRequest(
     @Schema(
-        description = "Email address of the user. When left out it is read from an email key in generalMetadata.",
+        description = "Email address of the user. When left out it is read from an email key in generalMetadata. A user with no email in either place is rejected.",
         example = "researcher@example.org"
     ) @PlainText String email, @Schema(description = "Whether the user may sign in. Absent means true.") Boolean active,
     @Schema(

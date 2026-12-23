@@ -4,6 +4,8 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -122,6 +124,31 @@ class UserControllerAdminTest {
             .andExpect(status().isInternalServerError()).andExpect(
                 content().string("{\"message\":\"Application error\",\"content\":\"Inner application error, please contact admin.\"}")
             );
+    }
+
+    @Test
+    void creatingAUserWithoutAnEmailIs400InTheErrorEnvelope() throws Exception {
+        when(userService.createFrom(anyList())).thenThrow(new IllegalArgumentException("User must have an email."));
+
+        mockMvc
+            .perform(
+                post("/user").contentType(MediaType.APPLICATION_JSON).content("[{\"roles\":[{\"uuid\":\"" + UUID.randomUUID() + "\"}]}]")
+            ).andExpect(status().isBadRequest())
+            .andExpect(content().string("{\"message\":\"Invalid request\",\"content\":\"User must have an email.\"}"));
+        verify(userService, never()).sendUserUpdateEmailsFromResponse(anyList());
+    }
+
+    @Test
+    void updatingAUserToABlankEmailIs400InTheErrorEnvelope() throws Exception {
+        when(userService.updateFrom(anyList())).thenThrow(new IllegalArgumentException("The email must not be blank."));
+
+        mockMvc
+            .perform(
+                patch("/user").contentType(MediaType.APPLICATION_JSON)
+                    .content("[{\"uuid\":\"" + UUID.randomUUID() + "\",\"email\":\"\"}]")
+            ).andExpect(status().isBadRequest())
+            .andExpect(content().string("{\"message\":\"Invalid request\",\"content\":\"The email must not be blank.\"}"));
+        verify(userService, never()).sendUserUpdateEmailsFromResponse(anyList());
     }
 
     @Test

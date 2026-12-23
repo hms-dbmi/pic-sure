@@ -23,6 +23,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -57,8 +60,8 @@ class UserServiceOverPostingTest {
     private final RoleService roleService = mock(RoleService.class);
     private final UserService userService = new UserService(
         mock(BasicMailService.class), mock(TOSService.class), userRepository, connectionRepository, roleService,
-        mock(UserConsentsRepository.class), mock(UserTestProfileRepository.class), mock(FenceMappingUtility.class), 3600000L, 2592000000L, mock(JWTUtil.class),
-        "ADMIN,SUPER_ADMIN", mock(LoggingClient.class), mock(SessionService.class)
+        mock(UserConsentsRepository.class), mock(UserTestProfileRepository.class), mock(FenceMappingUtility.class), 3600000L, 2592000000L,
+        mock(JWTUtil.class), "ADMIN,SUPER_ADMIN", mock(LoggingClient.class), mock(SessionService.class)
     );
 
     private Role superAdminRole;
@@ -173,10 +176,62 @@ class UserServiceOverPostingTest {
     }
 
     @Test
-    void createIgnoresAMetadataEmailThatIsNotAString() {
-        userService.createFrom(List.of(new UserCreateRequest(null, null, "{\"email\":{\"a\":1}}", null, Set.of(idRef(superAdminRole)))));
+    void createAcceptsAnEmailThatIsNotAnAddress() {
+        userService.createFrom(List.of(new UserCreateRequest("CommonAreaUser", null, null, null, Set.of(idRef(superAdminRole)))));
 
-        assertNull(savedUser().getEmail());
+        assertEquals("CommonAreaUser", savedUser().getEmail());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"{}", "{\"name\":\"No Email\"}", "{\"email\":null}", "{\"email\":\"  \"}", "{\"email\":{\"a\":1}}", "not json"})
+    void createRejectsAUserWithNoEmailInTheRequestOrItsMetadata(String generalMetadata) {
+        List<UserCreateRequest> requests = List.of(new UserCreateRequest(null, null, generalMetadata, null, Set.of(idRef(superAdminRole))));
+
+        IllegalArgumentException rejected = assertThrows(IllegalArgumentException.class, () -> userService.createFrom(requests));
+
+        assertEquals("User must have an email.", rejected.getMessage());
+        verify(userRepository, never()).saveAll(anyList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void createRejectsABlankEmail(String email) {
+        List<UserCreateRequest> requests = List.of(
+            new UserCreateRequest("first@example.com", null, null, null, Set.of(idRef(superAdminRole))),
+            new UserCreateRequest(email, null, null, null, Set.of(idRef(superAdminRole)))
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> userService.createFrom(requests));
+
+        verify(userRepository, never()).saveAll(anyList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void updateRejectsABlankEmail(String email) {
+        User stored = userWithRoles(superAdminRole);
+        stored.setEmail("stored@example.com");
+        when(userRepository.findById(stored.getUuid())).thenReturn(Optional.of(stored));
+        List<UserUpdateRequest> requests = List.of(new UserUpdateRequest(stored.getUuid(), email, null, null, null, null));
+
+        IllegalArgumentException rejected = assertThrows(IllegalArgumentException.class, () -> userService.updateFrom(requests));
+
+        assertEquals("The email must not be blank.", rejected.getMessage());
+        assertEquals("stored@example.com", stored.getEmail());
+        verify(userRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void updateStillWorksForAStoredUserWithoutAnEmail() {
+        User stored = userWithRoles(superAdminRole);
+        when(userRepository.findById(stored.getUuid())).thenReturn(Optional.of(stored));
+
+        userService.updateFrom(List.of(new UserUpdateRequest(stored.getUuid(), null, false, null, null, null)));
+
+        User saved = savedUser();
+        assertNull(saved.getEmail());
+        assertFalse(saved.isActive());
     }
 
     @Test
