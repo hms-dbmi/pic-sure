@@ -54,7 +54,16 @@ jobs:
       # its working directory, so a relative value resolves against the wrong place. The
       # pom's default is already correct.
       - name: Check API conventions
-        run: mvn -B -f tools/api-conventions/pom.xml test
+        run: |
+          jacoco_version=$(sed -n 's:.*<jacoco.version>\(.*\)</jacoco.version>.*:\1:p' pom.xml)
+          if [ -z "$jacoco_version" ]; then
+            echo "::error::jacoco.version not found in the root pom.xml"
+            exit 1
+          fi
+          mvn -B -f tools/api-conventions/pom.xml \
+            "org.jacoco:jacoco-maven-plugin:${jacoco_version}:prepare-agent" \
+            test \
+            "org.jacoco:jacoco-maven-plugin:${jacoco_version}:report"
       # The root pom.xml pins the artifact root to the repository root (upload-artifact roots
       # it at the common ancestor of the matched files), so module paths survive the download.
       - name: Upload test and coverage reports
@@ -167,4 +176,18 @@ jobs:
           distribution: 'temurin'
           cache: maven
       - name: Check formatting
-        run: mvn -B -pl services/picsure-dictionary,services/picsure-dictionary/aggregate,services/picsure-dictionary/dictionaryweights spotless:check
+        run: |
+          modules=$(awk '!/^[[:space:]]*(#|$)/ && NF == 1 {print $1}' .github/gates/format-modules.txt | paste -sd, -)
+          mvn -B -pl "$modules" spotless:check
+      - name: Fail on a formatted baseline module
+        run: |
+          formatted=()
+          while read -r module; do
+            if mvn -B -q -pl "$module" spotless:check > /dev/null 2>&1; then
+              formatted+=("$module")
+            fi
+          done < <(awk '!/^[[:space:]]*(#|$)/ && $2 == "baseline" {print $1}' .github/gates/format-modules.txt)
+          if [ "${#formatted[@]}" -gt 0 ]; then
+            printf '::error::%s now passes spotless:check; take "baseline" off its line in .github/gates/format-modules.txt\n' "${formatted[@]}"
+            exit 1
+          fi

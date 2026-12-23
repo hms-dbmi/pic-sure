@@ -164,6 +164,6 @@
     "min": 80,
     "include": ["**/src/main/java/**/*.java"],
     "exclude": ["**/src/test/**", "**/generated/**", "**/*Application.java", "**/*Config.java", "**/*Configuration.java"],
-    "failOnMissingFile": false
+    "failOnMissingFile": true
   }
 }

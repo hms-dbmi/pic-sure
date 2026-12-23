@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * authorization rules cover every compiled module, because an unenforced guard is a problem wherever it sits.
  * {@code handler-declares-authorization} covers PSAMA alone, the one module whose authorization lives in its own handlers.
  * The test conventions cover every module's compiled tests rather than its main classes.
+ * {@code service-module-in-every-gate} reads the files git tracks as well as the compiled modules.
  */
 class ApiConventionsTest {
 
@@ -45,6 +46,20 @@ class ApiConventionsTest {
     @Test
     void everyModuleWithAControllerIsRegistered() {
         report("controller-module-is-registered", RegistryRules.controllerModulesAreRegistered(registry, modules));
+    }
+
+    @Test
+    void everyModuleIsInEveryGate() {
+        List<String> tracked = TrackedFiles.list(reactorRoot);
+        Set<String> sourceModules = GateRules.sourceModules(tracked);
+        List<String> dockerfiles = tracked.stream().filter(DockerfileRules::isDockerfile).toList();
+        List<String> violations = new ArrayList<>();
+        violations.addAll(GateRules.bootModulesAreRegistered(registry, modules));
+        violations.addAll(GateRules.dockerfilesAreBuiltOrExempt(dockerfiles, GateList.load(reactorRoot, GateRules.DOCKER_IMAGES)));
+        violations.addAll(GateRules.sourceModulesAreFormatGated(sourceModules, GateList.load(reactorRoot, GateRules.FORMAT_MODULES)));
+        violations.addAll(GateRules.documentedModulesHaveContractTests(registry, testModules));
+        violations.addAll(GateRules.sourceModulesAreCompiled(sourceModules, modules.keySet()));
+        report("service-module-in-every-gate", violations);
     }
 
     @Test

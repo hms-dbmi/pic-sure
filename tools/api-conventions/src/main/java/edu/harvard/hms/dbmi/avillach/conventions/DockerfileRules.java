@@ -1,8 +1,5 @@
 package edu.harvard.hms.dbmi.avillach.conventions;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -57,30 +54,7 @@ public final class DockerfileRules {
      *     fails the rule instead of passing it with nothing to check
      */
     public static List<String> trackedDockerfiles(Path root) {
-        ProcessBuilder command = new ProcessBuilder("git", "ls-files", "-z").directory(root.toFile()).redirectErrorStream(true);
-        try {
-            Process process = command.start();
-            String output;
-            try (InputStream stdout = process.getInputStream()) {
-                output = new String(stdout.readAllBytes(), StandardCharsets.UTF_8);
-            }
-            int exit = process.waitFor();
-            if (exit != 0) {
-                throw new IllegalStateException("git ls-files failed in " + root + " (exit " + exit + "): " + output.strip());
-            }
-            List<String> dockerfiles = new ArrayList<>();
-            for (String path : output.split("\0")) {
-                if (!path.isEmpty() && isDockerfile(path)) {
-                    dockerfiles.add(path);
-                }
-            }
-            return dockerfiles;
-        } catch (IOException e) {
-            throw new IllegalStateException("could not run git ls-files in " + root, e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while running git ls-files in " + root, e);
-        }
+        return TrackedFiles.list(root).stream().filter(DockerfileRules::isDockerfile).toList();
     }
 
     /**

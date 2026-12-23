@@ -59,6 +59,8 @@ Run `make build` again after you edit a class. The rules read compiled classes, 
 | [`property-metadata-complete`](#property-metadata-complete) | Metadata entries have a name, type and description | Every module |
 | **Docker images** | | |
 | [`base-images-pinned`](#base-images-pinned) | `FROM` pins external images by digest | Every tracked Dockerfile |
+| **CI gates** | | |
+| [`service-module-in-every-gate`](#service-module-in-every-gate) | A module or image is in every CI gate, or exempt with a reason | Every module and tracked Dockerfile |
 | **Tests** | | |
 | [`no-constructor-parameter-mocks`](#no-constructor-parameter-mocks) | Test constructors take no `@Mock` | Every module's tests |
 | [`test-methods-are-annotated`](#test-methods-are-annotated) | Test methods have a JUnit annotation | Every module's tests |
@@ -456,7 +458,34 @@ Every `FROM` that names an external image pins it by digest, so two builds of on
 - Copy the digest from another Dockerfile in this repository that uses the image, or run `docker buildx imagetools inspect <image:tag>`.
 - Exempt: `FROM scratch`, and a stage declared earlier in the same file.
 
-Rule code: [`DockerfileRules.baseImagesArePinned`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/DockerfileRules.java#L86)
+Rule code: [`DockerfileRules.baseImagesArePinned`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/DockerfileRules.java#L60)
+
+## CI gates
+
+### `service-module-in-every-gate`
+
+Every module and image is listed in each CI gate that applies to it, or is exempt with a reason. Otherwise CI skips it and still passes.
+
+For a new service, in [`format-modules.txt`](../../.github/gates/format-modules.txt):
+
+```diff
++services/pic-sure-example-service
+```
+
+And in [`docker-images.txt`](../../.github/gates/docker-images.txt), with its build context:
+
+```diff
++services/pic-sure-example-service/Dockerfile services/pic-sure-example-service
+```
+
+- To skip a gate, write `exempt: <reason>` after the path.
+- Do not add a new module to the format list as `baseline`. That is for older modules that are not formatted yet.
+- A module with a `@SpringBootApplication` is in `api-modules.properties`, even when it has no controller.
+- A `documented` module has an `OpenApiDocumentTest` and a test whose name ends in `AuditEventTest`.
+- If a module "was not compiled", run `make build`. If it still fails, add the module to the root pom's `<modules>`.
+- Remove an entry when its module or Dockerfile goes away.
+
+Rule code: [`GateRules`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/GateRules.java#L14)
 
 ## Tests
 
@@ -502,7 +531,7 @@ Rule code: [`TestConventionRules.testMethodsAreAnnotated`](src/main/java/edu/har
 
 ## Module registry
 
-[`api-modules.properties`](src/test/resources/api-modules.properties) lists every module that has a controller and says whether clients use its API. These two rules keep the list accurate.
+[`api-modules.properties`](src/test/resources/api-modules.properties) lists every module that has a controller or a `@SpringBootApplication`, and says whether clients use its API. These two rules keep the list accurate.
 
 ### `controller-module-is-registered`
 

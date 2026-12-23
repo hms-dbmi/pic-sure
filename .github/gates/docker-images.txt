@@ -1,0 +1,24 @@
+# Images the Docker Build workflow (.github/workflows/docker-build.yml) builds, and the ones it skips.
+# Every git-tracked Dockerfile, Dockerfile.* or *.Dockerfile must appear here, or the
+# service-module-in-every-gate convention rule fails.
+#
+# <Dockerfile> <build context>    built on every run
+# <Dockerfile> exempt: <reason>   not built here; the reason is required
+services/pic-sure-gateway/Dockerfile services/pic-sure-gateway
+services/pic-sure-operations-service/Dockerfile services/pic-sure-operations-service
+services/pic-sure-hpds-query-service/Dockerfile services/pic-sure-hpds-query-service
+services/pic-sure-logging/Dockerfile services/pic-sure-logging
+services/pic-sure-mcp/Dockerfile services/pic-sure-mcp
+services/pic-sure-visualization-service/Dockerfile services/pic-sure-visualization-service
+services/pic-sure-auth-microapp/pic-sure-auth-services/Dockerfile services/pic-sure-auth-microapp
+services/pic-sure-auth-microapp/pic-sure-auth-services/bdc.Dockerfile services/pic-sure-auth-microapp
+services/pic-sure-auth-microapp/pic-sure-auth-db/Dockerfile services/pic-sure-auth-microapp/pic-sure-auth-db
+services/pic-sure-hpds/docker/pic-sure-hpds/Dockerfile services/pic-sure-hpds
+services/pic-sure-hpds/docker/pic-sure-hpds-etl/Dockerfile services/pic-sure-hpds
+services/picsure-dictionary/Dockerfile services/picsure-dictionary
+services/picsure-dictionary/bdc.Dockerfile services/picsure-dictionary
+services/picsure-dictionary/aggregate/Dockerfile services/picsure-dictionary/aggregate
+services/picsure-dictionary/dictionaryweights/Dockerfile services/picsure-dictionary/dictionaryweights
+services/pic-sure-auth-microapp/pic-sure-auth-services/dev.Dockerfile exempt: rebuilds from source for local development and is never shipped
+services/pic-sure-visualization-service/dev.Dockerfile exempt: rebuilds from source for local development and is never shipped
+libs/pic-sure-commons/docker/build.Dockerfile exempt: Maven build-environment image carried over from the standalone pic-sure-commons repository; it packages no service and nothing in this repository builds it
