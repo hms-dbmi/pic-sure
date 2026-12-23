@@ -43,8 +43,8 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
  * written as an empty list.</li> <li>{@code phenotypicClause}: the clause tree, or {@code null} when there is none. A missing clause and a
  * subquery with no clauses are different queries.</li> <li>{@code genomicFilters}: every filter in the given order. Null is written as an
  * empty list.</li> <li>{@code expectedResultType}, row form only: the enum constant name, or {@code null}.</li> <li>{@code sample}, row
- * form only: always written, as {@code true} or {@code false}.</li> <li>{@code id}, {@code picsureId} and {@code authorizationFilters} are
- * left out of both forms, so neither string depends on who is asking or on their consents.</li> </ul>
+ * form only: always written, as {@code true} or {@code false}.</li> <li>{@code id}, {@code picsureId}, {@code authorizationFilters} and
+ * {@code userConsents} are left out of both forms, so neither string depends on who is asking or on their consents.</li> </ul>
  *
  * <p><b>PhenotypicFilter.</b> {@code phenotypicFilterType} as the constant name or {@code null}, {@code conceptPath} as a string or
  * {@code null}, {@code values} sorted or {@code null}, {@code min}, {@code max}, {@code not}.
@@ -93,7 +93,7 @@ public final class CanonicalQuery {
     static final int FORM_VERSION = 1;
 
     /** Records that are reachable from the query but never written, because the member that holds them is left out. */
-    static final Set<Class<?>> IGNORED_RECORDS = Set.of(AuthorizationFilter.class);
+    static final Set<Class<?>> IGNORED_RECORDS = Set.of(AuthorizationFilter.class, UserConsent.class);
 
     /** The clause subtypes {@link #writeClause} knows how to write. */
     static final Set<Class<?>> HANDLED_CLAUSE_TYPES = Set.of(PhenotypicFilter.class, PhenotypicSubquery.class);
@@ -106,6 +106,7 @@ public final class CanonicalQuery {
         Query.class,
         List.of(
             component("select", listOf(String.class)), component("authorizationFilters", listOf(AuthorizationFilter.class)),
+            component("userConsents", "java.util.Set<" + UserConsent.class.getName() + ">"),
             component("phenotypicClause", PhenotypicClause.class), component("genomicFilters", listOf(GenomicFilter.class)),
             component("expectedResultType", ResultType.class), component("picsureId", UUID.class), component("id", UUID.class),
             component("sample", boolean.class)

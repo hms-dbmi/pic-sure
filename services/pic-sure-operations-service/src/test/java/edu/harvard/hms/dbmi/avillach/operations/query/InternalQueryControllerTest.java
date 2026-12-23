@@ -116,7 +116,7 @@ class InternalQueryControllerTest {
         JsonNode stored = storedRow(picsureId);
         assertThat(stored.get("picsureId").asText()).isEqualTo(picsureId);
         assertThat(stored.get("userUuid").asText()).isEqualTo(owner);
-        assertThat(stored.get("consents")).isEqualTo(MAPPER.readTree("{\"\\\\_consents\\\\\":[\"phs1.c1\",\"phs2.c1\"]}"));
+        assertThat(stored.get("consents")).isEqualTo(MAPPER.readTree("[\"phs1.c1\",\"phs2.c1\"]"));
         assertThat(stored.get("runId").asText()).isEqualTo(runId);
     }
 
@@ -138,7 +138,7 @@ class InternalQueryControllerTest {
         assertThat(runRepo.findByQueryUuidOrderBySubmittedAtAsc(UUID.fromString(picsureId))).hasSize(2);
         JsonNode stored = storedRow(picsureId);
         assertThat(stored.get("status").asText()).isEqualTo("PENDING");
-        assertThat(stored.get("consents")).isEqualTo(MAPPER.readTree("{\"\\\\_consents\\\\\":[\"phs1.c1\"]}"));
+        assertThat(stored.get("consents")).isEqualTo(MAPPER.readTree("[\"phs1.c1\"]"));
     }
 
     @Test
@@ -195,7 +195,7 @@ class InternalQueryControllerTest {
         mockMvc.perform(
             post("/internal/queries").header(InternalTokenFilter.HEADER, validToken).contentType(MediaType.APPLICATION_JSON).content(
                 "{\"query\":\"{\\\"q\\\":1}\",\"status\":\"QUEUED\",\"picsureId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\",\"userUuid\":\""
-                    + OWNER + "\",\"consents\":{\"\\\\_consents\\\\\":[\"phs1.c1\"]},\"trigger\":\"FIRST_SUBMIT\"}"
+                    + OWNER + "\",\"consents\":[\"phs1.c1\"],\"trigger\":\"FIRST_SUBMIT\"}"
             )
         ).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorType").value("bad_request")).andExpect(
             jsonPath("$.message").value("picsureId, userUuid, consents, trigger and queryToVariantUuid must be sent together or not at all")
@@ -459,8 +459,8 @@ class InternalQueryControllerTest {
 
     private static String ownedSave(String picsureId, String owner, String status, String consentValues, String trigger) {
         return "{\"query\":\"{\\\"q\\\":1}\",\"resourceResultId\":\"" + picsureId + "\",\"status\":\"" + status
-            + "\",\"version\":\"3\",\"picsureId\":\"" + picsureId + "\",\"userUuid\":\"" + owner + "\",\"consents\":{\"\\\\_consents\\\\\":"
-            + consentValues + "},\"trigger\":\"" + trigger + "\",\"queryToVariantUuid\":\"" + GENERAL_QUERY
+            + "\",\"version\":\"3\",\"picsureId\":\"" + picsureId + "\",\"userUuid\":\"" + owner + "\",\"consents\":"
+            + consentValues + ",\"trigger\":\"" + trigger + "\",\"queryToVariantUuid\":\"" + GENERAL_QUERY
             + "\",\"sample\":false,\"resultType\":\"COUNT\"}";
     }
 

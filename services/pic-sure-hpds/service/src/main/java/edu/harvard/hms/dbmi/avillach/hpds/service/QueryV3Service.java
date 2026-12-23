@@ -308,7 +308,8 @@ public class QueryV3Service {
      * @return true when both ask for the same result
      */
     private static boolean isSameQuery(Query running, Query submitted) {
-        return hasSameAuthorizationFilters(running, submitted) && running.select().equals(submitted.select())
+        return hasSameAuthorizationFilters(running, submitted) && running.consentValues().equals(submitted.consentValues())
+            && running.select().equals(submitted.select())
             && Objects.equals(running.phenotypicClause(), submitted.phenotypicClause())
             && running.genomicFilters().equals(submitted.genomicFilters()) && running.expectedResultType() == submitted.expectedResultType()
             && running.sample() == submitted.sample();

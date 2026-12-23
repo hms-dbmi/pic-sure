@@ -78,10 +78,10 @@ public class UserControllerTest {
     public void consentsEndpointDispatchesAndReturnsConsents() throws Exception {
         UUID userId = UUID.randomUUID();
         when(userService.getUserConsents())
-            .thenReturn(new UserConsents().setUserId(userId).setConsents(Map.of("consents", Set.of("phs1234.c1", "phs5678.c2"))));
+            .thenReturn(new UserConsents().setUserId(userId).setConsents(Set.of("phs1234.c1", "phs5678.c2")));
 
         mockMvc.perform(get("/user/me/consents")).andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(userId.toString()))
-            .andExpect(jsonPath("$.consents.consents", containsInAnyOrder("phs1234.c1", "phs5678.c2")));
+            .andExpect(jsonPath("$.consents", containsInAnyOrder("phs1234.c1", "phs5678.c2")));
     }
 
     @Test
@@ -113,7 +113,7 @@ public class UserControllerTest {
     @Test
     public void consentsAreTheEntityJson() throws Exception {
         UserConsents stored = new UserConsents().setUserId(UUID.randomUUID())
-            .setConsents(Map.of("\\_consents\\", new LinkedHashSet<>(List.of("phs000007.c1", "phs000007.c2"))));
+            .setConsents(new LinkedHashSet<>(List.of("phs000007.c1", "phs000007.c2")));
         stored.setUuid(UUID.randomUUID());
         when(userService.getUserConsents()).thenReturn(stored);
 
@@ -121,11 +121,11 @@ public class UserControllerTest {
     }
 
     @Test
-    public void aUserWithoutStoredConsentsGetsANullUuidAndAnEmptyMap() throws Exception {
-        UserConsents none = new UserConsents().setUserId(UUID.fromString("8694e3d4-5cb4-410f-8431-993445e6d3f6")).setConsents(Map.of());
+    public void aUserWithoutStoredConsentsGetsANullUuidAndAnEmptySet() throws Exception {
+        UserConsents none = new UserConsents().setUserId(UUID.fromString("8694e3d4-5cb4-410f-8431-993445e6d3f6")).setConsents(Set.of());
         when(userService.getUserConsents()).thenReturn(none);
 
         mockMvc.perform(get("/user/me/consents")).andExpect(status().isOk()).andExpect(content().string(FrozenWire.json(none)))
-            .andExpect(content().string("{\"uuid\":null,\"userId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\",\"consents\":{}}"));
+            .andExpect(content().string("{\"uuid\":null,\"userId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\",\"consents\":[]}"));
     }
 }

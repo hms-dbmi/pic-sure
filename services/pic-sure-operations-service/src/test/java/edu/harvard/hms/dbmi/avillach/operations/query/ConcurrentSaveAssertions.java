@@ -3,7 +3,6 @@ package edu.harvard.hms.dbmi.avillach.operations.query;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -48,9 +47,9 @@ final class ConcurrentSaveAssertions {
         });
         StoredQuery row = stored.get();
         assertThat(row.userUuid()).isEqualTo(requests.get(winner).userUuid());
-        assertThat(row.consents()).containsExactlyEntriesOf(requests.get(winner).consents());
+        assertThat(row.consents()).containsExactlyElementsOf(requests.get(winner).consents());
         assertThat(runs.get()).singleElement().satisfies(run -> {
-            assertThat(run.getConsents()).containsExactlyEntriesOf(requests.get(winner).consents());
+            assertThat(run.getConsents()).containsExactlyElementsOf(requests.get(winner).consents());
             assertThat(run.getRunId()).isEqualTo(row.runId());
         });
     }
@@ -64,12 +63,12 @@ final class ConcurrentSaveAssertions {
      * @param stored the row as read after both writers finished
      * @param runs the runs of the row, oldest first
      */
-    static void assertTheSecondRunStands(UUID firstRun, Map<String, List<String>> secondConsents, StoredQuery stored, List<QueryRun> runs) {
+    static void assertTheSecondRunStands(UUID firstRun, List<String> secondConsents, StoredQuery stored, List<QueryRun> runs) {
         assertThat(runs).hasSize(2);
         assertThat(runs.getFirst().getRunId()).isEqualTo(firstRun);
-        assertThat(runs.getLast().getConsents()).containsExactlyEntriesOf(secondConsents);
+        assertThat(runs.getLast().getConsents()).containsExactlyElementsOf(secondConsents);
         assertThat(stored.runId()).isEqualTo(runs.getLast().getRunId());
-        assertThat(stored.consents()).containsExactlyEntriesOf(runs.getLast().getConsents());
+        assertThat(stored.consents()).containsExactlyElementsOf(runs.getLast().getConsents());
         assertThat(stored.consents()).isNotEqualTo(runs.getFirst().getConsents());
         assertThat(stored.status()).isEqualTo("PENDING");
         assertThat(stored.readyTime()).isNull();
@@ -100,6 +99,6 @@ final class ConcurrentSaveAssertions {
         assertThat(runs).as("round %s", round).extracting(QueryRun::getSubmittedAt).doesNotHaveDuplicates();
         assertThat(latest.getRunId()).as("round %s", round).isEqualTo(runs.getLast().getRunId());
         assertThat(stored.runId()).as("round %s", round).isEqualTo(latest.getRunId());
-        assertThat(stored.consents()).as("round %s", round).containsExactlyEntriesOf(latest.getConsents());
+        assertThat(stored.consents()).as("round %s", round).containsExactlyElementsOf(latest.getConsents());
     }
 }
