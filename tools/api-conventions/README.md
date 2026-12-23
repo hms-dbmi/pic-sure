@@ -57,6 +57,7 @@ Run `make build` again after you edit a class. The rules read compiled classes, 
 | [`value-strings-well-formed`](#value-strings-well-formed) | `@Value` placeholders are closed and name a plain key | Every module |
 | [`value-keys-declared`](#value-keys-declared) | Every `@Value` key is in the module's metadata file | Every module |
 | [`property-metadata-complete`](#property-metadata-complete) | Metadata entries have a name, type and description | Every module |
+| [`secretsmanager-urls-have-no-autoreconnect`](#secretsmanager-urls-have-no-autoreconnect) | `jdbc-secretsmanager:` URLs do not set `autoReconnect` | Every tracked `.properties`, `.yml` and `.yaml` file |
 | **Docker images** | | |
 | [`base-images-pinned`](#base-images-pinned) | `FROM` pins external images by digest | Every tracked Dockerfile |
 | **Tests** | | |
@@ -442,6 +443,20 @@ Every entry in that metadata file has a name, a type and a description, and no n
 
 Rule code: [`ConfigurationRules.metadataIsComplete`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/ConfigurationRules.java#L84)
 
+### `secretsmanager-urls-have-no-autoreconnect`
+
+A `jdbc-secretsmanager:` URL does not set `autoReconnect` or `autoReconnectForPools`. The Secrets Manager driver fetches a rotated password only after an authentication error, and `autoReconnect` hides that error. The service can then refuse new database connections for up to an hour after a rotation.
+
+```diff
+-spring.datasource.url=jdbc-secretsmanager:mysql://${DATASOURCE_URL}/auth?useUnicode=true&autoReconnect=true
++spring.datasource.url=jdbc-secretsmanager:mysql://${DATASOURCE_URL}/auth?useUnicode=true
+```
+
+- Nothing replaces the flag. The connection pool already replaces dead connections.
+- The rule reads one line at a time, so it misses a URL split across lines and a flag that comes from a placeholder.
+
+Rule code: [`ConfigFileRules.secretsManagerUrlsHaveNoAutoReconnect`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/ConfigFileRules.java#L36)
+
 ## Docker images
 
 ### `base-images-pinned`
@@ -456,7 +471,7 @@ Every `FROM` that names an external image pins it by digest, so two builds of on
 - Copy the digest from another Dockerfile in this repository that uses the image, or run `docker buildx imagetools inspect <image:tag>`.
 - Exempt: `FROM scratch`, and a stage declared earlier in the same file.
 
-Rule code: [`DockerfileRules.baseImagesArePinned`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/DockerfileRules.java#L86)
+Rule code: [`DockerfileRules.baseImagesArePinned`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/DockerfileRules.java#L59)
 
 ## Tests
 
