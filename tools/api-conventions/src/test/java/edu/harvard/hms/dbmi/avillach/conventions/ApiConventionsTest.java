@@ -119,6 +119,11 @@ class ApiConventionsTest {
     }
 
     @Test
+    void everyAuditFilterDeclaresTokenForwarding() {
+        report("audit-filter-declares-token-forwarding", overAllModules(AuditRules::auditFiltersDeclareTokenForwarding));
+    }
+
+    @Test
     void everyNamedPathVariableAppearsInAMappedPath() {
         report("path-variables-in-template", overAllModules(RoutingRules::pathVariablesAppearInTemplate));
     }

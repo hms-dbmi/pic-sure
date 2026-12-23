@@ -51,6 +51,7 @@ Run `make build` again after you edit a class. The rules read compiled classes, 
 | **Audit labels** | | |
 | [`handler-has-audit-event`](#handler-has-audit-event) | A handler has `@AuditEvent` | Every module |
 | [`internal-handlers-use-internal-audit-action`](#internal-handlers-use-internal-audit-action) | `internal_` actions match `/internal/` paths | Every module |
+| [`audit-filter-declares-token-forwarding`](#audit-filter-declares-token-forwarding) | A concrete audit filter overrides `auditIdentity` | Every module |
 | **Error handling** | | |
 | [`catch-all-advice-extends-base`](#catch-all-advice-extends-base) | A catch-all advice extends `ResponseEntityExceptionHandler` | Every module |
 | **Configuration** | | |
@@ -347,7 +348,7 @@ Every handler has `@AuditEvent`, which gives its requests a type and an action i
  public List<Banner> activeBanners() { ... }
 ```
 
-Rule code: [`AuditRules.auditEventOnEveryHandler`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L26)
+Rule code: [`AuditRules.auditEventOnEveryHandler`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L32)
 
 ### `internal-handlers-use-internal-audit-action`
 
@@ -364,7 +365,28 @@ If a handler's path has an `internal` segment, its audit action starts with `int
 - Split a handler that maps both internal and public paths into two.
 - After a rename, update the test that pins the label and any saved audit search that uses it.
 
-Rule code: [`AuditRules.internalHandlersUseInternalAuditAction`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L51)
+Rule code: [`AuditRules.internalHandlersUseInternalAuditAction`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L57)
+
+### `audit-filter-declares-token-forwarding`
+
+Every concrete subclass of `AbstractAuditLoggingFilter` overrides `auditIdentity`, which decides whether the caller's `Authorization` token goes to the logging service with each event. The base class forwards it, so a filter that inherits the default sends tokens without anyone choosing to.
+
+```diff
+ public class AuditLoggingFilter extends AbstractAuditLoggingFilter {
+
++    @Override
++    protected AuditIdentity auditIdentity(HttpServletRequest request) {
++        return AuditIdentity.WITHHELD;
++    }
+ }
+```
+
+- `WITHHELD`: sends the event without the token. Use it when callers reach the service with service credentials.
+- `VERIFIED`: forwards the token. Use it only for a request that the service or the gateway authenticated.
+- `UNVERIFIED`: forwards a token that nobody checked.
+- Override it on the filter itself. An override inherited from another filter does not count.
+
+Rule code: [`AuditRules.auditFiltersDeclareTokenForwarding`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L104)
 
 ## Error handling
 
