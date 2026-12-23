@@ -4,7 +4,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import org.junit.Test;
@@ -23,8 +22,8 @@ public class InternalQueryModelsTest {
     private static final UUID OWNER = UUID.fromString("5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11");
     private static final UUID RUN = UUID.fromString("0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77");
     private static final UUID GENERAL_QUERY = UUID.fromString("3d2f7c1a-9b4e-5c6d-8e7f-0a1b2c3d4e5f");
-    private static final Map<String, List<String>> CONSENTS = Map.of("\\_consents\\", List.of("phs1.c1", "phs2.c1"));
-    private static final String CONSENTS_JSON = "{\"\\\\_consents\\\\\":[\"phs1.c1\",\"phs2.c1\"]}";
+    private static final List<String> CONSENTS = List.of("phs1.c1", "phs2.c1");
+    private static final String CONSENTS_JSON = "[\"phs1.c1\",\"phs2.c1\"]";
 
     private final ObjectMapper mapper = new ObjectMapper();
 

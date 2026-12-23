@@ -6,13 +6,13 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.AuthorizationFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicFilterType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.PhenotypeMetaStore;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.UserConsent;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.CsvWriter;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.AsyncResult;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.CountV3Processor;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.MultiValueQueryV3Processor;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.PatientV3Processor;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.PhenotypicObservationStore;
+import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.PartitionedPhenotypicObservationStore;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.QueryExecutor;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.SampleProperties;
 import edu.harvard.hms.dbmi.avillach.hpds.test.util.BuildIntegrationTestEnvironment;
@@ -40,17 +40,17 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 
 /**
  * Runs sample exports through the real {@link MultiValueQueryV3Processor}, {@link QueryExecutor}, phenotypic executor and sampler against
  * the integration dataset, and reads the exported patient ids back from the CSV the export wrote.
  *
- * <p>The integration dataset has no consents concept, so the observation store is a spy that serves one in-memory consents cube built from
- * the dataset's real patient ids. Every other concept, and every lookup the executor and the sampler make, goes to the real store.
- *
- * <p>The consent groups are laid out over the patient ids in ascending order: {@link #STUDY_ONE} holds every second patient,
- * {@link #STUDY_TWO} every third, so they overlap, and {@link #SMALL_STUDY} holds the first fifty.
+ * <p>The integration dataset has no consents concept, so the partitioned observation store is a spy that serves one in-memory consents
+ * cube listing each partition's real patients under the partition's name. Every other concept, and every lookup the executor and the
+ * sampler make, goes to the real store. A query's consents name the partitions it reads, so the cohort always lies inside them.
  */
 @ExtendWith(SpringExtension.class)
 @EnableAutoConfiguration
@@ -60,9 +60,10 @@ public class SampleExportIntegrationTest {
 
     private static final String CONSENTS = AuthorizationFilter.CONSENTS_CONCEPT_PATH;
     private static final String SEX = "\\open_access-1000Genomes\\data\\SEX\\";
-    private static final String STUDY_ONE = "phs000001.c1";
-    private static final String STUDY_TWO = "phs000002.c1";
-    private static final String SMALL_STUDY = "phs000003.c1";
+    private static final String POPULATION = "\\open_access-1000Genomes\\data\\POPULATION CODE\\";
+    private static final List<String> PARTITIONS = List.of("partition1", "partition2", "partition3", "partition4");
+    private static final String STUDY_ONE = "partition1";
+    private static final String STUDY_TWO = "partition2";
 
     @Autowired
     private MultiValueQueryV3Processor processor;
@@ -77,17 +78,13 @@ public class SampleExportIntegrationTest {
     private QueryExecutor queryExecutor;
 
     @Autowired
-    private PhenotypeMetaStore phenotypeMetaStore;
-
-    @Autowired
     private SampleProperties sampleProperties;
 
     @MockitoSpyBean
-    private PhenotypicObservationStore phenotypicObservationStore;
+    private PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     private TreeSet<Integer> studyOne;
     private TreeSet<Integer> studyTwo;
-    private TreeSet<Integer> smallStudy;
 
     @BeforeAll
     public static void beforeAll() {
@@ -96,25 +93,15 @@ public class SampleExportIntegrationTest {
 
     @BeforeEach
     void serveConsents() {
-        List<Integer> patients = List.copyOf(phenotypeMetaStore.getPatientIds());
-        studyOne = new TreeSet<>();
-        studyTwo = new TreeSet<>();
-        smallStudy = new TreeSet<>(patients.subList(0, 50));
-        for (int index = 0; index < patients.size(); index++) {
-            if (index % 2 == 0) {
-                studyOne.add(patients.get(index));
-            }
-            if (index % 3 == 0) {
-                studyTwo.add(patients.get(index));
-            }
-        }
         TreeMap<String, TreeSet<Integer>> membersByConsent = new TreeMap<>();
-        membersByConsent.put(STUDY_ONE, studyOne);
-        membersByConsent.put(STUDY_TWO, studyTwo);
-        membersByConsent.put(SMALL_STUDY, smallStudy);
+        for (String partition : PARTITIONS) {
+            membersByConsent.put(partition, new TreeSet<>(phenotypicObservationStore.getPatientIds(Set.of(partition))));
+        }
+        studyOne = membersByConsent.get(STUDY_ONE);
+        studyTwo = membersByConsent.get(STUDY_TWO);
         PhenoCube<String> consents = new PhenoCube<>(CONSENTS, String.class);
         consents.setCategoryMap(membersByConsent);
-        doReturn(Optional.of(consents)).when(phenotypicObservationStore).getCube(CONSENTS);
+        doReturn(Optional.of(consents)).when(phenotypicObservationStore).getCube(eq(CONSENTS), any());
     }
 
     @Test
@@ -150,12 +137,12 @@ public class SampleExportIntegrationTest {
 
     @Test
     void sampleExportOfACohortAtOrBelowMinSizeIsTheFullExport() throws IOException {
-        Set<Integer> fullExport = exportedPatientIds(femaleParticipants(false, SMALL_STUDY));
-        Set<Integer> sampleExport = exportedPatientIds(femaleParticipants(true, SMALL_STUDY));
+        Set<Integer> fullExport = exportedPatientIds(smallCohort(false));
+        Set<Integer> sampleExport = exportedPatientIds(smallCohort(true));
 
         assertFalse(fullExport.isEmpty());
         assertTrue(fullExport.size() <= sampleProperties.getMinSize());
-        assertTrue(smallStudy.containsAll(fullExport));
+        assertTrue(studyOne.containsAll(fullExport));
         assertEquals(fullExport, sampleExport);
     }
 
@@ -193,9 +180,18 @@ public class SampleExportIntegrationTest {
     }
 
     private static Query femaleParticipants(ResultType resultType, boolean sample, String... consents) {
+        return query(SEX, "female", resultType, sample, consents);
+    }
+
+    private static Query smallCohort(boolean sample) {
+        return query(POPULATION, "KHV", ResultType.DATAFRAME, sample, STUDY_ONE);
+    }
+
+    private static Query query(String conceptPath, String value, ResultType resultType, boolean sample, String... consents) {
+        Set<UserConsent> userConsents = Set.of(consents).stream().map(UserConsent::new).collect(Collectors.toSet());
         return new Query(
-            List.of(SEX), List.of(new AuthorizationFilter(CONSENTS, Set.of(consents))),
-            new PhenotypicFilter(PhenotypicFilterType.FILTER, SEX, Set.of("female"), null, null, null), List.of(), resultType, null, null,
+            List.of(SEX), List.of(), userConsents,
+            new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of(value), null, null, null), List.of(), resultType, null, null,
             sample
         ).generateId();
     }

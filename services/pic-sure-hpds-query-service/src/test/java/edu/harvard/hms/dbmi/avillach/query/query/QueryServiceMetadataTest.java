@@ -134,7 +134,7 @@ class QueryServiceMetadataTest {
     void ownedRowComesBackWithItsQueryAndWithoutItsOwnerConsentsOrRun() throws Exception {
         Query query = queryWith(List.of(), valueFilter(SEX, "Male")).setPicsureId(id);
         StoredQuery row = new StoredQuery(
-            id, stored(query), id.toString(), "AVAILABLE", "3", null, 1L, 2L, OWNER, Map.of(CONSENTS, List.of(STUDY_CONSENT)), RUN
+            id, stored(query), id.toString(), "AVAILABLE", "3", null, 1L, 2L, OWNER, List.of(STUDY_CONSENT), RUN
         );
 
         QueryStatus answer = metadataOf(row);

@@ -7,10 +7,8 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -365,7 +363,7 @@ public class QueryPersistenceService {
 
     private UUID store(Query entity, SaveQueryRequest req) {
         RunTrigger trigger = parseTrigger(req.trigger());
-        Map<String, List<String>> consents = sortedConsents(req.consents());
+        List<String> consents = sortedConsents(req.consents());
         Instant now = clock.instant();
         entity.setReadyTime(null);
         entity.setConsents(consents);
@@ -563,14 +561,12 @@ public class QueryPersistenceService {
         );
     }
 
-    /** Copies the consents into a map ordered by key with each value list sorted, or returns null when none were sent. */
-    private static Map<String, List<String>> sortedConsents(Map<String, List<String>> consents) {
+    /** Copies the consents into a sorted list without duplicates, or returns null when none were sent. */
+    private static List<String> sortedConsents(List<String> consents) {
         if (consents == null) {
             return null;
         }
-        Map<String, List<String>> sorted = new TreeMap<>();
-        consents.forEach((concept, values) -> sorted.put(concept, values == null ? List.of() : values.stream().sorted().toList()));
-        return sorted;
+        return consents.stream().distinct().sorted().toList();
     }
 
     private static RunTrigger parseTrigger(String trigger) {
