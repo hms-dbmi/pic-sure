@@ -58,7 +58,6 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.QueryIdentity;
 import edu.harvard.hms.dbmi.avillach.query.config.HpdsProperties;
 import edu.harvard.hms.dbmi.avillach.query.consent.ConsentAuthorizationService;
-import edu.harvard.hms.dbmi.avillach.query.consent.ConsentFilterBuilder;
 import edu.harvard.hms.dbmi.avillach.query.consent.PsamaConsentClient;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsBackendSelector;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsBackendSelector.HpdsTarget;
@@ -80,7 +79,6 @@ class QueryServiceOwnedReadConcurrencyTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String TOKEN = "Bearer caller-token";
-    private static final String CONSENT_PATH = "\\_consents\\";
     private static final Set<String> BOTH_CONSENTS = Set.of("phs001.c1", "phs001.c2");
     private static final Set<String> ONE_CONSENT = Set.of("phs001.c1");
     private static final UUID ALICE = UUID.fromString("5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11");
@@ -109,7 +107,7 @@ class QueryServiceOwnedReadConcurrencyTest {
         hpdsProperties.setAuthUrl("http://hpds/PIC-SURE");
         return new QueryService(
             operationsClient, hpds, new HpdsBackendSelector(hpdsProperties),
-            new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), true), new SampleRules(), locks, new UnsettledQueryRows()
+            new ConsentAuthorizationService(psama, true), new SampleRules(), locks, new UnsettledQueryRows()
         );
     }
 
@@ -179,12 +177,11 @@ class QueryServiceOwnedReadConcurrencyTest {
     }
 
     private static Set<String> consentsSentWith(Query query) {
-        return query.authorizationFilters().stream().filter(filter -> CONSENT_PATH.equals(filter.conceptPath())).findFirst().orElseThrow()
-            .values();
+        return query.consentValues();
     }
 
     private static Set<String> consentsSavedWith(SaveQueryRequest save) {
-        return Set.copyOf(save.consents().get(CONSENT_PATH));
+        return Set.copyOf(save.consents());
     }
 
     private static GatewayUser alice() {
@@ -199,7 +196,7 @@ class QueryServiceOwnedReadConcurrencyTest {
     private StoredQuery aliceHasARow(Set<String> consents, String status) throws JsonProcessingException {
         String body = MAPPER.writeValueAsString(new GeneralQueryRequest().setQuery(cohort().setPicsureId(ROW)));
         StoredQuery row = new StoredQuery(
-            ROW, body, ROW.toString(), status, "3", null, 1L, null, ALICE, Map.of(CONSENT_PATH, consents.stream().sorted().toList()),
+            ROW, body, ROW.toString(), status, "3", null, 1L, null, ALICE, consents.stream().sorted().toList(),
             UUID.randomUUID()
         );
         rows.put(ROW, row);
@@ -246,7 +243,7 @@ class QueryServiceOwnedReadConcurrencyTest {
     @Test
     void twoConcurrentStatusCallsOnALostResultSubmitItOnceAndRecordOneLostResultRun() throws Exception {
         aliceHasARow(ONE_CONSENT, "AVAILABLE");
-        when(psama.fetch(TOKEN)).thenReturn(Map.of(CONSENT_PATH, ONE_CONSENT));
+        when(psama.fetch(TOKEN)).thenReturn(ONE_CONSENT);
         CompletableFuture<Thread> secondRequest = new CompletableFuture<>();
         CountDownLatch firstSubmitReachedHpds = new CountDownLatch(1);
         hpdsHoldsTheFirstSubmitUntilTheOtherRequestHasMoved(firstSubmitReachedHpds, secondRequest);
@@ -271,7 +268,7 @@ class QueryServiceOwnedReadConcurrencyTest {
     @Test
     void twoConcurrentResultCallsOnALostResultSubmitItOnceAndBothAnswerNotReady() throws Exception {
         aliceHasARow(ONE_CONSENT, "AVAILABLE");
-        when(psama.fetch(TOKEN)).thenReturn(Map.of(CONSENT_PATH, ONE_CONSENT));
+        when(psama.fetch(TOKEN)).thenReturn(ONE_CONSENT);
         CompletableFuture<Thread> secondRequest = new CompletableFuture<>();
         CountDownLatch firstSubmitReachedHpds = new CountDownLatch(1);
         hpdsHoldsTheFirstSubmitUntilTheOtherRequestHasMoved(firstSubmitReachedHpds, secondRequest);
@@ -301,9 +298,9 @@ class QueryServiceOwnedReadConcurrencyTest {
         when(psama.fetch(TOKEN)).thenAnswer(lookup -> {
             if (lookups.incrementAndGet() == 1) {
                 firstLookupAnswered.countDown();
-                return Map.of(CONSENT_PATH, BOTH_CONSENTS);
+                return BOTH_CONSENTS;
             }
-            return Map.of(CONSENT_PATH, ONE_CONSENT);
+            return ONE_CONSENT;
         });
         CompletableFuture<Thread> secondRequest = new CompletableFuture<>();
         CountDownLatch latestConsentsReachedHpds = new CountDownLatch(1);
@@ -346,7 +343,7 @@ class QueryServiceOwnedReadConcurrencyTest {
         assertThat(queriesHpdsReceived).extracting(QueryServiceOwnedReadConcurrencyTest::consentsSentWith)
             .containsExactly(BOTH_CONSENTS, ONE_CONSENT);
         assertThat(saves).extracting(SaveQueryRequest::trigger).containsExactly("CONSENT_CHANGE", "CONSENT_CHANGE");
-        assertThat(rows.get(ROW).consents()).isEqualTo(Map.of(CONSENT_PATH, List.of("phs001.c1")));
+        assertThat(rows.get(ROW).consents()).isEqualTo(List.of("phs001.c1"));
         assertThat(rowLocks.rowsInUse()).isZero();
     }
 
@@ -386,9 +383,9 @@ class QueryServiceOwnedReadConcurrencyTest {
             if (lookups.incrementAndGet() == 1) {
                 widerLookupArrived.countDown();
                 awaitFinishedOrParked(submitRequest);
-                return Map.of(CONSENT_PATH, BOTH_CONSENTS);
+                return BOTH_CONSENTS;
             }
-            return Map.of(CONSENT_PATH, ONE_CONSENT);
+            return ONE_CONSENT;
         });
         FutureTask<Object> reading = new FutureTask<>(() -> read.call(service, "auth", ROW, TOKEN, alice()));
         FutureTask<QueryStatus> submitting = submit();
@@ -410,7 +407,7 @@ class QueryServiceOwnedReadConcurrencyTest {
         assertThat(queriesHpdsReceived).extracting(QueryServiceOwnedReadConcurrencyTest::consentsSentWith)
             .containsExactly(BOTH_CONSENTS, ONE_CONSENT);
         assertThat(saves).extracting(SaveQueryRequest::trigger).containsExactly("CONSENT_CHANGE", "CONSENT_CHANGE");
-        assertThat(rows.get(ROW).consents()).isEqualTo(Map.of(CONSENT_PATH, List.of("phs001.c1")));
+        assertThat(rows.get(ROW).consents()).isEqualTo(List.of("phs001.c1"));
         verify(hpds, never()).queryResult(any(), any());
         verify(hpds, never()).queryResultSignedUrl(any(), any());
         assertThat(rowLocks.rowsInUse()).isZero();
@@ -425,7 +422,7 @@ class QueryServiceOwnedReadConcurrencyTest {
     void aPollersLateStatusWriteForAnOlderRunDoesNotChangeTheRowAndDoesNotFailTheCaller() throws Exception {
         StoredQuery asThePollerReadIt = aliceHasARow(ONE_CONSENT, "PENDING");
         jobsHpdsHolds.put(ROW.toString(), PicSureStatus.AVAILABLE);
-        when(psama.fetch(TOKEN)).thenReturn(Map.of(CONSENT_PATH, ONE_CONSENT));
+        when(psama.fetch(TOKEN)).thenReturn(ONE_CONSENT);
         CountDownLatch pollerReadTheStatus = new CountDownLatch(1);
         CountDownLatch rowMovedOn = new CountDownLatch(1);
         reportingStatus = id -> {
@@ -459,7 +456,7 @@ class QueryServiceOwnedReadConcurrencyTest {
     void aDownloadInProgressDoesNotKeepOtherRequestsForTheRowWaiting() throws Exception {
         aliceHasARow(ONE_CONSENT, "AVAILABLE");
         jobsHpdsHolds.put(ROW.toString(), PicSureStatus.AVAILABLE);
-        when(psama.fetch(TOKEN)).thenReturn(Map.of(CONSENT_PATH, ONE_CONSENT));
+        when(psama.fetch(TOKEN)).thenReturn(ONE_CONSENT);
         CountDownLatch downloadStarted = new CountDownLatch(1);
         CountDownLatch downloadMayFinish = new CountDownLatch(1);
         when(hpds.queryResult(any(HpdsTarget.class), any())).thenAnswer(fetch -> {

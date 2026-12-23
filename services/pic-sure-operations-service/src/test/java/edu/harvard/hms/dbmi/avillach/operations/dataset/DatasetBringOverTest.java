@@ -67,7 +67,6 @@ class DatasetBringOverTest {
     private static final UUID BOB_ID = UUID.fromString("7c1b1f0e-2a3b-4c4d-8e5f-0a1b2c3d4e5f");
     private static final GatewayUser BOB_WITH_ALICES_EMAIL = new GatewayUser(BOB_ID.toString(), "auth0|bob", ALICE_EMAIL, null, Set.of());
     private static final Instant SAVED_LONG_AGO = Instant.parse("2025-03-04T05:06:07Z");
-    private static final String CONSENTS = "\\_consents\\";
 
     /**
      * A request as a stack without query owners stored it: a federated envelope around a v3 query that carries the consent values of the
@@ -729,7 +728,7 @@ class DatasetBringOverTest {
         queryPersistence.save(
             new SaveQueryRequest(
                 "{\"query\":{\"select\":[\"\\\\demographics\\\\AGE\\\\\"]}}", picsureId.toString(), "AVAILABLE", "3", null, picsureId,
-                ALICE_ID, Map.of(CONSENTS, List.of("phs001.c1")), "FIRST_SUBMIT", generalQuery, sample, resultType
+                ALICE_ID, List.of("phs001.c1"), "FIRST_SUBMIT", generalQuery, sample, resultType
             )
         );
     }

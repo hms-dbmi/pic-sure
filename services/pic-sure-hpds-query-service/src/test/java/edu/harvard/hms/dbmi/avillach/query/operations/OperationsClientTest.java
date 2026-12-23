@@ -16,7 +16,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -342,7 +341,7 @@ class OperationsClientTest {
                 )
             )
         );
-        SaveQueryRequest request = new SaveQueryRequest("{}", id.toString(), "QUEUED", "3", null, id, owner, Map.of(), "FIRST_SUBMIT");
+        SaveQueryRequest request = new SaveQueryRequest("{}", id.toString(), "QUEUED", "3", null, id, owner, List.of(), "FIRST_SUBMIT");
 
         assertThatThrownBy(() -> client().save(request)).isInstanceOfSatisfying(PicsureException.class, e -> {
             assertThat(e.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -364,7 +363,7 @@ class OperationsClientTest {
 
         UUID saved = client().save(
             new SaveQueryRequest(
-                "{}", id.toString(), "PENDING", "3", null, id, owner, Map.of("\\_consents\\", List.of("phs001.c1", "phs001.c2")),
+                "{}", id.toString(), "PENDING", "3", null, id, owner, List.of("phs001.c1", "phs001.c2"),
                 "FIRST_SUBMIT"
             )
         );
@@ -375,7 +374,7 @@ class OperationsClientTest {
                 equalToJson(
                     "{\"query\":\"{}\",\"resourceResultId\":\"" + id + "\",\"status\":\"PENDING\",\"version\":\"3\",\"metadata\":null,"
                         + "\"picsureId\":\"" + id + "\",\"userUuid\":\"" + owner + "\","
-                        + "\"consents\":{\"\\\\_consents\\\\\":[\"phs001.c1\",\"phs001.c2\"]},\"trigger\":\"FIRST_SUBMIT\","
+                        + "\"consents\":[\"phs001.c1\",\"phs001.c2\"],\"trigger\":\"FIRST_SUBMIT\","
                         + "\"queryToVariantUuid\":null,\"sample\":null,\"resultType\":null}"
                 )
             )
@@ -395,7 +394,7 @@ class OperationsClientTest {
 
         UUID saved = client().save(
             new SaveQueryRequest(
-                "{}", id.toString(), "PENDING", "3", null, id, owner, Map.of(), "FIRST_SUBMIT", general, true, "DATAFRAME_PFB"
+                "{}", id.toString(), "PENDING", "3", null, id, owner, List.of(), "FIRST_SUBMIT", general, true, "DATAFRAME_PFB"
             )
         );
 
@@ -404,7 +403,7 @@ class OperationsClientTest {
             postRequestedFor(urlEqualTo("/operations/internal/queries")).withRequestBody(
                 equalTo(
                     "{\"query\":\"{}\",\"resourceResultId\":\"" + id + "\",\"status\":\"PENDING\",\"version\":\"3\",\"metadata\":null,"
-                        + "\"picsureId\":\"" + id + "\",\"userUuid\":\"" + owner + "\",\"consents\":{},\"trigger\":\"FIRST_SUBMIT\","
+                        + "\"picsureId\":\"" + id + "\",\"userUuid\":\"" + owner + "\",\"consents\":[],\"trigger\":\"FIRST_SUBMIT\","
                         + "\"queryToVariantUuid\":\"" + general + "\",\"sample\":true,\"resultType\":\"DATAFRAME_PFB\"}"
                 )
             )
@@ -421,7 +420,7 @@ class OperationsClientTest {
                 aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody(
                     "{\"picsureId\":\"" + id + "\",\"query\":\"{}\",\"resourceResultId\":\"" + id + "\",\"status\":\"PENDING\","
                         + "\"version\":\"3\",\"metadata\":null,\"userUuid\":\"" + owner + "\","
-                        + "\"consents\":{\"\\\\_consents\\\\\":[\"phs001.c1\"]},\"runId\":\"" + run + "\"}"
+                        + "\"consents\":[\"phs001.c1\"],\"runId\":\"" + run + "\"}"
                 )
             )
         );
@@ -431,7 +430,7 @@ class OperationsClientTest {
         assertThat(found).hasValueSatisfying(stored -> {
             assertThat(stored.picsureId()).isEqualTo(id);
             assertThat(stored.userUuid()).isEqualTo(owner);
-            assertThat(stored.consents()).containsEntry("\\_consents\\", List.of("phs001.c1"));
+            assertThat(stored.consents()).containsExactly("phs001.c1");
             assertThat(stored.runId()).isEqualTo(run);
         });
     }

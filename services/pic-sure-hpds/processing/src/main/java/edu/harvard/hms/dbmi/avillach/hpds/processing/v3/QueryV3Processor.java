@@ -4,9 +4,9 @@ import com.google.common.collect.Lists;
 import edu.harvard.hms.dbmi.avillach.hpds.data.genomic.VariantUtils;
 import edu.harvard.hms.dbmi.avillach.hpds.data.genotype.VariableVariantMasks;
 import edu.harvard.hms.dbmi.avillach.hpds.data.genotype.caching.VariantBucketHolder;
-import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.KeyAndValue;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.PhenoCube;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.ResultStore;
 import org.slf4j.Logger;
@@ -36,11 +36,12 @@ public class QueryV3Processor implements HpdsV3Processor {
 
     private final QueryExecutor queryExecutor;
 
-    private final PhenotypicObservationStore phenotypicObservationStore;
+    private final PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     @Autowired
     public QueryV3Processor(
-        QueryExecutor queryExecutor, PhenotypicObservationStore phenotypicObservationStore, @Value("${ID_BATCH_SIZE:0}") int idBatchSize
+        QueryExecutor queryExecutor, PartitionedPhenotypicObservationStore phenotypicObservationStore,
+        @Value("${ID_BATCH_SIZE:0}") int idBatchSize
     ) {
         this.queryExecutor = queryExecutor;
         this.phenotypicObservationStore = phenotypicObservationStore;
@@ -64,23 +65,24 @@ public class QueryV3Processor implements HpdsV3Processor {
 
 
     private ResultStore buildResult(AsyncResult result, Query query, TreeSet<Integer> ids) {
-        List<ColumnMeta> columns =
+        List<SummaryColumnMeta> columns =
             query.select().stream().map(queryExecutor.getDictionary()::get).filter(Objects::nonNull).collect(Collectors.toList());
-        List<String> paths = columns.stream().map(ColumnMeta::getName).collect(Collectors.toList());
+        List<String> paths = columns.stream().map(SummaryColumnMeta::getName).collect(Collectors.toList());
         int columnCount = paths.size() + 1;
 
         ArrayList<Integer> columnIndex = queryExecutor.useResidentCubesFirst(paths, columnCount);
         ResultStore results = new ResultStore(result.getId(), columns, ids);
 
+        Set<String> consents = query.consentValues();
         columnIndex.parallelStream().forEach((column) -> {
-            clearColumn(paths, ids, results, column);
-            processColumn(paths, ids, results, column);
+            clearColumn(paths, ids, results, column, consents);
+            processColumn(paths, ids, results, column, consents);
         });
 
         return results;
     }
 
-    private void clearColumn(List<String> paths, TreeSet<Integer> ids, ResultStore results, Integer x) {
+    private void clearColumn(List<String> paths, TreeSet<Integer> ids, ResultStore results, Integer x, Set<String> consents) {
         String path = paths.get(x - 1);
         if (VariantUtils.pathIsVariantSpec(path)) {
             ByteBuffer doubleBuffer = ByteBuffer.allocate(Double.BYTES);
@@ -90,7 +92,7 @@ public class QueryV3Processor implements HpdsV3Processor {
                 idInSubsetPointer++;
             }
         } else {
-            phenotypicObservationStore.getCube(path).ifPresent(cube -> {
+            phenotypicObservationStore.getCube(path, consents).ifPresent(cube -> {
                 ByteBuffer doubleBuffer = ByteBuffer.allocate(Double.BYTES);
                 int idInSubsetPointer = 0;
                 for (int id : ids) {
@@ -101,7 +103,7 @@ public class QueryV3Processor implements HpdsV3Processor {
         }
     }
 
-    private void processColumn(List<String> paths, TreeSet<Integer> ids, ResultStore results, Integer x) {
+    private void processColumn(List<String> paths, TreeSet<Integer> ids, ResultStore results, Integer x, Set<String> consents) {
         String path = paths.get(x - 1);
         if (VariantUtils.pathIsVariantSpec(path)) {
             // todo: confirm this entire if block is even used. I don't think it is
@@ -127,7 +129,7 @@ public class QueryV3Processor implements HpdsV3Processor {
                 idInSubsetPointer++;
             }
         } else {
-            phenotypicObservationStore.getCube(path).ifPresent(cube -> {
+            phenotypicObservationStore.getCube(path, consents).ifPresent(cube -> {
                 KeyAndValue<?>[] cubeValues = cube.sortedByKey();
 
                 int idPointer = 0;

@@ -56,7 +56,6 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.AuthorizationFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.QueryIdentity;
 import edu.harvard.hms.dbmi.avillach.query.consent.ConsentAuthorizationService;
-import edu.harvard.hms.dbmi.avillach.query.consent.ConsentFilterBuilder;
 import edu.harvard.hms.dbmi.avillach.query.consent.PsamaConsentClient;
 import edu.harvard.hms.dbmi.avillach.query.config.HpdsProperties;
 import edu.harvard.hms.dbmi.avillach.query.config.QueryRowLockProperties;
@@ -211,13 +210,12 @@ class QueryServiceTest {
     }
 
     private static final String TOKEN = "Bearer caller-token";
-    private static final String CONSENT_PATH = "\\_consents\\";
     private static final UUID ALICE = UUID.fromString("5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11");
     private static final UUID BOB = UUID.fromString("0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77");
 
     PsamaConsentClient psama = mock(PsamaConsentClient.class);
     QueryService ownedService = new QueryService(
-        operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), true), sampleRules, rowLocks,
+        operationsClient, hpds, selector, new ConsentAuthorizationService(psama, true), sampleRules, rowLocks,
         unsettledRows
     );
     List<Object> queriesSentToHpds = new ArrayList<>();
@@ -234,12 +232,12 @@ class QueryServiceTest {
         return new GeneralQueryRequest().setQuery(query);
     }
 
-    private static StoredQuery ownedRow(UUID id, UUID owner, String status, Map<String, List<String>> consents) {
+    private static StoredQuery ownedRow(UUID id, UUID owner, String status, List<String> consents) {
         return new StoredQuery(id, "{}", id.toString(), status, "3", null, 1L, null, owner, consents, UUID.randomUUID());
     }
 
     private void callerHoldsConsents(String... values) {
-        when(psama.fetch(TOKEN)).thenReturn(Map.of(CONSENT_PATH, Set.of(values)));
+        when(psama.fetch(TOKEN)).thenReturn(Set.of(values));
     }
 
     private void hpdsAcceptsOwnedSubmits() {
@@ -265,12 +263,11 @@ class QueryServiceTest {
 
         verify(hpds).query(any(HpdsTarget.class), any(), eq(id));
         verify(hpds, never()).query(any(HpdsTarget.class), any());
-        assertThat(((Query) queriesSentToHpds.get(0)).authorizationFilters())
-            .containsExactly(new AuthorizationFilter(CONSENT_PATH, Set.of("phs001.c1", "phs001.c2")));
+        assertThat(((Query) queriesSentToHpds.get(0)).consentValues()).containsExactlyInAnyOrder("phs001.c1", "phs001.c2");
         SaveQueryRequest saved = onlySave();
         assertThat(saved.picsureId()).isEqualTo(id);
         assertThat(saved.userUuid()).isEqualTo(ALICE);
-        assertThat(saved.consents()).isEqualTo(Map.of(CONSENT_PATH, List.of("phs001.c1", "phs001.c2")));
+        assertThat(saved.consents()).isEqualTo(List.of("phs001.c1", "phs001.c2"));
         assertThat(saved.trigger()).isEqualTo("FIRST_SUBMIT");
         assertThat(saved.version()).isEqualTo("3");
         assertThat(saved.status()).isEqualTo("PENDING");
@@ -297,7 +294,7 @@ class QueryServiceTest {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         callerHoldsConsents("phs001.c1", "phs001.c2");
         when(operationsClient.find(id))
-            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", Map.of(CONSENT_PATH, List.of("phs001.c2", "phs001.c1")))));
+            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", List.of("phs001.c2", "phs001.c1"))));
         QueryRequest request = envelope(cohort());
         request.setResourceUUID(UUID.randomUUID());
 
@@ -317,18 +314,17 @@ class QueryServiceTest {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         callerHoldsConsents("phs001.c1");
         when(operationsClient.find(id))
-            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", Map.of(CONSENT_PATH, List.of("phs001.c1", "phs001.c2")))));
+            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", List.of("phs001.c1", "phs001.c2"))));
         hpdsAcceptsOwnedSubmits();
 
         QueryStatus out = ownedService.query("auth", envelope(cohort()), TOKEN, user(ALICE));
 
         verify(hpds).query(any(HpdsTarget.class), any(), eq(id));
-        assertThat(((Query) queriesSentToHpds.get(0)).authorizationFilters())
-            .containsExactly(new AuthorizationFilter(CONSENT_PATH, Set.of("phs001.c1")));
+        assertThat(((Query) queriesSentToHpds.get(0)).consentValues()).containsExactly("phs001.c1");
         SaveQueryRequest saved = onlySave();
         assertThat(saved.picsureId()).isEqualTo(id);
         assertThat(saved.userUuid()).isEqualTo(ALICE);
-        assertThat(saved.consents()).isEqualTo(Map.of(CONSENT_PATH, List.of("phs001.c1")));
+        assertThat(saved.consents()).isEqualTo(List.of("phs001.c1"));
         assertThat(saved.trigger()).isEqualTo("CONSENT_CHANGE");
         assertThat(out.getPicsureResultId()).isEqualTo(id);
         assertThat(out.getStatus()).isEqualTo(PicSureStatus.PENDING);
@@ -339,7 +335,7 @@ class QueryServiceTest {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         callerHoldsConsents("phs001.c1", "phs001.c2");
         when(operationsClient.find(id))
-            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", Map.of(CONSENT_PATH, List.of("phs001.c1")))));
+            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", List.of("phs001.c1"))));
         hpdsAcceptsOwnedSubmits();
 
         ownedService.query("auth", envelope(cohort()), TOKEN, user(ALICE));
@@ -352,7 +348,7 @@ class QueryServiceTest {
     void repeatedSubmitOfAQueuedRunningOrAvailableRowReturnsItsStatusWithoutCallingHpds(String status) {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         callerHoldsConsents("phs001.c1");
-        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, status, Map.of(CONSENT_PATH, List.of("phs001.c1")))));
+        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, status, List.of("phs001.c1"))));
 
         QueryStatus out = ownedService.query("auth", envelope(cohort()), TOKEN, user(ALICE));
 
@@ -368,7 +364,7 @@ class QueryServiceTest {
     @ValueSource(strings = "ERROR")
     void resubmitOfARowThatFailedOrNeverRanRunsAgainAndRecordsResubmit(String status) {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
-        Map<String, List<String>> consents = Map.of(CONSENT_PATH, List.of("phs001.c1"));
+        List<String> consents = List.of("phs001.c1");
         callerHoldsConsents("phs001.c1");
         when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, status, consents)));
         hpdsAcceptsOwnedSubmits();
@@ -391,7 +387,7 @@ class QueryServiceTest {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         callerHoldsConsents("phs001.c1");
         when(operationsClient.find(id))
-            .thenReturn(Optional.of(ownedRow(id, ALICE, "ERROR", Map.of(CONSENT_PATH, List.of("phs001.c1", "phs001.c2")))));
+            .thenReturn(Optional.of(ownedRow(id, ALICE, "ERROR", List.of("phs001.c1", "phs001.c2"))));
         hpdsAcceptsOwnedSubmits();
 
         ownedService.query("auth", envelope(cohort()), TOKEN, user(ALICE));
@@ -402,7 +398,7 @@ class QueryServiceTest {
     @Test
     void repeatedSubmitReturnsTheStoredResultMetadata() {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
-        Map<String, List<String>> consents = Map.of(CONSENT_PATH, List.of("phs001.c1"));
+        List<String> consents = List.of("phs001.c1");
         String metadata = Base64.getEncoder().encodeToString("{\"picsureQueryId\":\"stored-query\"}".getBytes(StandardCharsets.UTF_8));
         callerHoldsConsents("phs001.c1");
         when(operationsClient.find(id)).thenReturn(
@@ -419,7 +415,7 @@ class QueryServiceTest {
     void consentAuthorizationSwitchedOnAfterARowWasSavedWithNoConsentsRunsAgainAsAConsentChange() {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         callerHoldsConsents("phs001.c1");
-        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", Map.of())));
+        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", List.of())));
         hpdsAcceptsOwnedSubmits();
 
         ownedService.query("auth", envelope(cohort()), TOKEN, user(ALICE));
@@ -427,18 +423,18 @@ class QueryServiceTest {
         verify(hpds).query(any(HpdsTarget.class), any(), eq(id));
         SaveQueryRequest saved = onlySave();
         assertThat(saved.trigger()).isEqualTo("CONSENT_CHANGE");
-        assertThat(saved.consents()).isEqualTo(Map.of(CONSENT_PATH, List.of("phs001.c1")));
+        assertThat(saved.consents()).isEqualTo(List.of("phs001.c1"));
     }
 
     @Test
     void consentAuthorizationSwitchedOffAfterARowWasSavedWithConsentsRunsAgainAsAConsentChange() {
         QueryService consentOff = new QueryService(
-            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), false), sampleRules,
+            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, false), sampleRules,
             rowLocks, unsettledRows
         );
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         when(operationsClient.find(id))
-            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", Map.of(CONSENT_PATH, List.of("phs001.c1")))));
+            .thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", List.of("phs001.c1"))));
         hpdsAcceptsOwnedSubmits();
 
         consentOff.query("auth", envelope(cohort()), null, user(ALICE));
@@ -595,7 +591,7 @@ class QueryServiceTest {
     }
 
     @Test
-    void storedBodyCarriesNoAuthorizationFilters() throws Exception {
+    void storedBodyCarriesNoAuthorizationFiltersOrConsents() throws Exception {
         callerHoldsConsents("phs001.c1", "phs001.c2");
         hpdsAcceptsOwnedSubmits();
         Query withClientFilters = new Query(
@@ -608,9 +604,10 @@ class QueryServiceTest {
         SaveQueryRequest saved = onlySave();
         JsonNode storedQuery = MAPPER.readTree(saved.query()).get("query");
         assertThat(storedQuery.get("authorizationFilters")).isEmpty();
+        assertThat(storedQuery.get("userConsents")).isNull();
         assertThat(saved.query()).doesNotContain("phs001").doesNotContain("attacker").doesNotContain(ALICE.toString());
         assertThat(storedQuery.get("select").get(0).asText()).isEqualTo("\\demographics\\AGE\\");
-        assertThat(((Query) queriesSentToHpds.get(0)).authorizationFilters()).hasSize(1);
+        assertThat(((Query) queriesSentToHpds.get(0)).consentValues()).containsExactlyInAnyOrder("phs001.c1", "phs001.c2");
         assertThat(saved.picsureId()).isEqualTo(QueryIdentity.idFor(ALICE, cohort()));
     }
 
@@ -771,7 +768,7 @@ class QueryServiceTest {
     @ValueSource(strings = {"OPEN_ACCESS:picsure.example.org", "auth0|alice"})
     void createRefusesASampleFromACallerWithNoOwnerOnTheAuthBackend(String userId) {
         QueryService consentOff = new QueryService(
-            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), false), sampleRules,
+            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, false), sampleRules,
             rowLocks, unsettledRows
         );
         GatewayUser noOwner = new GatewayUser(userId, null, null, null, Set.of());
@@ -1021,7 +1018,7 @@ class QueryServiceTest {
 
     @Test
     void ownedSubmitByACallerWithNoConsentsIs403BeforeAnythingIsLookedUpSentOrSaved() {
-        when(psama.fetch(TOKEN)).thenReturn(Map.of());
+        when(psama.fetch(TOKEN)).thenReturn(Set.of());
 
         assertThatThrownBy(() -> ownedService.query("auth", envelope(cohort()), TOKEN, user(ALICE)))
             .isInstanceOfSatisfying(PicsureException.class, refused -> {
@@ -1035,7 +1032,7 @@ class QueryServiceTest {
     @Test
     void ownedSubmitWithConsentAuthorizationOffSavesAnEmptyConsentMapAndReusesTheRow() {
         QueryService consentOff = new QueryService(
-            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), false), sampleRules,
+            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, false), sampleRules,
             rowLocks, unsettledRows
         );
         UUID id = QueryIdentity.idFor(ALICE, cohort());
@@ -1048,7 +1045,7 @@ class QueryServiceTest {
         assertThat(saved.picsureId()).isEqualTo(id);
         assertThat(saved.trigger()).isEqualTo("FIRST_SUBMIT");
 
-        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, "PENDING", Map.of())));
+        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, "PENDING", List.of())));
         consentOff.query("auth", envelope(cohort()), null, user(ALICE));
 
         verify(operationsClient, times(1)).save(any());
@@ -1058,7 +1055,7 @@ class QueryServiceTest {
 
     private QueryService consentOffService() {
         return new QueryService(
-            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), false), sampleRules,
+            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, false), sampleRules,
             rowLocks, unsettledRows
         );
     }
@@ -1097,7 +1094,7 @@ class QueryServiceTest {
         assertThat(onlySave().picsureId()).isEqualTo(id);
         assertThat(((Query) queriesSentToHpds.get(0)).authorizationFilters()).isEmpty();
 
-        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", Map.of())));
+        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, ALICE, "AVAILABLE", List.of())));
         QueryStatus second = consentOff.query("auth", envelope(cohortWithClientFilters("\\other\\", "wide")), null, user(ALICE));
 
         assertThat(second.getPicsureResultId()).isEqualTo(id);
@@ -1108,14 +1105,15 @@ class QueryServiceTest {
     }
 
     @Test
-    void ownedSubmitWithConsentAuthorizationOnSendsTheServersFiltersInPlaceOfTheClients() {
+    void ownedSubmitWithConsentAuthorizationOnSendsTheServersConsentsAndDropsTheClientsFilters() {
         callerHoldsConsents("phs001.c1", "phs001.c2");
         hpdsAcceptsOwnedSubmits();
 
         ownedService.query("auth", envelope(cohortWithClientFilters("\\client\\", "narrow")), TOKEN, user(ALICE));
 
-        assertThat(((Query) queriesSentToHpds.get(0)).authorizationFilters())
-            .containsExactly(new AuthorizationFilter(CONSENT_PATH, Set.of("phs001.c1", "phs001.c2")));
+        Query sent = (Query) queriesSentToHpds.get(0);
+        assertThat(sent.authorizationFilters()).isEmpty();
+        assertThat(sent.consentValues()).containsExactlyInAnyOrder("phs001.c1", "phs001.c2");
         assertThat(onlySave().picsureId()).isEqualTo(QueryIdentity.idFor(ALICE, cohort()));
     }
 
@@ -1154,7 +1152,7 @@ class QueryServiceTest {
     void aRowUnderTheDerivedIdThatBelongsToSomeoneElseIsAServerFaultThatNamesNoOwner() {
         UUID id = QueryIdentity.idFor(ALICE, cohort());
         callerHoldsConsents("phs001.c1");
-        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, BOB, "AVAILABLE", Map.of(CONSENT_PATH, List.of("phs001.c1")))));
+        when(operationsClient.find(id)).thenReturn(Optional.of(ownedRow(id, BOB, "AVAILABLE", List.of("phs001.c1"))));
 
         assertThatThrownBy(() -> ownedService.query("auth", envelope(cohort()), TOKEN, user(ALICE)))
             .isInstanceOfSatisfying(PicsureException.class, fault -> {
@@ -1338,7 +1336,7 @@ class QueryServiceTest {
         when(hpds.query(any(HpdsTarget.class), any())).thenReturn(hpdsStatus("rr-legacy"));
         when(operationsClient.save(any())).thenReturn(UUID.randomUUID());
         QueryService consentOff = new QueryService(
-            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), false), sampleRules, rowLocks,
+            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, false), sampleRules, rowLocks,
             unsettledRows
         );
 
@@ -1362,7 +1360,7 @@ class QueryServiceTest {
 
     private QueryService serviceLockingWith(QueryRowLocks locks, boolean consentAuthorizationOn) {
         return new QueryService(
-            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), consentAuthorizationOn),
+            operationsClient, hpds, selector, new ConsentAuthorizationService(psama, consentAuthorizationOn),
             sampleRules, locks, unsettledRows
         );
     }
@@ -1811,8 +1809,8 @@ class QueryServiceTest {
         assertThat(filters.get(0).path("values").get(0).asText()).isEqualTo("phs000001.c1");
     }
 
-    private static final Map<String, List<String>> BOTH_CONSENTS = Map.of(CONSENT_PATH, List.of("phs001.c1", "phs001.c2"));
-    private static final Map<String, List<String>> ONE_CONSENT = Map.of(CONSENT_PATH, List.of("phs001.c1"));
+    private static final List<String> BOTH_CONSENTS = List.of("phs001.c1", "phs001.c2");
+    private static final List<String> ONE_CONSENT = List.of("phs001.c1");
     private static final String NOT_THE_OWNER_MESSAGE = "Only the user who submitted this query can read it";
     private static final String NOT_READY_MESSAGE =
         "The result is not ready. Poll the status of the query and ask again once it reports AVAILABLE.";
@@ -1845,7 +1843,7 @@ class QueryServiceTest {
      * Stores a row as an owned submit of the query by Alice leaves it: under the derived id, with a body that carries that id and no
      * authorization filters, the row id as its result id, and a latest run.
      */
-    private StoredQuery rowOwnedByAlice(Query query, String status, Map<String, List<String>> consents) {
+    private StoredQuery rowOwnedByAlice(Query query, String status, List<String> consents) {
         UUID id = QueryIdentity.idFor(ALICE, query);
         QueryRequest stored = envelope(query.setPicsureId(id).setAuthorizationFilters(List.of()));
         stored.setResourceUUID(UUID.randomUUID());
@@ -1903,14 +1901,13 @@ class QueryServiceTest {
         });
     }
 
-    private void assertRerunUnder(UUID id, Map<String, List<String>> consents, String trigger) {
+    private void assertRerunUnder(UUID id, List<String> consents, String trigger) {
         verify(hpds, times(1)).query(any(HpdsTarget.class), any(), eq(id));
         verify(hpds, never()).query(any(HpdsTarget.class), any());
         Query sent = (Query) queriesSentToHpds.get(0);
         assertThat(sent.picsureId()).isEqualTo(id);
         assertThat(sent.select()).isEqualTo(cohort().select());
-        assertThat(sent.authorizationFilters())
-            .containsExactly(new AuthorizationFilter(CONSENT_PATH, Set.copyOf(consents.get(CONSENT_PATH))));
+        assertThat(sent.consentValues()).isEqualTo(Set.copyOf(consents));
         SaveQueryRequest saved = onlySave();
         assertThat(saved.picsureId()).isEqualTo(id);
         assertThat(saved.userUuid()).isEqualTo(ALICE);
@@ -2003,7 +2000,7 @@ class QueryServiceTest {
     @EnumSource(Read.class)
     void ownedReadByACallerWithNoConsentsIs403AndNothingIsRerunOrServed(Read read) {
         StoredQuery row = rowOwnedByAlice(cohort(), "AVAILABLE", BOTH_CONSENTS);
-        when(psama.fetch(TOKEN)).thenReturn(Map.of());
+        when(psama.fetch(TOKEN)).thenReturn(Set.of());
 
         assertThatThrownBy(() -> read.call(ownedService, "auth", row.picsureId(), TOKEN, user(ALICE)))
             .isInstanceOfSatisfying(PicsureException.class, refused -> {
@@ -2047,10 +2044,10 @@ class QueryServiceTest {
         verifyNothingWasRunOrWritten();
     }
 
-    private void assertConsentChangeOnStatusReruns(Map<String, List<String>> stored, Map<String, List<String>> current) throws Exception {
+    private void assertConsentChangeOnStatusReruns(List<String> stored, List<String> current) throws Exception {
         StoredQuery row = rowOwnedByAlice(cohort(), "AVAILABLE", stored);
         UUID id = row.picsureId();
-        callerHoldsConsents(current.get(CONSENT_PATH).toArray(String[]::new));
+        callerHoldsConsents(current.toArray(String[]::new));
         hpdsAcceptsOwnedSubmits();
 
         QueryStatus out = ownedService.queryStatus("auth", id, TOKEN, user(ALICE));
@@ -2100,11 +2097,11 @@ class QueryServiceTest {
     }
 
     private void assertConsentChangeAnswers409AndServesNothing(
-        Read read, Map<String, List<String>> stored, Map<String, List<String>> current
+        Read read, List<String> stored, List<String> current
     ) {
         StoredQuery row = rowOwnedByAlice(cohort(), "AVAILABLE", stored);
         UUID id = row.picsureId();
-        callerHoldsConsents(current.get(CONSENT_PATH).toArray(String[]::new));
+        callerHoldsConsents(current.toArray(String[]::new));
         hpdsHoldsTheJob(id, PicSureStatus.AVAILABLE);
         hpdsServesTheResult(id);
         hpdsAcceptsOwnedSubmits();
@@ -2118,7 +2115,7 @@ class QueryServiceTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("consentChanges")
     void consentChangeOnResultAnswers409AndDoesNotServeTheOldResult(
-        String name, Map<String, List<String>> stored, Map<String, List<String>> current
+        String name, List<String> stored, List<String> current
     ) {
         assertConsentChangeAnswers409AndServesNothing(Read.RESULT, stored, current);
     }
@@ -2126,7 +2123,7 @@ class QueryServiceTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("consentChanges")
     void consentChangeOnSignedUrlAnswers409AndDoesNotServeTheOldResult(
-        String name, Map<String, List<String>> stored, Map<String, List<String>> current
+        String name, List<String> stored, List<String> current
     ) {
         assertConsentChangeAnswers409AndServesNothing(Read.SIGNED_URL, stored, current);
     }
@@ -2604,7 +2601,7 @@ class QueryServiceTest {
     @ParameterizedTest
     @EnumSource(Read.class)
     void ownedReadWithConsentAuthorizationOffChecksTheJobInsideTheRowLockLooksUpNoConsentsAndRerunsNothing(Read read) {
-        StoredQuery row = rowOwnedByAlice(cohort(), "AVAILABLE", Map.of());
+        StoredQuery row = rowOwnedByAlice(cohort(), "AVAILABLE", List.of());
         UUID id = row.picsureId();
         List<Integer> rowsLockedWhenHpdsWasAskedForTheJob = new ArrayList<>();
         when(hpds.queryStatus(any(HpdsTarget.class), eq(id.toString()))).thenAnswer(ask -> {
@@ -2632,7 +2629,7 @@ class QueryServiceTest {
     @ParameterizedTest
     @EnumSource(Read.class)
     void ownedRowReadByAnotherUserWithConsentAuthorizationOffIs403(Read read) {
-        StoredQuery row = rowOwnedByAlice(cohort(), "AVAILABLE", Map.of());
+        StoredQuery row = rowOwnedByAlice(cohort(), "AVAILABLE", List.of());
 
         assertThatThrownBy(() -> read.call(consentOffService(), "auth", row.picsureId(), null, user(BOB)))
             .isInstanceOfSatisfying(PicsureException.class, refused -> {
@@ -2665,7 +2662,7 @@ class QueryServiceTest {
         Consumer<String> step = name -> (rowLocks.rowsInUse() == 1 ? stepsInsideTheLock : stepsOutsideTheLock).add(name);
         when(psama.fetch(TOKEN)).thenAnswer(lookup -> {
             step.accept("consent lookup");
-            return Map.of(CONSENT_PATH, Set.of("phs001.c1", "phs001.c2"));
+            return Set.of("phs001.c1", "phs001.c2");
         });
         when(hpds.queryStatus(any(HpdsTarget.class), any())).thenAnswer(ask -> {
             step.accept("hpds status");

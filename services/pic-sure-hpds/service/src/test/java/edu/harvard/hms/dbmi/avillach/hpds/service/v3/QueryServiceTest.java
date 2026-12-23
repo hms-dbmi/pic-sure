@@ -16,8 +16,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import java.io.IOException;
@@ -25,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -32,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @EnableAutoConfiguration
 @SpringBootTest(classes = HpdsApplication.class)
 @ActiveProfiles("integration-test")
+@AutoConfigureMockMvc
 class QueryServiceTest {
 
     @Autowired
@@ -45,7 +49,7 @@ class QueryServiceTest {
     @Test
     public void dataframeMulti() throws IOException, InterruptedException {
         Query query = new Query(
-            List.of("\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\"), List.of(),
+            List.of("\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\"), List.of(), Set.of(),
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\", null, 35.0, 45.0, null),
             List.of(new GenomicFilter("Gene_with_variant", List.of("LOC102723996", "LOC101928576"), null, null)), ResultType.DATAFRAME,
             null, null
@@ -73,6 +77,7 @@ class QueryServiceTest {
     public void runQuery_dataframeSelectInvalidConcept_doNotFail() throws IOException, InterruptedException {
         Query query = new Query(
             List.of("\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\", "\\open_access-1000Genomes\\data\\NOT_A_CONCEPT_PATH\\"), List.of(),
+            Set.of(),
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\", null, 35.0, 45.0, null),
             List.of(new GenomicFilter("Gene_with_variant", List.of("LOC102723996", "LOC101928576"), null, null)), ResultType.DATAFRAME,
             null, null
