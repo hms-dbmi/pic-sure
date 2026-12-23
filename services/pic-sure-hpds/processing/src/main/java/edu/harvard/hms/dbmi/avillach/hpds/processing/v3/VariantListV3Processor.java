@@ -227,14 +227,8 @@ public class VariantListV3Processor implements HpdsV3Processor {
 
             VariableVariantMasks masks = queryExecutor.getMasks(variantSpec, variantMaskBucketHolder).get();
 
-            // make strings of 000100 so we can just check 'char at'
-            // so heterozygous no calls we want, homozygous no calls we don't
-            VariantMask heteroMask = masks.heterozygousMask != null ? masks.heterozygousMask
-                : masks.heterozygousNoCallMask != null ? masks.heterozygousNoCallMask : null;
-            VariantMask homoMask = masks.homozygousMask != null ? masks.homozygousMask : null;
-
             // Patient count = (hetero mask | homo mask) & patient mask
-            VariantMask heteroOrHomoMask = orNullableMasks(heteroMask, homoMask);
+            VariantMask heteroOrHomoMask = orNullableMasks(heterozygousMaskForPatientCount(masks), masks.homozygousMask);
             int patientCount = heteroOrHomoMask == null ? 0 : (heteroOrHomoMask.intersection(patientMasks).bitCount());
 
             int bitCount = masks.heterozygousMask == null ? 0 : (masks.heterozygousMask.bitCount());
@@ -253,13 +247,7 @@ public class VariantListV3Processor implements HpdsV3Processor {
                 StringBuilder patientListBuilder = new StringBuilder();
 
                 for (Integer patientIndex : patientIndexMap.values()) {
-                    if (heteroMask != null && heteroMask.testBit(patientIndex)) {
-                        patientListBuilder.append("\t0/1");
-                    } else if (homoMask != null && homoMask.testBit(patientIndex)) {
-                        patientListBuilder.append("\t1/1");
-                    } else {
-                        patientListBuilder.append("\t0/0");
-                    }
+                    patientListBuilder.append("\t").append(genotypeOf(masks, patientIndex));
                 }
                 builder.append(patientListBuilder);
             }
@@ -269,6 +257,42 @@ public class VariantListV3Processor implements HpdsV3Processor {
 
 
         return builder.toString();
+    }
+
+    /**
+     * Returns the genotype to export for one patient. A variant that appears on more than one row of the source VCF can place a patient in
+     * several masks, so a called genotype takes precedence over a no-call.
+     *
+     * @param masks the masks of the variant
+     * @param patientIndex the position of the patient in the masks
+     * @return the genotype in VCF notation, 0/0 when the patient is in none of the masks
+     */
+    private static String genotypeOf(VariableVariantMasks masks, int patientIndex) {
+        if (contains(masks.heterozygousMask, patientIndex)) {
+            return "0/1";
+        }
+        if (contains(masks.homozygousMask, patientIndex)) {
+            return "1/1";
+        }
+        if (contains(masks.heterozygousNoCallMask, patientIndex)) {
+            return "./1";
+        }
+        if (contains(masks.homozygousNoCallMask, patientIndex)) {
+            return "./.";
+        }
+        return "0/0";
+    }
+
+    private static boolean contains(VariantMask mask, int patientIndex) {
+        return mask != null && mask.testBit(patientIndex);
+    }
+
+    /**
+     * Returns the mask that stands for heterozygous patients in the patient count column. Heterozygous no-calls are counted only when the
+     * variant has no called heterozygous patient. Homozygous no-calls are never counted.
+     */
+    private static VariantMask heterozygousMaskForPatientCount(VariableVariantMasks masks) {
+        return masks.heterozygousMask != null ? masks.heterozygousMask : masks.heterozygousNoCallMask;
     }
 
     private VariantMask orNullableMasks(VariantMask heteroMask, VariantMask homoMask) {
