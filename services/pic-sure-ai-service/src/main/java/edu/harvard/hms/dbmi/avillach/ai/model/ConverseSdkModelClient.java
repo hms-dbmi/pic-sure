@@ -20,14 +20,20 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.AssistantToolCallEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.ToolResultEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 
 /**
- * The default {@link ConverseModelClient}, and the only class in this service that imports a Bedrock- or Spring-AI-model-specific type
- * (enforced by {@code ArchitectureTest}). Delegates to whatever {@link ChatModel} bean the {@code spring-ai-starter-model-bedrock-converse}
+ * The default {@link ConverseModelClient}. Bedrock- and Spring-AI-model-specific types stay in this package (enforced by
+ * {@code ArchitectureTest}). Delegates to whatever {@link ChatModel} bean the {@code spring-ai-starter-model-bedrock-converse}
  * autoconfiguration provides -- real AWS Bedrock Converse over SigV4/IAM. Active unless {@code picsure.ai.model.provider=http}, in which
  * case {@link ConverseHttpModelClient} runs instead -- same wire shape, plain bearer-token HTTP, no AWS SDK.
  */
@@ -36,6 +42,10 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 class ConverseSdkModelClient implements ConverseModelClient {
 
     static final String UNKNOWN_TOOL = "unknown_tool";
+
+    private static final ObjectMapper STRICT = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private static final ObjectMapper CONTROL_CHARS_ALLOWED = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS).build();
 
     private final ChatModel chatModel;
 
@@ -52,10 +62,13 @@ class ConverseSdkModelClient implements ConverseModelClient {
         try {
             response = chatModel.call(new Prompt(messages, options));
         } catch (RuntimeException e) {
-            throw new ModelUnavailableException("Bedrock Converse call failed: " + e.getMessage(), e);
+            throw new ModelUnavailableException("Bedrock Converse call failed", e);
         }
 
-        Set<String> knownTools = tools.stream().map(ToolDefinition::name).collect(Collectors.toSet());
+        return toResult(response, tools.stream().map(ToolDefinition::name).collect(Collectors.toSet()));
+    }
+
+    private static ModelTurnResult toResult(org.springframework.ai.chat.model.ChatResponse response, Set<String> knownTools) {
         Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
 
         // Spring AI emits one Generation per Converse content block, with tool calls in their own Generation -- often not the first
@@ -65,8 +78,9 @@ class ConverseSdkModelClient implements ConverseModelClient {
         for (Generation generation : response.getResults()) {
             AssistantMessage output = generation.getOutput();
             if (output.hasToolCalls()) {
-                output.getToolCalls()
-                    .forEach(tc -> toolCalls.add(new RequestedToolCall(tc.id(), toolName(tc.name(), knownTools), tc.arguments())));
+                output.getToolCalls().forEach(
+                    tc -> toolCalls.add(new RequestedToolCall(tc.id(), toolName(tc.name(), knownTools), validJson(tc.arguments())))
+                );
             }
             if (output.getText() != null && !output.getText().isEmpty()) {
                 text.append(output.getText());
@@ -77,6 +91,29 @@ class ConverseSdkModelClient implements ConverseModelClient {
             toolCalls.isEmpty(), text.isEmpty() ? null : text.toString(), List.copyOf(toolCalls),
             tokenCount(usage == null ? null : usage.getPromptTokens()), tokenCount(usage == null ? null : usage.getCompletionTokens())
         );
+    }
+
+    /** Reads the reply to a request that offered no tools. */
+    static ModelTurnResult textOf(org.springframework.ai.chat.model.ChatResponse response) {
+        return toResult(response, Set.of());
+    }
+
+    /**
+     * Spring AI builds tool arguments from the AWS SDK {@code Document.toString()}, which leaves line breaks and tabs inside strings
+     * unescaped. That is invalid JSON: the tool refuses it, and replaying it in the next call throws. Arguments that are wrong in any other
+     * way are returned unchanged, for the tool loop to refuse.
+     */
+    private static String validJson(String arguments) {
+        try {
+            STRICT.readTree(arguments);
+            return arguments;
+        } catch (JsonProcessingException invalid) {
+            try {
+                return CONTROL_CHARS_ALLOWED.readTree(arguments).toString();
+            } catch (JsonProcessingException stillInvalid) {
+                return arguments;
+            }
+        }
     }
 
     /** Bedrock rejects a replayed tool name outside {@code [a-zA-Z0-9_-]+}, and gpt-oss leaks template tokens into names. */

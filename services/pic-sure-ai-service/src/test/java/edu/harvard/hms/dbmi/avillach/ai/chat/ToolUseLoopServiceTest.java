@@ -91,20 +91,22 @@ class ToolUseLoopServiceTest {
     private static final CallerContext OPEN_CALLER = new CallerContext("Bearer picsure_s_x", "req-1", null, "open");
 
     @Test
-    void anAuthorizedCallerGetsBothTheExactAndTheOpenCountTools() {
+    void anAuthorizedCallerGetsOnlyTheExactCountTools() {
         FakeModelClient model = FakeModelClient.returning(doneTurn("ok"));
 
         new ToolUseLoopService(model, FakeToolGateway.listingCountTools(), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, AUTHORIZED_CALLER);
 
         assertEquals(
             List.of(
-                "search_concepts", "count_participants", "cross_count", "authorized_count_participants", "authorized_cross_count",
-                "authorized_study_counts", "propose_query"
+                "search_concepts", "authorized_count_participants", "authorized_cross_count", "authorized_study_counts", "search_genes",
+                "propose_query"
             ), model.lastToolNames
         );
         assertFalse(model.lastSystemPrompt.contains("cannot count"), model.lastSystemPrompt);
         assertTrue(model.lastSystemPrompt.contains("exact counts"), model.lastSystemPrompt);
-        assertTrue(model.lastSystemPrompt.contains("say which kind it is"), model.lastSystemPrompt);
+        assertFalse(model.lastSystemPrompt.contains("The open count tools"), model.lastSystemPrompt);
+        assertTrue(model.lastSystemPrompt.contains("zero is a real result"), model.lastSystemPrompt);
+        assertTrue(model.lastSystemPrompt.contains("request access"), model.lastSystemPrompt);
         assertFalse(model.lastSystemPrompt.contains("{{"), "every placeholder is filled");
     }
 
@@ -139,11 +141,13 @@ class ToolUseLoopServiceTest {
                 .handle(request, AUTHORIZED_CALLER);
             assertTrue(authorized.lastToolNames.contains("authorized_cross_count"), "flag=" + flag);
             assertTrue(authorized.lastToolNames.contains("authorized_study_counts"), "flag=" + flag);
+            assertTrue(authorized.lastToolNames.contains("search_genes"), "flag=" + flag);
 
             FakeModelClient open = FakeModelClient.returning(doneTurn("ok"));
             new ToolUseLoopService(open, FakeToolGateway.listingCountTools(), PROPOSE_QUERY_TOOL, 8).handle(request, OPEN_CALLER);
             assertFalse(open.lastToolNames.contains("authorized_cross_count"), "flag=" + flag);
             assertFalse(open.lastToolNames.contains("authorized_study_counts"), "flag=" + flag);
+            assertFalse(open.lastToolNames.contains("search_genes"), "flag=" + flag);
         }
     }
 
@@ -163,7 +167,7 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void anAuthorizedCallersOpenCountCallReachesTheGateway() {
+    void anAuthorizedCallersOpenCountCallIsRefusedEvenIfTheModelMakesIt() {
         String searchResult = "{\"concepts\":[{\"conceptPath\":\"\\\\demo\\\\body\\\\bmi\\\\\"}]}";
         String count =
             "{\"query\":{\"phenotypicClause\":{\"phenotypicFilterType\":\"REQUIRED\",\"conceptPath\":\"\\\\demo\\\\body\\\\bmi\\\\\"}}}";
@@ -174,25 +178,25 @@ class ToolUseLoopServiceTest {
 
         new ToolUseLoopService(model, tools, PROPOSE_QUERY_TOOL, 8).handle(REQUEST, AUTHORIZED_CALLER);
 
-        assertEquals(List.of("search_concepts", "count_participants"), tools.calls.stream().map(c -> c.name).toList());
+        assertEquals(List.of("search_concepts"), tools.calls.stream().map(c -> c.name).toList());
     }
 
     @Test
     void aPathOnlyACrossCountReturnedIsStillUnseen() {
-        // An open CROSS_COUNT is keyed by internal consent paths the open channel put in; they must not pass the path guard.
+        // A CROSS_COUNT can be keyed by internal consent paths; they must not pass the path guard.
         String consentPath = "\\\\_studies_consents\\\\phs000001\\\\";
         String crossCountResult = "{\"cells\":[{\"conceptPath\":\"" + consentPath + "\",\"count\":40}]}";
         String proposal =
             "{\"query\":{\"phenotypicClause\":{\"phenotypicFilterType\":\"REQUIRED\",\"conceptPath\":\"" + consentPath + "\"}}}";
         FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
+            toolCallTurn("authorized_cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
             toolCallTurn("authorized_count_participants", proposal), doneTurn("Done")
         );
         FakeToolGateway tools = FakeToolGateway.returning(crossCountResult);
 
         new ToolUseLoopService(model, tools, PROPOSE_QUERY_TOOL, 8).handle(REQUEST, AUTHORIZED_CALLER);
 
-        assertEquals(List.of("cross_count"), tools.calls.stream().map(c -> c.name).toList());
+        assertEquals(List.of("authorized_cross_count"), tools.calls.stream().map(c -> c.name).toList());
     }
 
     @Test
@@ -200,7 +204,7 @@ class ToolUseLoopServiceTest {
         String consentPath = "\\\\_studies_consents\\\\phs000001\\\\";
         String crossCountResult = "{\"cells\":[{\"conceptPath\":\"" + consentPath + "\",\"count\":40}]}";
         FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
+            toolCallTurn("authorized_cross_count", "{\"resultType\":\"CROSS_COUNT\",\"query\":{}}"),
             doneTurn("About 40 participants are in `\\_studies_consents\\phs000001\\`.")
         );
 
@@ -1010,7 +1014,7 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void aModelThatKeepsCallingToolsAfterTheCapNoticeGetsTheFallback() {
+    void aModelThatKeepsCallingToolsAfterTheCapNoticeOffersToContinue() {
         FakeModelClient model = FakeModelClient.returning(toolCallTurn("search_concepts", "{}"));
         FakeToolGateway tools = new FakeToolGateway();
 
@@ -1018,7 +1022,8 @@ class ToolUseLoopServiceTest {
 
         assertEquals(4, model.callCount, "the cap bounds model calls, not just tool calls: the cap plus one last call to answer");
         assertEquals(2, tools.calls.size(), "only two rounds are dispatched before the third call hits the cap");
-        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
+        assertEquals(Boolean.TRUE, response.unfinished());
     }
 
     @Test
@@ -1141,12 +1146,12 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void aModelThatEndsItsTurnWithNoTextGetsTheFallbackNotANullReply() {
+    void aModelThatEndsItsTurnWithNoTextAfterALookupOffersToContinue() {
         FakeModelClient model = FakeModelClient.returning(toolCallTurn("search_concepts", "{}"), doneTurn(null));
 
         ChatResponse response = new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
 
-        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
     }
 
     @Test
@@ -1161,12 +1166,12 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void aModelThatKeepsEndingEmptyIsRetriedTwiceThenGetsTheFallback() {
+    void aModelThatKeepsEndingEmptyIsRetriedTwiceThenOffersToContinue() {
         FakeModelClient model = FakeModelClient.returning(toolCallTurn("search_concepts", "{}"), doneTurn(null));
 
         ChatResponse response = new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
 
-        assertEquals(ToolUseLoopService.FALLBACK_TEXT, response.response());
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
         assertEquals(4, model.callCount, "the tool-call turn, the empty turn, and two retries");
     }
 
@@ -1614,19 +1619,6 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void anAuthorizedCallersOpenCountedQueryIsProposedForReviewLikeAnyCount() {
-        FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("count_participants", "{\"query\":" + AGE_QUERY + "}"),
-            doneTurn("About 3,102 participants. I included the age variable in the query.")
-        );
-
-        ChatResponse response = new ToolUseLoopService(model, FakeToolGateway.returning(DICTIONARY_RESULT), PROPOSE_QUERY_TOOL, 8)
-            .handle(REQUEST, AUTHORIZED_CALLER);
-
-        assertEquals(AGE_PATH, response.query().path("phenotypicClause").path("conceptPath").asText());
-    }
-
-    @Test
     void aCountedQueryIsNotProposedWhenTheReplyOnlyOffersToChangeTheQuery() {
         FakeModelClient model = FakeModelClient.returning(
             toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("count_participants", "{\"query\":" + AGE_QUERY + "}"),
@@ -1891,12 +1883,32 @@ class ToolUseLoopServiceTest {
     @Test
     void aTurnThatEndsInTheFallbackReplyIsNotKeptInTheConversation() {
         ConversationStore store = ToolUseLoopService.newConversationStore();
-        ChatResponse first = new ToolUseLoopService(
-            FakeModelClient.returning(toolCallTurn("search_concepts", "{}")), new FakeToolGateway(), PROPOSE_QUERY_TOOL, 3, store
-        ).handle(REQUEST, CALLER);
+        ChatResponse first =
+            new ToolUseLoopService(FakeModelClient.returning(doneTurn(null)), new FakeToolGateway(), PROPOSE_QUERY_TOOL, 3, store)
+                .handle(REQUEST, CALLER);
         assertEquals(ToolUseLoopService.FALLBACK_TEXT, first.response());
 
         assertTrue(store.turns(CONVERSATION).isEmpty());
+    }
+
+    @Test
+    void continuingACutOffTurnShowsTheModelWhatItHadFound() {
+        ConversationStore store = ToolUseLoopService.newConversationStore();
+        String search = "{\"search\":\"age\"}";
+        ChatResponse cutOff = new ToolUseLoopService(
+            FakeModelClient.returning(toolCallTurn("search_concepts", search)), FakeToolGateway.returning(DICTIONARY_RESULT),
+            PROPOSE_QUERY_TOOL, 2, store
+        ).handle(REQUEST, CALLER);
+        FakeModelClient model = FakeModelClient.returning(doneTurn("Here it is"));
+
+        new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8, store).handle(SECOND_REQUEST, CALLER);
+
+        assertEquals(ToolUseLoopService.CONTINUE_TEXT, cutOff.response());
+        List<ConversationEntry> history = model.historySeenOnCall(1);
+        assertEquals("hi", ((ConversationEntry.UserEntry) history.get(0)).text());
+        ConversationEntry.AssistantToolCallEntry calls = (ConversationEntry.AssistantToolCallEntry) history.get(1);
+        assertEquals(search, calls.toolCalls().getFirst().argumentsJson());
+        assertTrue(history.get(2).toString().contains(DICTIONARY_RESULT), history.get(2).toString());
     }
 
     @Test
@@ -1960,6 +1972,7 @@ class ToolUseLoopServiceTest {
         assertEquals("hi", turns.get(0).message());
         assertEquals(corrected, turns.get(0).reply());
         assertEquals(List.of("search_concepts"), turns.get(0).toolResults().stream().map(ConversationTurn.ToolOutput::toolName).toList());
+        assertEquals("call-search_concepts", turns.get(0).toolResults().get(0).callId());
     }
 
     @Test
@@ -2273,12 +2286,12 @@ class ToolUseLoopServiceTest {
 
         private List<ToolDefinition> listed = List.of();
 
-        /** A gateway that lists a search tool and both open-only count tools, as the real MCP endpoint does. */
+        /** A gateway that lists a search tool and the open and the authorized count tools, as the real MCP endpoint does. */
         static FakeToolGateway listingCountTools() {
             FakeToolGateway gateway = new FakeToolGateway();
             gateway.listed = List.of(
                 "search_concepts", "count_participants", "cross_count", "authorized_count_participants", "authorized_cross_count",
-                "authorized_study_counts"
+                "authorized_study_counts", "search_genes"
             ).stream().map(name -> new ToolDefinition(name, name, "{}")).toList();
             return gateway;
         }

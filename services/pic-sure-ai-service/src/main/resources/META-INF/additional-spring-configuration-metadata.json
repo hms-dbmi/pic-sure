@@ -7,6 +7,12 @@
       "defaultValue": false
     },
     {
+      "name": "picsure.ai.debug-logging",
+      "type": "java.lang.Boolean",
+      "description": "Whether debug lines may be logged. They can hold patient data, so this is for local use only. Off drops every DEBUG and TRACE line, libraries included, whatever the log levels say. On logs this service's own debug lines and warns at start. Maps from the AI_DEBUG_LOGGING environment variable.",
+      "defaultValue": false
+    },
+    {
       "name": "picsure.ai.max-tool-iterations",
       "type": "java.lang.Integer",
       "description": "Hard cap on tool-call round-trips per chat turn. Hitting it returns the best answer so far, prose only, never an error. Maps from the AI_MAX_TOOL_ITERATIONS environment variable.",
@@ -17,6 +23,30 @@
       "type": "java.lang.Integer",
       "description": "Most filters (subqueries count too) a query may hold and still be read or proposed by the model. Over it, the researcher's query is withheld from the model and the model's own proposals are refused. The researcher has no such limit in the UI; this only bounds what is resent to the model on every call. Must be at least 1. Maps from the AI_MAX_FILTERS environment variable.",
       "defaultValue": 100
+    },
+    {
+      "name": "picsure.ai.workbench.max-runs-per-turn",
+      "type": "java.lang.Integer",
+      "description": "Most run_code calls in one chat turn on the workbench endpoint. The next gets a tool error and the turn finishes. Maps from the AI_WORKBENCH_MAX_RUNS_PER_TURN environment variable.",
+      "defaultValue": 5
+    },
+    {
+      "name": "picsure.ai.workbench.cell-timeout",
+      "type": "java.time.Duration",
+      "description": "The longest one run_code cell may run. Passed to the workbench, which enforces it and reports a timeout to the model. Maps from the AI_WORKBENCH_CELL_TIMEOUT environment variable.",
+      "defaultValue": "30s"
+    },
+    {
+      "name": "picsure.ai.workbench.replay.max-cells",
+      "type": "java.lang.Integer",
+      "description": "Most cells one save_notebook or rerun_all replay runs; more is refused before the sandbox is asked. Must be at least 1. Maps from the AI_WORKBENCH_REPLAY_MAX_CELLS environment variable.",
+      "defaultValue": 50
+    },
+    {
+      "name": "picsure.ai.workbench.max-cell-logs",
+      "type": "java.lang.Long",
+      "description": "Most conversations whose list of cells is kept in memory; past it, one is dropped to make room.",
+      "defaultValue": 10000
     },
     {
       "name": "picsure.ai.model.http.base-url",
@@ -119,6 +149,78 @@
       "type": "java.lang.Integer",
       "description": "Most callers with stored conversations or turn results. A new caller past this displaces the caller idle longest.",
       "defaultValue": 10000
+    },
+    {
+      "name": "picsure.ai.workbench.load.max-loads-per-turn",
+      "type": "java.lang.Integer",
+      "description": "Most load_cohort and load_variants calls in one chat turn, together, failed ones included. Maps from AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN.",
+      "defaultValue": 2
+    },
+    {
+      "name": "picsure.ai.workbench.load.max-rows",
+      "type": "java.lang.Long",
+      "description": "Most data rows one cohort may hold; a load past it stops and loads nothing. Maps from AI_WORKBENCH_LOAD_MAX_ROWS.",
+      "defaultValue": 1000000
+    },
+    {
+      "name": "picsure.ai.workbench.load.max-bytes",
+      "type": "java.lang.Long",
+      "description": "Most bytes one cohort CSV may hold; refused up front when the query service reports a larger result, else when the stream passes it. Maps from AI_WORKBENCH_LOAD_MAX_BYTES.",
+      "defaultValue": 67108864
+    },
+    {
+      "name": "picsure.ai.workbench.load.submit-timeout",
+      "type": "java.time.Duration",
+      "description": "Longest the load_cohort submit call may wait for an answer. Maps from AI_WORKBENCH_LOAD_SUBMIT_TIMEOUT.",
+      "defaultValue": "20s"
+    },
+    {
+      "name": "picsure.ai.workbench.load.poll-timeout",
+      "type": "java.time.Duration",
+      "description": "Longest to wait for the query to become AVAILABLE, over all status calls; a call never outlasts what is left. Maps from AI_WORKBENCH_LOAD_POLL_TIMEOUT.",
+      "defaultValue": "120s"
+    },
+    {
+      "name": "picsure.ai.workbench.load.poll-interval",
+      "type": "java.time.Duration",
+      "description": "Wait before the first status poll after a not-ready answer; 10ms to 10s (startup fails outside that), doubles up to 10s. Maps from AI_WORKBENCH_LOAD_POLL_INTERVAL.",
+      "defaultValue": "2s"
+    },
+    {
+      "name": "picsure.ai.workbench.load.fetch-timeout",
+      "type": "java.time.Duration",
+      "description": "Longest the result call may wait without receiving data. Maps from AI_WORKBENCH_LOAD_FETCH_TIMEOUT.",
+      "defaultValue": "60s"
+    },
+    {
+      "name": "picsure.ai.workbench.load.max-variants",
+      "type": "java.lang.Long",
+      "description": "Most variants one load_variants call may ask for, counted before anything is fetched. Maps from AI_WORKBENCH_LOAD_MAX_VARIANTS.",
+      "defaultValue": 10000
+    },
+    {
+      "name": "picsure.ai.workbench.load.variants-timeout",
+      "type": "java.time.Duration",
+      "description": "Longest load_variants waits for the variants without receiving data. Maps from AI_WORKBENCH_LOAD_VARIANTS_TIMEOUT.",
+      "defaultValue": "180s"
+    },
+    {
+      "name": "picsure.ai.workbench.gate.include-images",
+      "type": "java.lang.Boolean",
+      "description": "Whether the model may ask what a chart or a page of an attached paper shows. Each picture goes to the model in a request of its own, so switch it on only with a model that takes images. Off, no picture leaves the service. Maps from the AI_WORKBENCH_GATE_INCLUDE_IMAGES environment variable.",
+      "defaultValue": false
+    },
+    {
+      "name": "picsure.ai.workbench.gate.max-image-bytes",
+      "type": "java.lang.Integer",
+      "description": "The largest PNG, in bytes, that the model may ask about. A larger chart is withheld, and a larger page of a paper is drawn smaller. Maps from the AI_WORKBENCH_GATE_MAX_IMAGE_BYTES environment variable.",
+      "defaultValue": 2000000
+    },
+    {
+      "name": "picsure.ai.workbench.paper.max-tool-iterations",
+      "type": "java.lang.Integer",
+      "description": "Hard cap on tool-call round-trips for a message sent with a paper; never less than picsure.ai.max-tool-iterations. Maps from the AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS environment variable.",
+      "defaultValue": 20
     }
   ]
 }

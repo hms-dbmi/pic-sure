@@ -21,6 +21,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import edu.harvard.hms.dbmi.avillach.ai.error.ErrorSummary;
+
 /**
  * Keeps conversations in this instance's memory: lost on restart, and not shared between instances. A conversation is dropped once idle for
  * {@code idle-timeout}, which also bounds how stale a replayed lookup can be if the caller's access changes mid-conversation. Past
@@ -54,6 +56,9 @@ class InMemoryConversationStore implements ConversationStore {
     private final List<Consumer<String>> ownerDropped = new CopyOnWriteArrayList<>();
     /** Owners who lost their last conversation during the current call, told to the listeners once it is done. Guarded by {@code this}. */
     private final Set<String> droppedOwners = new LinkedHashSet<>();
+    private final List<Consumer<Key>> conversationDropped = new CopyOnWriteArrayList<>();
+    /** Conversations dropped during the current call, told to the listeners once it is done. Guarded by {@code this}. */
+    private final Set<Key> droppedConversations = new LinkedHashSet<>();
     private final long idleNanos;
     private final int maxTurns;
     private final long maxTotalChars;
@@ -96,7 +101,7 @@ class InMemoryConversationStore implements ConversationStore {
     @Override
     public synchronized List<ConversationTurn> turns(Key key) {
         dropIdle();
-        tellOwnersDropped();
+        tellDropped();
         Entry entry = conversations.get(key);
         if (entry == null) {
             return List.of();
@@ -109,14 +114,20 @@ class InMemoryConversationStore implements ConversationStore {
     @Override
     public synchronized void append(Key key, ConversationTurn turn) {
         appendTurn(key, turn);
-        tellOwnersDropped();
+        tellDropped();
     }
 
-    private void appendTurn(Key key, ConversationTurn turn) {
-        if (maxTurns <= 0) {
-            return;
-        }
+    @Override
+    public synchronized void open(Key key) {
         dropIdle();
+        Entry entry = entryFor(key);
+        entry.lastUsed = ticker.read();
+        ownersByRecency.put(key.owner(), Boolean.TRUE);
+        tellDropped();
+    }
+
+    /** The conversation's entry, made (and room made for it) when there is none. */
+    private Entry entryFor(Key key) {
         Entry entry = conversations.get(key);
         if (entry == null) {
             makeRoomFor(key.owner());
@@ -124,8 +135,17 @@ class InMemoryConversationStore implements ConversationStore {
             entry.turns = List.of();
             conversations.put(key, entry);
             conversationsByOwner.merge(key.owner(), 1, Integer::sum);
-            evicted.remove(key);
         }
+        return entry;
+    }
+
+    private void appendTurn(Key key, ConversationTurn turn) {
+        if (maxTurns <= 0) {
+            return;
+        }
+        dropIdle();
+        Entry entry = entryFor(key);
+        evicted.remove(key);
         List<ConversationTurn> all = new ArrayList<>(entry.turns);
         all.add(turn);
         entry.turns = List.copyOf(all.subList(Math.max(0, all.size() - maxTurns), all.size()));
@@ -148,6 +168,11 @@ class InMemoryConversationStore implements ConversationStore {
     @Override
     public void onOwnerDropped(Consumer<String> listener) {
         ownerDropped.add(listener);
+    }
+
+    @Override
+    public void onConversationDropped(Consumer<Key> listener) {
+        conversationDropped.add(listener);
     }
 
     @Override
@@ -202,6 +227,7 @@ class InMemoryConversationStore implements ConversationStore {
     }
 
     private void uncount(Key key, Entry entry) {
+        droppedConversations.add(key);
         totalChars -= entry.weight;
         conversationsByOwner.computeIfPresent(key.owner(), (owner, count) -> count > 1 ? count - 1 : null);
         if (!conversationsByOwner.containsKey(key.owner())) {
@@ -211,21 +237,27 @@ class InMemoryConversationStore implements ConversationStore {
     }
 
     /**
-     * Tells the listeners about owners who lost their last conversation during the call, once it is done. An owner whose limit-evicted
-     * conversation is replaced by a new one is not reported. A failing listener is logged and does not stop the rest.
+     * Tells the listeners about the conversations dropped during the call, and the owners who lost their last one, once it is done. An
+     * owner whose limit-evicted conversation is replaced by a new one is not reported. A failing listener is logged and does not stop the
+     * rest.
      */
-    private void tellOwnersDropped() {
-        if (droppedOwners.isEmpty()) {
+    private void tellDropped() {
+        tell(droppedConversations, conversationDropped);
+        tell(droppedOwners, ownerDropped);
+    }
+
+    private static <T> void tell(Set<T> dropped, List<Consumer<T>> listeners) {
+        if (dropped.isEmpty()) {
             return;
         }
-        List<String> owners = List.copyOf(droppedOwners);
-        droppedOwners.clear();
-        for (String owner : owners) {
-            for (Consumer<String> listener : ownerDropped) {
+        List<T> items = List.copyOf(dropped);
+        dropped.clear();
+        for (T item : items) {
+            for (Consumer<T> listener : listeners) {
                 try {
-                    listener.accept(owner);
+                    listener.accept(item);
                 } catch (RuntimeException e) {
-                    log.warn("Owner-dropped listener failed", e);
+                    log.warn("Conversation-dropped listener failed: {}", ErrorSummary.of(e));
                 }
             }
         }

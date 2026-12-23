@@ -15,10 +15,14 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.AssistantToolCallEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.ToolResultEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
+import software.amazon.awssdk.core.document.Document;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -76,6 +80,21 @@ class ConverseSdkModelClientTest {
     }
 
     @Test
+    void multiLineToolArgumentsAreReturnedAsValidJson() throws JsonProcessingException {
+        String code = "import pandas as pd\n\tprint(\"a\\\\b\")\r\n";
+        // Spring AI takes the arguments from the SDK Document's toString(), which leaves line breaks and tabs unescaped.
+        String fromSdk = Document.mapBuilder().putString("code", code).build().toString();
+        AssistantMessage message = AssistantMessage.builder().content("")
+            .toolCalls(List.of(new AssistantMessage.ToolCall("c1", "function", "run_code", fromSdk))).build();
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(message))));
+
+        ModelTurnResult result = client.send("sys", List.of(new UserEntry("hi")), List.of());
+
+        String arguments = result.toolCalls().get(0).argumentsJson();
+        assertThat(new ObjectMapper().readTree(arguments).path("code").textValue()).isEqualTo(code);
+    }
+
+    @Test
     void sendsSystemUserAssistantAndBatchedToolResultMessagesWithToolsAdvertised() {
         when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("ok")))));
         List<ConversationEntry> history = List.of(
@@ -104,6 +123,6 @@ class ConverseSdkModelClientTest {
         when(chatModel.call(any(Prompt.class))).thenThrow(new IllegalStateException("boom"));
 
         assertThatThrownBy(() -> client.send("sys", List.of(new UserEntry("hi")), List.of()))
-            .isInstanceOf(ModelUnavailableException.class).hasMessageContaining("boom");
+            .isInstanceOf(ModelUnavailableException.class).hasMessage("Bedrock Converse call failed").hasRootCauseMessage("boom");
     }
 }

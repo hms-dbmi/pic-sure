@@ -15,6 +15,10 @@ final class TurnStats {
     int inputTokens;
     int outputTokens;
     int toolErrors;
+    /** Whether a run_code call reached the workbench this turn, so the owner's kernel may hold changes a retry must not build on. */
+    boolean codeRan;
+    /** The cell log as it was when a workbench turn began, to restore if the turn fails; null outside the workbench. */
+    CellLog.Checkpoint cellLogCheckpoint;
     /** Each tool call in order as {@code name(N chars)}, which makes an oversized result easy to spot. */
     final List<String> toolsCalled = new ArrayList<>();
     /** Each time the loop stepped in for model misbehavior (e.g. {@code emptyReplyRetry}, {@code pathRepair}): a model-quality signal. */

@@ -24,12 +24,105 @@ picsure:
     # Off (the default) registers no chat endpoint, so /ai/chat answers 404 even though the service is up. For an environment that must not offer the
     # assistant but still runs this container; the UI has its own switches (ENABLE_ASSISTED_SEARCH, ENABLE_ASSISTED_SEARCH_DISCOVER).
     enabled: ${AI_ENABLED:false}
+    # Off (the default) drops every DEBUG and TRACE line, whatever the log levels say. On, the log may hold patient data: local use only.
+    debug-logging: ${AI_DEBUG_LOGGING:false}
     # Hard cap on tool-call round-trips per turn. Hitting it
     # returns the best answer so far, prose only -- never an error.
     max-tool-iterations: ${AI_MAX_TOOL_ITERATIONS:8}
     # Most filters (subqueries count too) a query may hold and still be read or proposed by the
     # model. The UI has no such limit; this only bounds what is resent to the model on every call.
     max-filters: ${AI_MAX_FILTERS:100}
+    workbench:
+      # Off (the default) registers no workbench endpoint or code-execution tools, so /ai/workbench/chat answers 404. Needs AI_ENABLED too.
+      enabled: ${AI_WORKBENCH_ENABLED:false}
+      # Most run_code calls in one turn; the next gets a tool error and the turn finishes.
+      max-runs-per-turn: ${AI_WORKBENCH_MAX_RUNS_PER_TURN:5}
+      # The longest one cell may run. Passed to the workbench, which enforces it and reports a timeout to the model.
+      cell-timeout: ${AI_WORKBENCH_CELL_TIMEOUT:30s}
+      # save_notebook and rerun_all run the kept cells again from a clean start, to check the download reproduces.
+      replay:
+        # Most cells one replay runs; more is refused before the sandbox is asked. A replay counts as one run toward max-runs-per-turn.
+        max-cells: ${AI_WORKBENCH_REPLAY_MAX_CELLS:50}
+      # load_cohort: rows reach the session through the gateway's /hpds/auth/query (submit, poll, fetch) as the researcher. The query service
+      # reads a whole result into memory, so keep the caps below what its heap handles. Placeholder defaults until spike-bdc-readiness sets them; max-bytes is sized so pandas can read a full file within the sandbox memory limit (AI_WORKBENCH_MEMORY, 1g).
+      load:
+        # Most load_cohort and load_variants calls in one turn, together, failed ones included.
+        max-loads-per-turn: ${AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN:2}
+        # Most data rows (without the header) and bytes one cohort may hold; a load past either stops and loads nothing.
+        max-rows: ${AI_WORKBENCH_LOAD_MAX_ROWS:1000000}
+        max-bytes: ${AI_WORKBENCH_LOAD_MAX_BYTES:67108864}
+        # Per step: the submit waits at most submit-timeout; the whole wait for AVAILABLE is poll-timeout (a status call never outlasts what is left of it), polling every
+        # poll-interval (10ms to 10s, else startup fails) at first and doubling up to 10s; the result call waits at most fetch-timeout without receiving data.
+        submit-timeout: ${AI_WORKBENCH_LOAD_SUBMIT_TIMEOUT:20s}
+        poll-timeout: ${AI_WORKBENCH_LOAD_POLL_TIMEOUT:120s}
+        poll-interval: ${AI_WORKBENCH_LOAD_POLL_INTERVAL:2s}
+        fetch-timeout: ${AI_WORKBENCH_LOAD_FETCH_TIMEOUT:60s}
+        # Most variants one load_variants call may ask for. HPDS and the query service each hold the whole answer in memory, about 4 bytes per
+        # variant per patient, so this must sit below what their heaps handle.
+        max-variants: ${AI_WORKBENCH_LOAD_MAX_VARIANTS:10000}
+        # Longest load_variants waits for the variants. The query service gives up on HPDS after 300s, and the browser stops waiting at about 5 minutes.
+        variants-timeout: ${AI_WORKBENCH_LOAD_VARIANTS_TIMEOUT:180s}
+      # The container runtime that starts sandboxes: docker or podman (the same CLI arguments). Its API socket must be reachable by this service.
+      runtime: ${AI_WORKBENCH_RUNTIME:docker}
+      # Required when the workbench is on. The pinned sandbox image, by image ID (sha256:...): a tarball loaded with `docker load` has no registry digest.
+      sandbox-image: ${AI_WORKBENCH_SANDBOX_IMAGE:}
+      # uid:gid the sandbox runs as (the image's `sandbox` user). The scratch helpers run as it too.
+      sandbox-user: ${AI_WORKBENCH_SANDBOX_USER:10001:10001}
+      # How long a session or a kernel may go unused before it is closed. 0s means the conversation idle timeout; a smaller value is raised to it.
+      idle-timeout: ${AI_WORKBENCH_IDLE_TIMEOUT:0s}
+      # How long a started sandbox has to say it is ready, and a restarted kernel to say so again.
+      ready-timeout: ${AI_WORKBENCH_READY_TIMEOUT:10s}
+      restart-timeout: ${AI_WORKBENCH_RESTART_TIMEOUT:60s}
+      # After a cell's timeout the kernel is interrupted; this much later it is shut down; this much later again the whole sandbox is killed.
+      kill-grace: ${AI_WORKBENCH_KILL_GRACE:5s}
+      # How often idle sessions are looked for, and whether leftovers from a crash are swept at start-up.
+      reap-interval: ${AI_WORKBENCH_REAP_INTERVAL:30s}
+      sweep-on-start: ${AI_WORKBENCH_SWEEP_ON_START:true}
+      # Sandbox limits. Memory is also the swap limit.
+      pids-limit: ${AI_WORKBENCH_PIDS_LIMIT:256}
+      memory: ${AI_WORKBENCH_MEMORY:1g}
+      cpus: ${AI_WORKBENCH_CPUS:1.0}
+      # Blank uses the runtime's default seccomp profile.
+      seccomp-profile: ${AI_WORKBENCH_SECCOMP_PROFILE:}
+      # The longest line the sandbox may send, and the most output kept per cell. A longer line ends the session, so the line limit must
+      # cover the largest figure as base64 (view.max-image-bytes times 4/3, plus 64 KiB); startup fails if it does not.
+      max-line-bytes: ${AI_WORKBENCH_MAX_LINE_BYTES:8388608}
+      max-output-bytes: ${AI_WORKBENCH_MAX_OUTPUT_BYTES:16777216}
+      # Full views kept in memory per owner for the browser (ui-view-delivery); the oldest go first past either limit.
+      views-per-owner: ${AI_WORKBENCH_VIEWS_PER_OWNER:50}
+      # What the browser may be shown of a view (ui-view-delivery). Placeholder limits for spike-bdc-readiness to set.
+      view:
+        max-image-bytes: ${AI_WORKBENCH_VIEW_MAX_IMAGE_BYTES:5242880}
+        max-table-rows: ${AI_WORKBENCH_VIEW_MAX_TABLE_ROWS:10000}
+        max-text-chars: ${AI_WORKBENCH_VIEW_MAX_TEXT_CHARS:1000000}
+        max-image-pixels: ${AI_WORKBENCH_VIEW_MAX_IMAGE_PIXELS:25000000}
+        # Counted in characters of the views' text, not bytes of heap: a rough size, so leave room under the container's memory.
+        bytes-per-owner: ${AI_WORKBENCH_VIEW_BYTES_PER_OWNER:134217728}
+      # A paper the researcher attaches (paper-intake). One over a limit is refused, never cut.
+      paper:
+        # The gateway refuses request bodies over 10 MB, so a higher limit here also needs a change there.
+        max-bytes: ${AI_WORKBENCH_PAPER_MAX_BYTES:10485760}
+        max-pages: ${AI_WORKBENCH_PAPER_MAX_PAGES:50}
+        # All of the text goes to the model on every call, so this bounds the cost: 100,000 characters is about 25,000 tokens.
+        max-text-chars: ${AI_WORKBENCH_PAPER_MAX_TEXT_CHARS:100000}
+        # Less text than this means a scan.
+        min-text-chars: ${AI_WORKBENCH_PAPER_MIN_TEXT_CHARS:500}
+        # Whole seconds, at least 1s.
+        parse-timeout: ${AI_WORKBENCH_PAPER_PARSE_TIMEOUT:30s}
+        # max-tool-iterations for a message sent with a paper; never less than that. Finding a paper's variables took all 8 of the ordinary rounds.
+        # Each round sends the whole paper again, and the browser waits about 5 minutes, so raise it with care.
+        max-tool-iterations: ${AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS:20}
+      # What the model may see of a run (gate-model-view).
+      gate:
+        table-row-limit: ${AI_WORKBENCH_GATE_TABLE_ROW_LIMIT:25}
+        table-edge-rows: ${AI_WORKBENCH_GATE_TABLE_EDGE_ROWS:5}
+        max-columns: ${AI_WORKBENCH_GATE_MAX_COLUMNS:100}
+        max-cell-chars: ${AI_WORKBENCH_GATE_MAX_CELL_CHARS:100}
+        max-output-chars: ${AI_WORKBENCH_GATE_MAX_OUTPUT_CHARS:8000}
+        max-error-chars: ${AI_WORKBENCH_GATE_MAX_ERROR_CHARS:4000}
+        max-results: ${AI_WORKBENCH_GATE_MAX_RESULTS:10}
+        max-image-bytes: ${AI_WORKBENCH_GATE_MAX_IMAGE_BYTES:2000000}
+        include-images: ${AI_WORKBENCH_GATE_INCLUDE_IMAGES:false}
     model:
       # aws-sdk (default): ConverseSdkModelClient, real AWS Bedrock Converse over SigV4/IAM.
       # http: ConverseHttpModelClient, the same Converse wire shape over a plain bearer token to a

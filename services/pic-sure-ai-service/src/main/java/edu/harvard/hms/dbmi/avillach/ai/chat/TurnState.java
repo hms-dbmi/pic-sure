@@ -2,11 +2,15 @@ package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
+
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 
 /** What one chat turn has learned and accepted so far. A later proposal replaces an earlier one only for the parts it sends. */
 final class TurnState {
@@ -30,6 +34,22 @@ final class TurnState {
         if (ToolUseLoopService.teachesPaths(tool)) {
             conceptPaths.learnFrom(content);
         }
+        if (ToolUseLoopService.SEARCH_GENES.equals(tool)) {
+            for (JsonNode match : ToolUseLoopService.readJson(content).path("genes")) {
+                if (match.path("gene").isTextual()) {
+                    knownGenes.add(match.path("gene").textValue());
+                }
+                match.path("similar").forEach(gene -> knownGenes.add(gene.asText()));
+            }
+        }
+    }
+
+    /** Every gene a search_genes result has named, as the data spells it; only these may be loaded. */
+    private final Set<String> knownGenes = new LinkedHashSet<>();
+
+    /** @return the gene as the data spells it, or empty when no search_genes result has named it */
+    Optional<String> knownGene(String name) {
+        return knownGenes.contains(name) ? Optional.of(name) : knownGenes.stream().filter(name::equalsIgnoreCase).findFirst();
     }
 
     /** Facets seen in the request or in a list_facets result; only these may be used or proposed. */
@@ -67,8 +87,40 @@ final class TurnState {
     boolean pathRepairAsked;
     /** Whether the model was already asked to fix a reply claiming the selected variables changed; asked at most once. */
     boolean selectionRepairAsked;
+    /** Whether this turn called a tool that runs code or loads data, so a reply that says it ran something has a call behind it. */
+    boolean asksAboutEarlierCode;
+    boolean analysisStepCalled;
+    boolean codeClaimRepairAsked;
     /** Every successful dictionary lookup this turn, kept with the conversation so later turns can rebuild what it showed. */
     final List<ConversationTurn.ToolOutput> toolOutputs = new ArrayList<>();
+    /** Who owns the conversation, and so the workbench session ({@link CallerContext#owner()} of the original caller). */
+    String owner;
+    /** The paper the message was sent with, or null. */
+    Paper paper;
+    /** The conversation this turn belongs to, which has its own kernel in the owner's workbench session. */
+    String conversationId;
+    /** Whether this turn is on the workbench endpoint, so run_code and describe_data are offered. */
+    boolean workbenchOffered;
+    /** run_code calls made this turn, counted against the per-turn cap. */
+    int codeRuns;
+    /** Whether a run was refused because {@link #codeRuns} had reached the cap, so the researcher is offered to continue. */
+    boolean runRefusedAtLimit;
+    /** Pictures asked about this turn, charts and paper pages together, counted against the per-turn cap. */
+    int imageRequests;
+    /** How the latest run_code cell ended, set by the workbench tools; null if it did not reach the workbench or the workbench failed. */
+    CellOutcome cellOutcome;
+    /** The browser's view reference for each run this turn, in order. References only, never view content. */
+    final List<String> viewRefs = new ArrayList<>();
+    /** Each run_code cell this turn, in run order: the model's code and how it ended, never output. */
+    final List<CellEntry> cells = new ArrayList<>();
+    /** What the browser sees of this turn while it runs. Never null; the loop puts the turn's own here. */
+    TurnProgress progress = new TurnProgress();
+    /** The cohorts this turn loaded, in order: counts from the loaded file only, never what the model said. */
+    final List<CohortLoad> cohortLoads = new ArrayList<>();
+    /** load_cohort and load_variants calls this turn that reached the gateway, failed or not, counted against the per-turn cap. */
+    int cohortLoadAttempts;
+    /** The messages sent to the researcher this turn with update_user, in order. */
+    final List<TurnUpdate> updates = new ArrayList<>();
     /** The query of the latest successful count_participants or authorized_count_participants call, or null. */
     JsonNode lastCountedQuery;
 

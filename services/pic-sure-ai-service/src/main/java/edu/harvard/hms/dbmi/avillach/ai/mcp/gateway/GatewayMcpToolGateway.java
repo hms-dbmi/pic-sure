@@ -139,6 +139,7 @@ public class GatewayMcpToolGateway implements McpToolGateway {
             response = post(COUNT_TOOLS.contains(name) ? countClient : restClient, rpcRequest(2, "tools/call", params), caller);
         } catch (RestClientException e) {
             log.warn("MCP tools/call failed: tool={} error={}", LogSanitizer.clean(name), LogSanitizer.clean(ErrorSummary.of(e)));
+            log.debug("Failed MCP call, full error", e);
             return ToolResult.failure(COUNT_TOOLS.contains(name) ? COUNT_UNAVAILABLE : UNAVAILABLE);
         }
         if (response == null) {

@@ -5,8 +5,9 @@ import java.util.List;
 
 /**
  * One log-line description of a failure in place of a stack trace: each exception in the cause chain, and the innermost frame of this
- * service's own code, e.g. {@code ModelUnavailableException: Bedrock Converse call failed: Read timed out <- SocketTimeoutException @
- * ConverseSdkModelClient.send:54}. A cause's message is left out when the exception wrapping it already repeats it.
+ * service's own code, e.g. {@code ModelUnavailableException: Bedrock Converse call failed <- SocketTimeoutException @
+ * ConverseSdkModelClient.send:54}. Only this service's own exceptions keep their message: a library's can quote the request or the reply,
+ * so only its type is given.
  */
 public final class ErrorSummary {
 
@@ -26,18 +27,16 @@ public final class ErrorSummary {
             chain.add(t);
         }
         StringBuilder summary = new StringBuilder();
-        String outerMessage = "";
         for (Throwable t : chain) {
             if (!summary.isEmpty()) {
                 summary.append(" <- ");
             }
             summary.append(t.getClass().getSimpleName());
-            String message = oneLine(t.getMessage());
-            if (!message.isEmpty() && !outerMessage.contains(message)) {
+            String message = safeMessage(t);
+            if (!message.isEmpty()) {
                 summary.append(": ")
                     .append(message.length() > MAX_MESSAGE_CHARS ? message.substring(0, MAX_MESSAGE_CHARS) + "..." : message);
             }
-            outerMessage = message;
         }
         String where = innermostAppFrame(chain);
         return where == null ? summary.toString() : summary + " @ " + where;
@@ -54,6 +53,10 @@ public final class ErrorSummary {
             }
         }
         return null;
+    }
+
+    private static String safeMessage(Throwable t) {
+        return t.getClass().getName().startsWith(APP_PACKAGE) ? oneLine(t.getMessage()) : "";
     }
 
     private static String oneLine(String message) {

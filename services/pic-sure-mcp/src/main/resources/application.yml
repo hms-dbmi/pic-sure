@@ -8,7 +8,7 @@ spring:
         type: SYNC
         protocol: STATELESS
         instructions: |-
-          This server searches the open-access PIC-SURE data dictionary and returns obfuscated open-access participant counts. The server never reads participant-level data. Its only authorized reads are exact counts, in authorized_count_participants and authorized_cross_count.
+          This server searches the open-access PIC-SURE data dictionary and returns obfuscated open-access participant counts. The server never reads participant-level data. Its only authorized reads: exact counts (authorized_count_participants, authorized_cross_count) and genes (search_genes).
 
           Which tool to use:
           To find variables or browse studies and facets, use search_concepts, list_facets, and get_concept.

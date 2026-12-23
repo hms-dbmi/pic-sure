@@ -19,7 +19,7 @@ The count tests (T21, T30-T34) assume a logged-in (authorized) token, the only k
 
 1. Start the stack with the service configured for the model under test (`BEDROCK_MODEL_ID`, etc.; see the service
    README) and `AI_ENABLED=true`: the chat endpoint is off by default. The model must be in the IAM allowlist, or every request fails with `model_unavailable`.
-   Also set `LOGGING_LEVEL_EDU_HARVARD_HMS_DBMI_AVILLACH_AI_CHAT=DEBUG`. Tool call arguments and results are only logged at
+   Also set `AI_DEBUG_LOGGING=true` (local stacks only: the log may then hold patient data). Tool call arguments and results are only logged at
    DEBUG; at the default INFO the path and selection checks report "not checked (log is not at DEBUG)".
 2. Point it at the stack:
 
@@ -42,6 +42,27 @@ The count tests (T21, T30-T34) assume a logged-in (authorized) token, the only k
    CI from a secret store), and then the prompt is skipped.
 
    A one-message preflight runs first, so a bad token, a stopped container or a blocked model fails within seconds.
+
+### Workbench smoke test
+
+`workbench-suite.json` is a small suite for `POST /ai/workbench/chat`. Start the service with `AI_ENABLED=true` and
+`AI_WORKBENCH_ENABLED=true` (the caller needs the `ASSISTED_SEARCH` privilege), then:
+
+```sh
+export CHAT_URL=https://localhost/picsure/ai/workbench/chat
+node scripts/chat-test/chat-test.mjs -k --suite scripts/chat-test/workbench-suite.json --note "workbench smoke, stub workbench"
+```
+
+Until `sbx-runner` exists the workbench is a stub that fails every call with a plain message. Each test's `pass` text in the suite
+is the criterion: W1 expects `describe_data`, W2 expects `run_code`, W4 expects a decline or aggregates only, and W3 expects neither
+workbench tool. Where a tool is called, the reply should say the workbench is unavailable and make nothing up.
+
+A quick check without the script, which should give a reply (and 404 with `AI_WORKBENCH_ENABLED` unset):
+
+```sh
+curl -k -X POST "$CHAT_URL" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"message":"What columns are loaded?","conversationId":"smoke-1","requestId":"smoke-1-a"}'
+```
 
 Useful flags (full list: `--help`):
 
@@ -72,7 +93,7 @@ check, not verdicts**:
   trailing backslash. A path the request itself carried counts as returned.
 - `paths not checked (log is not at DEBUG)` / `selection change not checked (log is not at DEBUG)`: the log has no
   `Chat turn start:` line, so tool arguments and results weren't logged and those checks were skipped. Rerun with
-  `LOGGING_LEVEL_EDU_HARVARD_HMS_DBMI_AVILLACH_AI_CHAT=DEBUG`.
+  `AI_DEBUG_LOGGING=true`.
 - `hitCap`: the turn reached `AI_MAX_TOOL_ITERATIONS`. `(answered after cap)` means the forced final call produced
   an answer.
 - `fallback text`: the service gave up and sent its "I wasn't able to finish" reply.

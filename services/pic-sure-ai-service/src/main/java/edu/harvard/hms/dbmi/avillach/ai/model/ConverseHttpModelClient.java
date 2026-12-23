@@ -1,7 +1,5 @@
 package edu.harvard.hms.dbmi.avillach.ai.model;
 
-import java.net.http.HttpClient;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -11,11 +9,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.AssistantToolCallEntry;
@@ -39,35 +33,15 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 @ConditionalOnProperty(prefix = "picsure.ai.model", name = "provider", havingValue = "http")
 class ConverseHttpModelClient implements ConverseModelClient {
 
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
-    private static final Duration READ_TIMEOUT = Duration.ofSeconds(120);
-
-    private final RestClient restClient;
-    private final String apiToken;
-    private final String modelId;
+    private final ConverseHttp http;
     private final ObjectMapper objectMapper;
 
     ConverseHttpModelClient(
         @Value("${picsure.ai.model.http.base-url:}") String baseUrl, @Value("${picsure.ai.model.http.api-token:}") String apiToken,
         @Value("${picsure.ai.model.http.model-id:}") String modelId, ObjectMapper objectMapper
     ) {
-        requireNonBlank(baseUrl, "picsure.ai.model.http.base-url");
-        requireNonBlank(apiToken, "picsure.ai.model.http.api-token");
-        requireNonBlank(modelId, "picsure.ai.model.http.model-id");
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(
-            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build()
-        );
-        requestFactory.setReadTimeout(READ_TIMEOUT);
-        this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
-        this.apiToken = apiToken;
-        this.modelId = modelId;
+        this.http = new ConverseHttp(baseUrl, apiToken, modelId);
         this.objectMapper = objectMapper;
-    }
-
-    private static void requireNonBlank(String value, String property) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalStateException(property + " is required when picsure.ai.model.provider=http");
-        }
     }
 
     @Override
@@ -79,21 +53,10 @@ class ConverseHttpModelClient implements ConverseModelClient {
             body.set("toolConfig", toToolConfig(tools));
         }
 
-        JsonNode response;
-        try {
-            response = restClient.post().uri("/model/{modelId}/converse", modelId).contentType(MediaType.APPLICATION_JSON)
-                .header("Authorization", "Bearer " + apiToken).body(body).retrieve().body(JsonNode.class);
-        } catch (RestClientException e) {
-            throw new ModelUnavailableException("Converse-over-HTTP call failed: " + e.getMessage(), e);
-        }
-
-        if (response == null) {
-            throw new ModelUnavailableException("Converse-over-HTTP call returned an empty body", null);
-        }
-        return toModelTurnResult(response);
+        return toModelTurnResult(http.converse(body));
     }
 
-    private ModelTurnResult toModelTurnResult(JsonNode response) {
+    static ModelTurnResult toModelTurnResult(JsonNode response) {
         JsonNode content = response.path("output").path("message").path("content");
         StringBuilder text = new StringBuilder();
         List<RequestedToolCall> toolCalls = new ArrayList<>();

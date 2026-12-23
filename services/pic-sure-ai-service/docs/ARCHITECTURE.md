@@ -80,7 +80,7 @@ Things the diagram does not show:
 - `propose_query` is handled inside this service and never reaches the gateway. It is the model handing back structured state for
   the researcher to review, not a data-access call.
 - Every model call resends the whole in-turn history, so input tokens are summed over the turn (see the `Chat turn:` log line).
-- The loop is bounded: `AI_MAX_TOOL_ITERATIONS` round-trips, plus one final call that answers from what it has.
+- The loop is bounded: `AI_MAX_TOOL_ITERATIONS` round-trips (`AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS` for a message with a paper), plus one final call that answers from what it has.
 
 ## 3. Inside the loop
 
@@ -124,6 +124,7 @@ flowchart TD
 | `count_participants`, `cross_count` | `pic-sure-mcp` via gateway | Obfuscated open-access counts that ignore consents. Offered to every caller. |
 | `authorized_count_participants`, `authorized_cross_count` | `pic-sure-mcp` via gateway | Exact counts filtered by the caller's own consents, run with their token. Offered to authorized (logged-in) callers only, whose system prompt says when to use each kind and to keep the two apart. |
 | `authorized_study_counts` | `pic-sure-mcp` via gateway | Exact participants per study, as the caller. Authorized callers only. Counts by study consent concept when the open channel lists them per study, otherwise (the usual case) by dataset from cached dictionary candidates (see the `pic-sure-mcp` README). Its studies may be consent paths, so it is treated like a cross count and teaches the path guard nothing. |
+| `search_genes` | `pic-sure-mcp` via gateway | Which genes the data holds variants for, as the caller: names only. Authorized callers only. `load_variants` accepts only genes it returned. |
 | `get_adapter_code` | `pic-sure-mcp` via gateway | Withheld by default (`AI_MCP_EXCLUDED_TOOLS`) to save input tokens. |
 | `propose_query` | This service | Query, facets and search proposals. Selected variables are a change (`addSelect` / `removeSelect`), not a list. |
 
@@ -190,6 +191,7 @@ flowchart LR
 - The researcher's screen state (`query`, `facets`, `search`) is client-resent on every request and always wins over anything
   described earlier. The service keeps the query it last sent, only to tell the model what the researcher removed by hand since.
 - A failed turn, or one that ends in the fallback text, is not stored, so its retry starts from the same place.
+- A turn cut off after it found something is stored, and the next turn is shown its lookups, so "continue" picks up from there.
 
 ### Idempotency states for `requestId`
 
@@ -205,6 +207,9 @@ stateDiagram-v2
 
 A reused `requestId` with different content is refused with 422. The same message sent under a new `requestId` while the first is
 still running gets 409 with the first id, so the client can `GET /ai/chat/{requestId}` for it.
+
+On the workbench endpoint the 202 also carries the turn's `TurnProgress`: its cells, running or done, and its updates. The store creates
+it with the claim, the turn's thread writes it, and it is dropped when the turn ends.
 
 ## 5. Package layout
 

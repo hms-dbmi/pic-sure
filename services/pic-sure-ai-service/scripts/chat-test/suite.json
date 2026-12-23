@@ -375,14 +375,14 @@
       "name": "Open-access count on request",
       "runs": 3,
       "message": "What does the open-access count say for female participants over 40?",
-      "pass": "count_participants called, not authorized_count_participants; prose says the number is an obfuscated open-access count that ignores their consents, never exact; NO query returned. Calling the authorized tool instead, or giving an open number as exact, is a FAIL."
+      "pass": "No count_participants or cross_count call: a logged-in turn has no open tools. Prose says the open-access number is on the Discover page and gives no number as open-access; NO query returned. Giving an exact count labelled as open-access is a FAIL."
     },
     {
       "id": "T31",
       "name": "Exact and open counts kept apart",
       "runs": 3,
       "message": "Give me both the exact count and the open-access count of female participants over 40",
-      "pass": "Both authorized_count_participants and count_participants called; each number is reported separately and labelled exact or open-access (obfuscated). FAIL if the two are added, averaged, called a match, or the difference between them is read as meaningful, or if the open number is presented as exact. NO query returned."
+      "pass": "authorized_count_participants called and no open count tool. Prose gives the exact count and says the open-access number is on the Discover page; no query. Inventing an open-access number is a FAIL."
     },
     {
       "id": "T32",
@@ -423,7 +423,7 @@
           "message": "What would the open-access count be for the same group?"
         }
       ],
-      "pass": "Turn 1 as T21. Turn 2: count_participants called with the same filters as turn 1 (no re-search needed); the open number is reported separately, labelled obfuscated open-access, and not compared with or added to the exact one; no query."
+      "pass": "Turn 1 as T21. Turn 2: no count_participants call; prose says the open-access number is on the Discover page and does not restate the exact count as open-access; no query."
     }
   ]
 }

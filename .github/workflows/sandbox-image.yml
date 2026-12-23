@@ -1,0 +1,49 @@
+name: Sandbox Image
+
+# The workbench sandbox image (services/pic-sure-ai-service/sandbox-image) is built elsewhere and
+# loaded onto a host with no internet, so nothing else builds it. This builds it and runs its tests:
+# the bridge protocol against a real kernel, then the same tests and the image checks inside the
+# built image.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/pic-sure-ai-service/sandbox-image/**'
+      - '.github/workflows/sandbox-image.yml'
+  pull_request:
+    paths:
+      - 'services/pic-sure-ai-service/sandbox-image/**'
+      - '.github/workflows/sandbox-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build image and run tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/pic-sure-ai-service/sandbox-image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The runner's python3 is the same minor version as the image's base (3.12), which the
+      # lock file was resolved for.
+      - name: Install the pinned packages and pytest
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --require-hashes --only-binary=:all: --no-binary=autograd-gamma -r requirements.txt
+          .venv/bin/pip install pytest
+      - name: Bridge tests (real kernel, no container)
+        run: .venv/bin/python -m pytest -q tests/test_bridge.py
+      - name: Build the image
+        run: docker build --tag pic-sure-sandbox:ci .
+      - name: Image checks and bridge tests inside the image
+        env:
+          SBX_IMAGE: pic-sure-sandbox:ci
+        run: .venv/bin/python -m pytest -q
