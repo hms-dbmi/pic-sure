@@ -9,7 +9,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.zip.GZIPInputStream;
@@ -92,7 +91,7 @@ public class Query implements Persistable<UUID> {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "consents")
-    private Map<String, List<String>> consents;
+    private List<String> consents;
 
     @Column(name = "query_to_variant_uuid", columnDefinition = "BINARY(16)", updatable = false)
     private UUID queryToVariantUuid;
@@ -227,11 +226,11 @@ public class Query implements Persistable<UUID> {
         this.userUuid = userUuid;
     }
 
-    public Map<String, List<String>> getConsents() {
+    public List<String> getConsents() {
         return consents;
     }
 
-    public void setConsents(Map<String, List<String>> consents) {
+    public void setConsents(List<String> consents) {
         this.consents = consents;
     }
 

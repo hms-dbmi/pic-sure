@@ -284,8 +284,8 @@ public class QueryService {
             .map(StoredQueryVariant::resultType).map(QueryService::knownResultType).flatMap(Optional::stream).findFirst()
             .orElseThrow(() -> new PicsureException(HttpStatus.BAD_REQUEST, "bad_request", RESULT_TYPE_REQUIRED_MESSAGE));
         return new Query(
-            submitted.select(), submitted.authorizationFilters(), submitted.phenotypicClause(), submitted.genomicFilters(), original,
-            submitted.picsureId(), submitted.id(), submitted.sample()
+            submitted.select(), submitted.authorizationFilters(), submitted.userConsents(), submitted.phenotypicClause(),
+            submitted.genomicFilters(), original, submitted.picsureId(), submitted.id(), submitted.sample()
         );
     }
 
@@ -332,7 +332,7 @@ public class QueryService {
      *         configured wait; whatever {@link #submitOwned} throws
      */
     private QueryStatus createOwned(String backend, QueryRequest req, Query submitted, String authorizationHeader, UUID owner) {
-        Query unscoped = submitted.setAuthorizationFilters(List.of());
+        Query unscoped = submitted.setAuthorizationFilters(List.of()).setUserConsents(Set.of());
         UUID id = QueryIdentity.idFor(owner, unscoped);
         return rowLocks.withLock(id, () -> submitOwned(backend, req, unscoped, authorizationHeader, owner, id));
     }
@@ -342,12 +342,12 @@ public class QueryService {
      * HPDS and saves the row. The caller of this method holds the lock of the row, so the consents, the stored row, the query HPDS receives
      * and the saved row all belong to one request at a time.
      *
-     * @param unscoped the query with no authorization filters, which is what the id was derived from
+     * @param unscoped the query with no authorization filters and no consents, which is what the id was derived from
      * @param owner the caller's UUID
      * @param id the id {@link QueryIdentity} derived for the owner and the query
      */
     private QueryStatus submitOwned(String backend, QueryRequest req, Query unscoped, String authorizationHeader, UUID owner, UUID id) {
-        Map<String, List<String>> consents = consentAuthorization.currentConsents(backend, authorizationHeader);
+        List<String> consents = consentAuthorization.currentConsents(backend, authorizationHeader);
         req.setQuery(unscoped);
         consentAuthorization.scopeWithConsents(backend, req, consents);
         HpdsTarget target = selector.select(backend);
@@ -376,7 +376,7 @@ public class QueryService {
      * @return the trigger of the run, or empty when the row is reused as it stands: its consents equal the caller's, its status is one of
      *         {@link #REUSABLE_STATUSES} and it is not marked in {@link UnsettledQueryRows}
      */
-    private Optional<String> triggerOfASubmit(Optional<StoredQuery> stored, Map<String, List<String>> consents) {
+    private Optional<String> triggerOfASubmit(Optional<StoredQuery> stored, List<String> consents) {
         if (stored.isEmpty()) {
             return Optional.of(FIRST_SUBMIT);
         }
@@ -416,7 +416,7 @@ public class QueryService {
      * @throws PicsureException when HPDS refuses the query, or when the row cannot be saved
      */
     private QueryStatus runAndSave(
-        HpdsTarget target, QueryRequest req, UUID owner, UUID id, Map<String, List<String>> consents, String trigger
+        HpdsTarget target, QueryRequest req, UUID owner, UUID id, List<String> consents, String trigger
     ) {
         Query scoped = (Query) req.getQuery();
         QueryStatus results = FIRST_SUBMIT.equals(trigger) ? submitWithoutARow(target, req, id) : submitMarkingTheRow(target, req, id);
@@ -424,7 +424,8 @@ public class QueryService {
         String resultId = id.toString();
         saveAfterSubmit(
             new SaveQueryRequest(
-                serializeQuery(req.copy().setQuery(scoped.setPicsureId(id).setAuthorizationFilters(List.of()))), resultId,
+                serializeQuery(req.copy().setQuery(scoped.setPicsureId(id).setAuthorizationFilters(List.of()).setUserConsents(Set.of()))),
+                resultId,
                 statusName(results.getStatus()), CURRENT_VERSION, metadataBase64, id, owner, consents, trigger,
                 QueryIdentity.generalIdFor(owner, scoped), scoped.sample(), resultTypeName(scoped.expectedResultType())
             )
@@ -604,15 +605,9 @@ public class QueryService {
         }
     }
 
-    /** Returns whether two consent maps name the same concept paths with the same values, whatever order the values are listed in. */
-    private static boolean sameConsents(Map<String, List<String>> stored, Map<String, List<String>> current) {
-        return stored != null && asSets(stored).equals(asSets(current));
-    }
-
-    private static Map<String, Set<String>> asSets(Map<String, List<String>> consents) {
-        Map<String, Set<String>> sets = new HashMap<>();
-        consents.forEach((conceptPath, values) -> sets.put(conceptPath, values == null ? Set.of() : new HashSet<>(values)));
-        return sets;
+    /** Returns whether two consent lists hold the same values, whatever order they are listed in. */
+    private static boolean sameConsents(List<String> stored, List<String> current) {
+        return stored != null && new HashSet<>(stored).equals(new HashSet<>(current));
     }
 
     /**
@@ -1015,7 +1010,7 @@ public class QueryService {
      */
     private CheckedJob checkOwnedRow(String backend, UUID id, String authorizationHeader, UUID owner) {
         StoredQuery row = load(id);
-        Map<String, List<String>> consents = consentAuthorization.currentConsents(backend, authorizationHeader);
+        List<String> consents = consentAuthorization.currentConsents(backend, authorizationHeader);
         HpdsTarget target = selector.select(backend);
         if (!sameConsents(row.consents(), consents)) {
             return new CheckedJob(row, target, runAgain(backend, target, row, owner, consents, CONSENT_CHANGE), JobSource.NEW_RUN);
@@ -1074,7 +1069,7 @@ public class QueryService {
      * @throws HpdsCommunicationException when HPDS does not accept the query
      */
     private QueryStatus runAgain(
-        String backend, HpdsTarget target, StoredQuery row, UUID owner, Map<String, List<String>> consents, String trigger
+        String backend, HpdsTarget target, StoredQuery row, UUID owner, List<String> consents, String trigger
     ) {
         UUID id = row.picsureId();
         QueryRequest req = storedOwnedRequest(row);
@@ -1100,12 +1095,14 @@ public class QueryService {
         });
     }
 
-    /** Reads a stored body as a request that holds a v3 query and clears the query's authorization filters, or returns empty. */
+    /**
+     * Reads a stored body as a request that holds a v3 query and clears the query's authorization filters and consents, or returns empty.
+     */
     private static Optional<QueryRequest> readOwnedRequest(String body) {
         try {
             QueryRequest req = MAPPER.readValue(body, QueryRequest.class);
             Query query = req == null ? null : MAPPER.convertValue(req.getQuery(), Query.class);
-            return Optional.ofNullable(query).map(v3 -> req.setQuery(v3.setAuthorizationFilters(List.of())));
+            return Optional.ofNullable(query).map(v3 -> req.setQuery(v3.setAuthorizationFilters(List.of()).setUserConsents(Set.of())));
         } catch (JsonProcessingException | IllegalArgumentException unreadable) {
             return Optional.empty();
         }

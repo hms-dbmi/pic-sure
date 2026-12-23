@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.query.aggregate;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -58,6 +59,6 @@ public record OpenQuery(
         if (genomicFilters != null && !genomicFilters.isEmpty()) {
             throw new PicsureException(HttpStatus.BAD_REQUEST, "bad_request", GENOMIC_FILTERS_REFUSED);
         }
-        return new Query(select, authorizationFilters, phenotypicClause, List.of(), expectedResultType, picsureId, id, sample);
+        return new Query(select, authorizationFilters, Set.of(), phenotypicClause, List.of(), expectedResultType, picsureId, id, sample);
     }
 }

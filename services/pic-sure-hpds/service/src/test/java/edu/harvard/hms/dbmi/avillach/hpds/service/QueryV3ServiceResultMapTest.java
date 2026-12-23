@@ -8,6 +8,7 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.GenomicFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicFilterType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.UserConsent;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.dictionary.DictionaryService;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.CsvWriter;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.v3.AsyncResult;
@@ -488,6 +489,14 @@ class QueryV3ServiceResultMapTest {
     }
 
     @Test
+    void submitForARunningIdWithDifferentConsentsReplacesIt() throws Exception {
+        Query running = query(null, consents("phs1.c1")).setUserConsents(Set.of(new UserConsent("phs1.c1")));
+        Query changed = query(null, consents("phs1.c1")).setUserConsents(Set.of(new UserConsent("phs1.c1"), new UserConsent("phs2.c1")));
+
+        assertARunningJobIsReplacedBy(running, changed);
+    }
+
+    @Test
     void submitForARunningIdWithTheSameSelectInAnotherOrderReplacesIt() throws Exception {
         List<String> select = List.of("\\demographics\\AGE\\", "\\demographics\\SEX\\");
         List<String> reordered = List.of("\\demographics\\SEX\\", "\\demographics\\AGE\\");
@@ -561,7 +570,7 @@ class QueryV3ServiceResultMapTest {
     @Test
     void everyComponentOfAQueryIsEitherComparedForReuseOrKnownToBeIgnored() {
         Set<String> compared =
-            Set.of("select", "authorizationFilters", "phenotypicClause", "genomicFilters", "expectedResultType", "sample");
+            Set.of("select", "authorizationFilters", "userConsents", "phenotypicClause", "genomicFilters", "expectedResultType", "sample");
         Set<String> ignored = Set.of("picsureId", "id");
         Set<String> components = new HashSet<>();
         for (RecordComponent component : Query.class.getRecordComponents()) {
@@ -610,8 +619,8 @@ class QueryV3ServiceResultMapTest {
     /** Returns the query without the random id a job gives the query it runs, so it can be compared with the query as submitted. */
     private static Query withoutQueryId(Query query) {
         return new Query(
-            query.select(), query.authorizationFilters(), query.phenotypicClause(), query.genomicFilters(), query.expectedResultType(),
-            query.picsureId(), null, query.sample()
+            query.select(), query.authorizationFilters(), query.userConsents(), query.phenotypicClause(), query.genomicFilters(),
+            query.expectedResultType(), query.picsureId(), null, query.sample()
         );
     }
 
