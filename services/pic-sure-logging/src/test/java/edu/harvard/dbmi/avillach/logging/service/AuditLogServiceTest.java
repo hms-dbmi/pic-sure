@@ -450,12 +450,13 @@ class AuditLogServiceTest {
     @Test
     void rasClaimsReachTheRecordUnderTheDefaultMapping() throws Exception {
         String token = "Bearer "
-            + TestJwtBuilder.buildToken(Map.of("sub", "user123", "txn", "TluRuQW/fVk=.fabd97d17d4c88ab", "era_commons_id", "ABC123"));
+            + TestJwtBuilder.buildToken(Map.of("sub", "user123", "ras_txn", "TluRuQW/fVk=.fabd97d17d4c88ab", "era_commons_id", "ABC123"));
 
         serviceWithDefaultMapping().logEvent(fullEvent(), token, null);
 
         Map<String, Object> record = lastRecord();
         assertEquals("TluRuQW/fVk=.fabd97d17d4c88ab", record.get("txn"));
+        assertFalse(record.containsKey("ras_txn"));
         assertEquals("ABC123", record.get("eRA_commons_id"));
         assertFalse(record.containsKey("era_commons_id"));
         List<String> keys = new ArrayList<>(record.keySet());

@@ -42,7 +42,8 @@ public class UserClaims {
     }
 
     /**
-     * @param txn the RAS transaction identifier from the passport, or null to leave the claim out of the token
+     * @param txn the RAS transaction identifier from the passport, written to the token as the {@code ras_txn} claim, or null to leave that
+     *        claim out
      */
     public void setTxn(String txn) {
         this.txn = txn;
@@ -141,7 +142,7 @@ public class UserClaims {
         if (preferred_username != null) map.put("preferred_username", preferred_username);
         if (user_permission_group != null) map.put("user_permission_group", user_permission_group);
         if (user_mapping_id != null) map.put("user_mapping_id", user_mapping_id);
-        if (txn != null) map.put("txn", txn);
+        if (txn != null) map.put("ras_txn", txn);
         return map;
     }
 }

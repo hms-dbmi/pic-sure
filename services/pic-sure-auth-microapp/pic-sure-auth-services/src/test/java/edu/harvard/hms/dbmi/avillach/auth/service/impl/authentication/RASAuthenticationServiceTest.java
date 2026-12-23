@@ -333,7 +333,7 @@ public class RASAuthenticationServiceTest {
         assertEquals("ABC123", claims.getEra_commons_id());
         assertEquals("ABC123", claims.toHashMap().get("era_commons_id"));
         assertEquals(EXAMPLE_PASSPORT_TXN, claims.getTxn());
-        assertEquals(EXAMPLE_PASSPORT_TXN, claims.toHashMap().get("txn"));
+        assertEquals(EXAMPLE_PASSPORT_TXN, claims.toHashMap().get("ras_txn"));
         assertEquals("ABC123@era.nih.gov", claims.getUser_mapping_id());
         assertEquals("uuid@login.gov", claims.getPreferred_username());
     }
@@ -344,7 +344,7 @@ public class RASAuthenticationServiceTest {
 
         assertEquals("ABC123", claims.getEra_commons_id());
         assertEquals("ABC123", claims.toHashMap().get("era_commons_id"));
-        assertEquals(EXAMPLE_PASSPORT_TXN, claims.toHashMap().get("txn"));
+        assertEquals(EXAMPLE_PASSPORT_TXN, claims.toHashMap().get("ras_txn"));
     }
 
     @Test
@@ -354,7 +354,7 @@ public class RASAuthenticationServiceTest {
 
         assertNull(claims.getEra_commons_id());
         assertFalse(claims.toHashMap().containsKey("era_commons_id"));
-        assertEquals(EXAMPLE_PASSPORT_TXN, claims.toHashMap().get("txn"));
+        assertEquals(EXAMPLE_PASSPORT_TXN, claims.toHashMap().get("ras_txn"));
     }
 
     @Test

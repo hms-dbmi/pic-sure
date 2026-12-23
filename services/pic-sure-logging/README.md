@@ -208,7 +208,7 @@ JWT_CLAIM_MAPPING='{"sub":"subject","email":"user_email","name":"user_name","rol
 | `country_name` | `user_country_name` |
 | `nih_ico` | `nih_ico` |
 | `era_commons_id` | `eRA_commons_id` |
-| `txn` | `txn` |
+| `ras_txn` | `txn` |
 | `user_permission_group` | `user_permission_group` |
 | `uuid` | `uuid` |
 | `roles` | `roles` |
@@ -219,7 +219,7 @@ There is no `session_id` or `logged_in` entry: `session_id` is read from the req
 body, and canonical `logged_in` is emitted unconditionally by `JwtDecodeService`.
 Custom mappings cannot use `logged_in` as either an input claim or an output field.
 
-Setting `JWT_CLAIM_MAPPING` replaces the default mapping entirely, so a custom mapping has to list `txn` and `era_commons_id` itself to keep those fields in the output.
+Setting `JWT_CLAIM_MAPPING` replaces the default mapping entirely, so a custom mapping has to list `ras_txn` and `era_commons_id` itself to keep the `txn` and `eRA_commons_id` fields in the output.
 
 ### Type Handling
 

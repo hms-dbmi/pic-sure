@@ -29,7 +29,7 @@ public class JwtClaimMappingConverter implements Converter<String, Map<String, S
         defaultMapping.put("country_name", "user_country_name");
         defaultMapping.put("nih_ico", "nih_ico");
         defaultMapping.put("era_commons_id", "eRA_commons_id");
-        defaultMapping.put("txn", "txn");
+        defaultMapping.put("ras_txn", "txn");
         defaultMapping.put("user_permission_group", "user_permission_group");
         defaultMapping.put("uuid", "uuid");
         defaultMapping.put("roles", "roles");
