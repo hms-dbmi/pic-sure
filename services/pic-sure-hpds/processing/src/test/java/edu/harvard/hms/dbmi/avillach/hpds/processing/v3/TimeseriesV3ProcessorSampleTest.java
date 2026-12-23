@@ -17,6 +17,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -30,7 +32,7 @@ class TimeseriesV3ProcessorSampleTest {
     private QueryExecutor queryExecutor;
 
     @Mock
-    private PhenotypicObservationStore phenotypicObservationStore;
+    private PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     @Mock
     private CohortSampler cohortSampler;
@@ -75,7 +77,7 @@ class TimeseriesV3ProcessorSampleTest {
     private void stubExport(Query query) {
         when(queryExecutor.getPatientSubsetForQuery(query)).thenReturn(COHORT);
         when(queryExecutor.getAllConceptPaths(query)).thenReturn(new LinkedHashSet<>(List.of(CONCEPT)));
-        when(phenotypicObservationStore.getCube(CONCEPT)).thenReturn(Optional.of(cube));
+        when(phenotypicObservationStore.getCube(eq(CONCEPT), any())).thenReturn(Optional.of(cube));
     }
 
     private static Query query(boolean sample) {

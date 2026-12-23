@@ -1,125 +1,559 @@
 # api-conventions
 
-This module checks that every reactor controller carries a complete set of Swagger annotations: a `@Tag` or `@Hidden`, an `@Operation` summary, and at least one declared response including a 2xx. It also checks that `api-modules.properties` stays honest, so a new service cannot ship undocumented by accident.
+These rules hold every service in the reactor to the same API, security, audit and test conventions. They run in CI on every pull request, and a violation fails the build.
 
-It also holds every module to one authorization standard. A handler that needs an authority carries `@PreAuthorize("hasAnyAuthority('ADMIN', 'SUPER_ADMIN')")`, or `@PreAuthorize("hasAuthority('SUPER_ADMIN')")` for a single value. The values may name roles or privileges, written as literals. The rules reject `@RolesAllowed`, `@PermitAll`, `@DenyAll` and `@Secured` (`no-replaced-security-annotations`), `@PreAuthorize` anywhere but a handler method (`preauthorize-only-on-handlers`), and any other expression, `hasRole` included (`preauthorize-uses-standard-form`). `preauthorize-uses-standard-form` also rejects an authority that is not a public static String field of PSAMA's `AuthNaming.AuthRoleNaming`, since a misspelled name compiles and denies everyone. Add the field there before guarding a handler with a new authority. `guards-enable-method-security` fails a module that uses `@PreAuthorize` without `@EnableMethodSecurity`, because nothing would enforce its guards. Granted authorities in this reactor are bare privilege names with no `ROLE_` prefix, which is why `hasRole('ADMIN')` would match nobody. `no-role-checks` applies the same reasoning outside annotations: it fails any call to `hasRole`, `hasAnyRole` or `isUserInRole` on a Spring Security, Spring Boot actuator, Servlet or JAX-RS type, which catches a filter-chain `.hasRole(...)` URL rule or a `request.isUserInRole(...)` check that `preauthorize-uses-standard-form` cannot see.
+A failure names the rule, then each place that breaks it:
 
-The OpenAPI document publishes each guard's authorities as "Required authorities: ..." at the end of the operation description, so `docs-do-not-restate-authorities` fails a documented module whose `@Tag` description or `@Operation` summary or description names one of the authorities its guards require. That prose would only repeat the guard and drift from it.
+```text
+handler-has-audit-event failed with 1 violation(s):
+  services/pic-sure-operations-service :: BannerController#activeBanners has no @AuditEvent, so it is audited as UNLABELED
+```
 
-`handler-declares-authorization` covers PSAMA only (`services/pic-sure-auth-microapp/pic-sure-auth-services`), the one module whose authorization lives in its own handlers. Every PSAMA handler must carry exactly one authorization decision on the method: `@PreAuthorize` in the form `preauthorize-uses-standard-form` requires, or `@PublicEndpoint(ANONYMOUS)` or `@PublicEndpoint(AUTHENTICATED)` from `libs/pic-sure-openapi`. A handler with neither fails, a handler with both fails, and `@PublicEndpoint` on a class fails. `@PublicEndpoint` grants nothing: PSAMA's filter chain enforces access, and the annotation records the decision where a reviewer reads the handler. Use `ANONYMOUS` only for a route listed in `security.public-routes.shipped`, which PSAMA's `PublicEndpointRoutesTest` holds in step with the annotations, and `AUTHENTICATED` for a handler any logged-in caller may reach. The OpenAPI document prints "Public, no token needed." or "Any authenticated user." for them, the way it prints required authorities for a guard.
+Find the rule name in the table below. Its section shows the fix and links to the code that checks it.
 
-`catch-all-advice-extends-base` covers every module, libraries included. A `@ControllerAdvice` or `@RestControllerAdvice` class that declares an `@ExceptionHandler` for `Exception`, `RuntimeException` or `Throwable` must extend Spring's `ResponseEntityExceptionHandler`. The handled types are read from the annotation, or from the method's exception parameter when the annotation names none. Spring consults every advice before its own client-error mapping, so a catch-all that does not extend the base class turns an unreadable body, an unsupported media type, a wrong method or a missing parameter into a 500. To satisfy it, extend the base class and override `handleExceptionInternal` to write the service's own error body. A handler the service already declares for an exception the base class also handles must move into the matching base-class override, or Spring refuses to start with an ambiguous mapping.
+## Run the rules
 
-`handler-has-audit-event` covers audit labels. The audit log reads each request's event type and action from `@AuditEvent` on the handler that served it, and a request that reaches the audit filter without a handler label is logged with event type `UNLABELED`. That covers a handler missing the annotation and a request turned away before any handler ran, such as a 401 or a 404, so an alert on `UNLABELED` with a status below 400 finds the missing annotations. The gateway is the exception: it logs `OTHER` when no entry in its route table matches. In every compiled module, `handler-has-audit-event` fails each handler that does not carry `@AuditEvent`. There is no exemption: a module where no handler carries it fails once per handler. The rule keys on the annotation rather than on an interceptor in the same module, because hpds declares its handlers in `services/pic-sure-hpds/service` and reads the annotation from an interceptor in `services/pic-sure-hpds/processing`. To satisfy it, give the new handler an `@AuditEvent(type = ..., action = ...)` that names what it does. `handler-has-audit-event` checks presence only. Tests such as PSAMA's `ControllerAuditEventTest` still pin the values.
+```bash
+make build    # compile the reactor, including test classes
+make verify   # run only these rules
+```
 
-`gateway-audit-table-matches-handler-labels` covers the modules `api-modules.properties` marks `gateway-labelled`, today the query service and the operations service. Neither emits audit events of its own, so their `@AuditEvent` labels are declarative and the gateway's event is the only record of their requests. The gateway labels that event from the table under `picsure.gateway.audit.routes` in its `application.yml`, and records `OTHER` with the HTTP method as the action when no entry matches. The registry entry names the gateway route that forwards the module, as `documented; gateway-labelled: operations`. For every handler with an `@AuditEvent`, every verb it answers, and every path it maps with no `internal` segment, the rule builds the public path from the module's `server.servlet.context-path` and the mapped path, with each path variable replaced by `abc-123`. It fails when the named route is missing, carries a `StripPrefix` filter, or does not forward that path; when the path is one the gateway records no event for (a `skip-contains` fragment, a path ending in `/system/status` or `/openapi.json`, or `OPTIONS`); and when the first matching table entry does not carry exactly the handler's type and action. In reverse, every table entry must be the first match for at least one such handler, so a stale or shadowed entry fails too. The `mcp.request` entry is exempt, because pic-sure-mcp answers `POST /mcp` with MCP tools rather than a Spring handler. To satisfy it, add or fix the table entry for the handler's path and verb, keeping a specific pattern ahead of a general one that also matches it, or change the handler's label if the table is right. A new service whose labels nothing emits should be marked `gateway-labelled` with its route id.
+Run `make build` again after you edit a class. The rules read compiled classes, so `make verify` on its own checks the previous build and can pass code that breaks a rule.
 
-`internal-handlers-use-internal-audit-action` covers how those labels are named on internal endpoints. A handler is internal when a path it maps has `internal` as a whole segment, as `/internal/queries/{picsureId}` and `/internal/search/{backend}` do. In this reactor those are the paths under `/internal/` that `InternalTokenFilter` gates on the internal token and that the gateway refuses to route, so only another service calls them. In every compiled module, the `@AuditEvent` action on such a handler must start with `internal_`, as in `internal_query.save`, so an audit search can tell service-to-service calls from client calls by action alone. The rule holds the other way round too: an action that starts with `internal_` fails on a handler that maps a path with no `internal` segment. A handler that maps both kinds of path fails whichever action it carries, so split it into two handlers. The paths are every combination of the class-level `@RequestMapping` paths with the method's mapping paths, joined with a slash where the method path has none. Only mapping annotations written directly on the controller class and on the handler method are read, so a class-level mapping inherited from a superclass or an interface, or one supplied through a composed annotation, is not seen. `internals` and `{internal}` are not the segment. A prefix set outside the annotations, such as `server.servlet.context-path`, is not read; none in this reactor contains `internal`. A handler with no `@AuditEvent` is left to `handler-has-audit-event`. The rule checks the prefix only. By convention the rest is a resource, a dot and a verb in lower snake case, `internal_<resource>.<verb>`. To satisfy it, rename the action, then update the test that pins the service's labels and any audit search that names the old action.
+## All rules
 
-`path-variables-in-template` checks request routing in every module with a controller. Each `@PathVariable` that names its variable, as `@PathVariable("userId")` or `@PathVariable(name = "userId")`, must appear as `{userId}` or `{userId:regex}` in at least one path the handler maps, counting every combination of the class-level `@RequestMapping` paths with the method's mapping paths. A variable no path declares is never bound, and Spring answers every request to that handler with a 500. Fix it by adding the segment to the mapping or by binding the value some other way. A `@PathVariable` with no explicit name is skipped, because its name comes from the compiled parameter name, which the checker cannot read; the reactor's `-parameters` flag and `DashboardDrawerControllerParameterNameTest` cover those.
+"Documented" and "gateway-labelled" mean the modules marked `documented` and `gateway-labelled` in [`api-modules.properties`](src/test/resources/api-modules.properties).
 
-The configuration rules read every `@Value` in every module, on fields, methods, constructor parameters and method parameters. Spring injects a malformed placeholder as literal text instead of failing at startup, so `@Value("${mail.subject")` hands the code the string `${mail.subject`. `value-strings-well-formed` parses each string the way Spring does: placeholders first, even inside an expression, each ending at the brace that balances its opening, with the key ending at the first top-level colon. It fails a placeholder or expression that is never closed, a closing brace left over, an empty `#{}`, and a key that is blank, built from another placeholder, or uses characters other than letters, digits, `.`, `-`, `_` and `[]`. `value-keys-declared` fails any key a module reads, defaults and nested keys included, that the module's `src/main/resources/META-INF/additional-spring-configuration-metadata.json` does not declare. Spring would resolve the key either way. The rule exists so each module keeps one list of every setting it reads, with its type and what it does, and so IDEs can complete and document those keys in properties files. Keys a `spring-boot-configuration-processor` run generates into `META-INF/spring-configuration-metadata.json` count as declared too. `property-metadata-complete` fails an entry in the hand-written file with no name, type or description, and a name declared twice. To add a setting, add the `@Value` and an entry such as `{"name": "mail.subject", "type": "java.lang.String", "description": "Subject line of the access-grant email."}`, with a `defaultValue` when the `@Value` carries one.
+| Rule | Requires | Covers |
+|---|---|---|
+| **API documentation** | | |
+| [`controller-tagged-or-hidden`](#controller-tagged-or-hidden) | A controller has `@Tag` or `@Hidden`, not both | Documented |
+| [`tag-is-complete`](#tag-is-complete) | `@Tag` has a name and a description | Documented |
+| [`operation-has-summary`](#operation-has-summary) | A handler has `@Operation` with a summary | Documented |
+| [`responses-are-declared`](#responses-are-declared) | A handler declares its responses, including a 2xx | Documented |
+| [`docs-do-not-restate-authorities`](#docs-do-not-restate-authorities) | Descriptions do not repeat the guard's authorities | Documented |
+| **Request and response types** | | |
+| [`typed-handler-signatures`](#typed-handler-signatures) | Bodies and returns are concrete types | Documented |
+| [`schema-documented-models`](#schema-documented-models) | Models have `@Schema` descriptions and examples | Documented, shared models |
+| [`no-entity-parameters`](#no-entity-parameters) | No handler binds an `@Entity` | Every module |
+| **Request mappings** | | |
+| [`no-trailing-slash`](#no-trailing-slash) | Mapping paths do not end in `/` | Documented |
+| [`path-variables-in-template`](#path-variables-in-template) | A named `@PathVariable` is in the path | Every module |
+| [`request-mapping-names-method`](#request-mapping-names-method) | A handler's `@RequestMapping` names its verbs | Every module |
+| [`get-has-no-consumes`](#get-has-no-consumes) | A GET handler does not set `consumes` | Every module |
+| **Authorization** | | |
+| [`handler-declares-authorization`](#handler-declares-authorization) | A handler has `@PreAuthorize` or `@PublicEndpoint` | PSAMA |
+| [`preauthorize-uses-standard-form`](#preauthorize-uses-standard-form) | `@PreAuthorize` uses `hasAuthority` or `hasAnyAuthority` | Every module |
+| [`preauthorize-only-on-handlers`](#preauthorize-only-on-handlers) | `@PreAuthorize` is on handler methods only | Every module |
+| [`guards-enable-method-security`](#guards-enable-method-security) | A module with guards has `@EnableMethodSecurity` | Every module |
+| [`no-replaced-security-annotations`](#no-replaced-security-annotations) | No `@RolesAllowed`, `@PermitAll`, `@DenyAll` or `@Secured` | Every module |
+| [`no-role-checks`](#no-role-checks) | No `hasRole`, `hasAnyRole` or `isUserInRole` calls | Every module |
+| **Audit labels** | | |
+| [`handler-has-audit-event`](#handler-has-audit-event) | A handler has `@AuditEvent` | Every module |
+| [`internal-handlers-use-internal-audit-action`](#internal-handlers-use-internal-audit-action) | `internal_` actions match `/internal/` paths | Every module |
+| [`gateway-audit-table-matches-handler-labels`](#gateway-audit-table-matches-handler-labels) | The gateway's audit table gives each handler its own `@AuditEvent` label | Gateway-labelled |
+| **Error handling** | | |
+| [`catch-all-advice-extends-base`](#catch-all-advice-extends-base) | A catch-all advice extends `ResponseEntityExceptionHandler` | Every module |
+| **Configuration** | | |
+| [`value-strings-well-formed`](#value-strings-well-formed) | `@Value` placeholders are closed and name a plain key | Every module |
+| [`value-keys-declared`](#value-keys-declared) | Every `@Value` key is in the module's metadata file | Every module |
+| [`property-metadata-complete`](#property-metadata-complete) | Metadata entries have a name, type and description | Every module |
+| **Docker images** | | |
+| [`base-images-pinned`](#base-images-pinned) | `FROM` pins external images by digest | Every tracked Dockerfile |
+| **Tests** | | |
+| [`no-constructor-parameter-mocks`](#no-constructor-parameter-mocks) | Test constructors take no `@Mock` | Every module's tests |
+| [`test-methods-are-annotated`](#test-methods-are-annotated) | Test methods have a JUnit annotation | Every module's tests |
+| **Module registry** | | |
+| [`controller-module-is-registered`](#controller-module-is-registered) | A module with a controller is in `api-modules.properties` | Every module |
+| [`documented-module-has-controllers`](#documented-module-has-controllers) | A `documented` module has a controller | Documented |
 
-`no-trailing-slash` fails a documented module whose controller declares a class-level or method-level mapping path ending in `/`. It reads the `value` and `path` of `@RequestMapping` and of the composed `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping` and `@PatchMapping`. A class-level path of exactly `/` is allowed. A method-level `/` is allowed only when the class declares no mapping path or declares `/`, because Spring joins `@RequestMapping("/dataset/named")` and `@GetMapping("/")` into `/dataset/named/`. Spring 6 matches only the declared form, so a handler declared as `/dataset/named/{id}/` answers 404 to a client that calls `/dataset/named/{id}`, while tests that call the declared form still pass. That is how the operations controllers broke every named-dataset call from the frontend after the WildFly port. To satisfy the rule, drop the trailing slash from the mapping, and write a method-level root as `""` or leave the path out. The rule covers documented modules only, because their clients call slash-less paths. Internal modules are left alone: the hpds `/search/values/` mappings keep their slash because `ResourceWebClient`, their only caller, sends it.
+In the examples below, red lines break the rule and green lines satisfy it. The Javadoc behind each "Rule code" link covers the edge cases.
 
-`base-images-pinned` reads files instead of classes. Every git-tracked file named `Dockerfile`, `Dockerfile.*` or `*.Dockerfile` (such as `bdc.Dockerfile` or `dev.Dockerfile`) in the repository must pin each external base image by digest, as `FROM amazoncorretto:25-alpine@sha256:<digest>`, keeping the tag for readability. A floating tag builds from whatever the registry points it at on build day. A `FROM` that names a stage declared earlier in the same file, such as `FROM builder`, is exempt, and so is `FROM scratch`. `--platform=...` flags are skipped. To satisfy it, copy the digest another Dockerfile in the reactor already uses for the same image, or read it with `docker buildx imagetools inspect <image:tag>`. `base-images-pinned` does not check `USER` or `HEALTHCHECK`; some images declare `HEALTHCHECK NONE` on purpose. It lists files with `git ls-files`, so it needs a git checkout and fails if it finds no Dockerfile at all.
+## API documentation
 
-`request-mapping-names-method` checks every module for a handler method that carries `@RequestMapping` itself with no `method`. Such a mapping answers every HTTP verb, so an endpoint meant for POST also answers GET, PUT, PATCH, DELETE, HEAD and OPTIONS, and the published document lists all seven. Use a composed annotation (`@GetMapping`, `@PostMapping` and the rest), or set `method` to the verbs the endpoint serves, for example `method = {RequestMethod.GET, RequestMethod.POST}`. A class-level `@RequestMapping` only sets a path prefix and is out of scope.
+### `controller-tagged-or-hidden`
 
-`get-has-no-consumes` covers every module. A handler that answers GET, through `@GetMapping` or a `@RequestMapping` whose `method` includes GET or is left empty, sets no `consumes` other than `*/*`. A GET carries no body, so clients send no `Content-Type`, and Spring never matches such a request to the handler. It answers 415, or hands the request to another mapping that fits the path: PSAMA's `GET /accessRule/allTypes` fell through to `GET /accessRule/{accessRuleId}` and answered 400 `Invalid UUID string: allTypes`. A `consumes` on the class's `@RequestMapping` counts too, since Spring applies it to every handler that does not declare its own. To satisfy the rule, drop `consumes` from the GET handler, or set `consumes = "*/*"` when a class level value would otherwise reach it.
+Every controller has exactly one of `@Tag` or `@Hidden`. Use `@Hidden` to leave a controller out of the published document.
 
-`no-entity-parameters` covers every module. No controller handler parameter may be, or contain, a class annotated `@Entity`. The check follows generic arguments at any depth, array component types and `Optional`, so `List<Role>`, `Map<String, List<User>>`, `User[]` and `Optional<User>` all fail, and it applies to every parameter, not only `@RequestBody`. A class counts as an entity by its annotation, not its package, so `User.UserForDisplay` passes. Fields are not followed: a request record with an entity-typed field passes. A bound entity lets a caller set any column Jackson can reach. To satisfy it, bind a request record that lists only the fields the endpoint accepts, and map it onto the entity in the service.
+```diff
++@Tag(name = "Banners", description = "Site banners shown to every user.")
+ @RestController
+ @RequestMapping("/banners")
+ public class BannerController { ... }
+```
 
-`typed-handler-signatures` covers the modules marked `documented`, hidden controllers included. On every handler, the `@RequestBody` parameter type and the return type must name a concrete model. The check looks through `ResponseEntity`, `Mono`, `Optional`, `List`, `Set`, arrays and the type arguments of any other generic class, and at every level it rejects `Object`, a wildcard such as `ResponseEntity<?>`, a type variable, one of those five wrappers used raw, `Map` or any `java.util` map type, `JsonNode` or another Jackson tree type, Spring Data's `Page` or `Slice`, and a class annotated `@Entity`. `String`, `byte[]`, `InputStreamResource`, `Void` and `void` pass. An open shape publishes an empty schema, so a client cannot tell what to send or what comes back. To satisfy it, declare a record that mirrors the body the endpoint already emits. Where a handler returns `ResponseEntity<?>` because it builds both a success body and an error body, declare the success type and throw an exception for the error. The rule reads declared types only, so a `String` return whose body is JSON passes here, and the service's `OpenApiDocumentTest` is what catches it.
+Rule code: [`SwaggerRules.tagOrHidden`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SwaggerRules.java#L26)
 
-`schema-documented-models` covers the modules marked `documented` and the two shared model libraries, `libs/pic-sure-commons/pic-sure-api-model` and `libs/pic-sure-commons/pic-sure-hpds-model`. It starts at every handler's `@RequestBody` type and return type, hidden controllers included, and follows generic arguments, array components, superclasses, the subtypes a `@JsonSubTypes` names, and the type of every serialised field. It stops at JDK, Jackson, Spring and Reactor types. Every class it reaches needs a class-level `@Schema` description. Every field or record component needs a `@Schema` description. Every field that is a value, or a collection, array or `Optional` of values, also needs an `example`. Each is read from whichever of the field and its getter sets it, so the example can sit on the field and the description on the getter. A value is a primitive other than `boolean`, or any JDK class except `Boolean`, `Object`, `Void`, enums and maps, so `BigDecimal`, `LocalDateTime`, `Duration` and `URI` need an example as much as `String` does. Booleans, enums, nested models, maps and Jackson trees need no example. Every enum needs a description on the type and on each constant. Static, synthetic and transient fields are skipped, and so is a field that carries `@JsonIgnore` or `@Schema(hidden = true)` on itself or on its getter. A skipped field's type is not followed either. A violation that says no documented module or shared model library compiles a type means a model exposes a class the rule cannot open, so give that member a type the service owns. The convention, with the house example values, is in `libs/pic-sure-openapi/README.md`.
+### `tag-is-complete`
 
-`no-constructor-parameter-mocks` and `test-methods-are-annotated` read each module's compiled tests, `target/test-classes`, rather than its main classes. A test class is any class whose outermost name ends in `Test`, `Tests` or `IT`. `no-constructor-parameter-mocks` fails a test class constructor that takes a `@Mock` parameter. JUnit builds the test instance before `MockitoExtension` opens the strict stubbing session for the test, so a mock created for the constructor sits outside that session: a stub on it that the test never uses, or calls with other arguments, goes unreported, which is the mistake strict stubs exist to catch. A `@Mock` field, and a `@Mock` parameter on a `@BeforeEach` or `@Test` method, are created inside the session and pass. To satisfy it, move the mock to a field and build the subject in `@BeforeEach`. `test-methods-are-annotated` fails a non-private, non-static instance method that returns `void`, takes no parameters, and carries no annotation from the `org.junit` package tree, directly or on a composed annotation one level up. JUnit 5 `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory`, `@TestTemplate`, the lifecycle annotations and `@Disabled` all count, as does JUnit 4's `org.junit.Test`. That is the shape of a test method, and one without an annotation never runs: it compiles, it reads as coverage, and it cannot fail. The rule reads top-level test classes and their `@Nested` inner classes. A static inner class that is not `@Nested` is a fixture and is skipped, and a method that overrides a supertype method is exempt because the supertype is its caller. To satisfy it, add `@Test`, or make the helper private. Both rules leave `tools/` out, because this module's own test tree holds fixtures that break them on purpose; those fixtures are named like tests so the rules see them, and the surefire `excludes` in the pom keep them from running.
+Every `@Tag` has a name and a description, and neither is blank.
 
-## Rules
+```diff
+-@Tag(name = "Banners")
++@Tag(name = "Banners", description = "Site banners shown to every user.")
+ @RestController
+ public class BannerController { ... }
+```
 
-A failing build names the rule by its slug, for example `controller-tagged-or-hidden failed with 2 violation(s):`. Look the slug up here.
+Rule code: [`SwaggerRules.tagIsComplete`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SwaggerRules.java#L47)
 
-Registry, over every compiled module:
+### `operation-has-summary`
 
-- `documented-module-has-controllers`: every module `api-modules.properties` marks `documented` was compiled and declares at least one controller.
-- `controller-module-is-registered`: every module that declares a controller is listed in `api-modules.properties`.
+Every handler in a tagged controller has an `@Operation` with a summary, unless the handler is `@Hidden`.
 
-Swagger documentation, over the modules marked `documented`:
+```diff
++@Operation(summary = "List active banners")
+ @GetMapping("/active")
+ public List<Banner> activeBanners() { ... }
+```
 
-- `controller-tagged-or-hidden`: every controller carries exactly one of `@Tag` or `@Hidden`.
-- `tag-is-complete`: every `@Tag` has a non-blank name and a non-blank description.
-- `operation-has-summary`: every handler in a tagged controller, unless it is `@Hidden`, carries an `@Operation` with a non-blank summary.
-- `responses-are-declared`: every such handler declares at least one `@ApiResponse`, at least one of them a 2xx, and each with a valid code and a non-blank description.
-- `docs-do-not-restate-authorities`: no `@Tag` description or `@Operation` summary or description names an authority that the module's guards require.
+Rule code: [`SwaggerRules.operationHasSummary`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SwaggerRules.java#L70)
 
-Authorization, over every compiled module:
+### `responses-are-declared`
 
-- `no-replaced-security-annotations`: nothing carries `@RolesAllowed`, `@PermitAll`, `@DenyAll` or `@Secured`.
-- `preauthorize-only-on-handlers`: `@PreAuthorize` sits only on controller handler methods.
-- `preauthorize-uses-standard-form`: every `@PreAuthorize` is `hasAnyAuthority(...)` or `hasAuthority(...)` with distinct literal values, each a known authority.
-- `guards-enable-method-security`: a module that uses `@PreAuthorize` declares `@EnableMethodSecurity` with pre/post support on.
-- `no-role-checks`: no code calls `hasRole`, `hasAnyRole` or `isUserInRole` on a Spring Security, actuator, Servlet or JAX-RS type.
+Every handler in a tagged controller declares at least one 2xx `@ApiResponse`, unless the handler is `@Hidden`. Each response needs a valid code and a description.
 
-Authorization, over PSAMA only:
+```diff
+ @Operation(summary = "Get a banner")
++@ApiResponse(responseCode = "200", description = "The banner.")
+ @ApiResponse(responseCode = "404", description = "No banner has this id.")
+ @GetMapping("/{id}")
+ public Banner banner(@PathVariable("id") UUID id) { ... }
+```
 
-- `handler-declares-authorization`: every handler carries exactly one of `@PreAuthorize` or `@PublicEndpoint` on the method, and no class carries `@PublicEndpoint`.
+Rule code: [`SwaggerRules.responsesAreDeclared`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SwaggerRules.java#L113)
 
-Error handling, over every compiled module:
+### `docs-do-not-restate-authorities`
 
-- `catch-all-advice-extends-base`: a `@ControllerAdvice` or `@RestControllerAdvice` that handles `Exception`, `RuntimeException` or `Throwable` extends `ResponseEntityExceptionHandler`.
+`@Tag` and `@Operation` text does not name an authority that the module's guards require. The published document already adds "Required authorities: ..." from `@PreAuthorize`, and a second copy goes stale.
 
-Audit labels, over every compiled module:
+```diff
+-@Operation(summary = "Delete a user", description = "Requires SUPER_ADMIN.")
++@Operation(summary = "Delete a user")
+ @PreAuthorize("hasAuthority('SUPER_ADMIN')")
+ @DeleteMapping("/users/{id}")
+ public void deleteUser(@PathVariable("id") UUID id) { ... }
+```
 
-- `handler-has-audit-event`: every handler carries `@AuditEvent`.
-- `internal-handlers-use-internal-audit-action`: a handler that maps a path with an `internal` segment has an `@AuditEvent` action starting with `internal_`, and no other handler does.
+Rule code: [`SwaggerRules.documentationDoesNotRestateAuthorities`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SwaggerRules.java#L181)
 
-Audit labels, over the modules marked `gateway-labelled`:
+## Request and response types
 
-- `gateway-audit-table-matches-handler-labels`: the gateway's audit table gives each handler's public path and verb that handler's own `@AuditEvent` type and action, and every table entry other than `mcp.request` is the first match for at least one handler.
+### `typed-handler-signatures`
 
-Request mappings, over every compiled module:
+A handler's `@RequestBody` and return type name a concrete type, so the published schema tells a client what to send and what comes back. This applies to hidden controllers too.
 
-- `path-variables-in-template`: every `@PathVariable` that names its variable appears as `{name}` in at least one path its handler maps.
-- `request-mapping-names-method`: every handler method that carries `@RequestMapping` itself names at least one verb in its `method`.
-- `get-has-no-consumes`: a handler that answers GET sets no `consumes` other than `*/*`, on itself or through its class.
+```diff
+ @GetMapping("/{id}")
+-public ResponseEntity<?> banner(@PathVariable("id") UUID id) { ... }
++public ResponseEntity<Banner> banner(@PathVariable("id") UUID id) { ... }
+```
 
-Configuration, over every compiled module:
+- Rejected at any depth: `Object`, wildcards, type variables, raw wrappers such as `ResponseEntity`, maps, `JsonNode`, `Page`, `Slice` and `@Entity` classes.
+- If the handler returns `ResponseEntity<?>` to cover an error body, declare the success type and throw an exception for the error.
 
-- `value-strings-well-formed`: every `@Value` string closes each placeholder and expression, leaves no brace over, and names a plain key in each placeholder.
-- `value-keys-declared`: every key a module's `@Value` strings read is declared in that module's configuration metadata.
-- `property-metadata-complete`: every entry in `additional-spring-configuration-metadata.json` has a name, a type and a description, and no name repeats.
+Rule code: [`SignatureRules.typedHandlerSignatures`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SignatureRules.java#L52)
 
-Request mappings, over the modules marked `documented`:
+### `schema-documented-models`
 
-- `no-trailing-slash`: no class-level or method-level mapping path on a controller ends in `/`, except a bare `/` that serves the root.
+Every model a handler binds or returns has a `@Schema` description on the type and on each field. Fields that hold values also need an example. The rule follows nested models, including those in the two shared model libraries, `pic-sure-api-model` and `pic-sure-hpds-model`.
 
-Docker images, over every git-tracked Dockerfile:
+```diff
++@Schema(description = "A study a researcher can query.")
+ public record Study(
+-    String accession,
+-    boolean open
++    @Schema(description = "The study accession.", example = "phs000007") String accession,
++    @Schema(description = "Whether every researcher may query the study.") boolean open
+ ) {}
+```
 
-- `base-images-pinned`: every `FROM` that names an external image pins it by an `@sha256:` digest.
+- No example needed: booleans, enums, maps, Jackson trees and nested models.
+- Enums need a description on the type and on each constant.
+- Skipped: `@JsonIgnore` and `@Schema(hidden = true)` fields.
+- Take example values from the [`@Schema` convention](../../libs/pic-sure-openapi/README.md#the-schema-convention).
 
-Persistence, over every compiled module:
+Rule code: [`SchemaRules.documentedModels`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SchemaRules.java#L64)
 
-- `no-entity-parameters`: no controller handler parameter is, or contains, a class annotated `@Entity`.
+### `no-entity-parameters`
 
-Contracts, over the modules marked `documented`:
+No handler parameter is, or contains, an `@Entity` class. A bound entity lets a caller set any column Jackson can reach. Bind a request record with only the fields the endpoint accepts, and map it to the entity in the service.
 
-- `typed-handler-signatures`: every handler's `@RequestBody` type and return type names a concrete model, with no `Object`, wildcard, type variable, raw wrapper, map, Jackson tree type, Spring Data page or `@Entity` at any depth.
-- `schema-documented-models`: every model reachable from a handler's `@RequestBody` type or return type, in those modules and in the two shared model libraries, carries a `@Schema` description on the type and on each serialised, unhidden field or enum constant, and an example on each value field and each collection, array or `Optional` of values.
+```diff
+ @PostMapping("/role")
+-public RoleView createRole(@RequestBody Role role) { ... }
++public RoleView createRole(@RequestBody CreateRoleRequest request) { ... }
+```
 
-Test conventions, over every module's compiled tests:
+Rule code: [`EntityBoundaryRules.noEntityParameters`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/EntityBoundaryRules.java#L30)
 
-- `no-constructor-parameter-mocks`: no test class constructor takes a parameter annotated `@Mock`.
-- `test-methods-are-annotated`: every non-private, non-static `void` method with no parameters in a test class or its `@Nested` inner classes carries a JUnit annotation, unless it overrides a supertype method.
+## Request mappings
 
-It is not listed in the root pom's `<modules>` because it has to run after the reactor has compiled. With `-T1C`, Maven schedules modules by dependency graph rather than by declaration order, so a plain module entry gives no guarantee it runs last.
+### `no-trailing-slash`
 
-It reads compiled classes from each module's `target/classes` instead of declaring Maven dependencies on the services it checks. Every service repackages into a fat Spring Boot jar with its classes under `BOOT-INF/classes`, which is invisible to a dependent module. Each module is imported on its own, with every module's `target/classes` available to resolve a supertype declared elsewhere in the reactor, so a service advice that extends a library's base class is checked against the whole hierarchy. The test conventions read `target/test-classes` the same way, with every module's main and test classes available to resolve a base test class declared in another module. Mockito and JUnit annotation types are matched by name, so this module depends on neither.
+No controller mapping path ends in `/`. Spring 6 matches only the declared form, so `/dataset/named/{id}/` returns 404 to a client that calls `/dataset/named/{id}`.
 
-`make verify` does not rebuild the reactor. If you edit a controller and run `make verify` without a fresh build, it checks the stale `target/classes` and can report green on code that no longer matches. Run `make build` first. The same goes for a test class and `target/test-classes`, which `make build` compiles too.
+```diff
+-@GetMapping("/dataset/named/{id}/")
++@GetMapping("/dataset/named/{id}")
+ public NamedDataset namedDataset(@PathVariable("id") UUID id) { ... }
+```
 
-If `controller-module-is-registered` fires, a module declares a controller that `api-modules.properties` does not list. Add it there as `documented`, or as `internal: <reason>` if it is not a client API.
+For the root of a class-level path, write `@GetMapping` with no path instead of `@GetMapping("/")`.
 
-Because this module sits outside the root pom's `<modules>`, IntelliJ will not import it when you open the reactor from the root. Open it separately, and set `-Dreactor.root=<repo root>` on any test run started from the IDE.
+Rule code: [`MappingPathRules.noTrailingSlash`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/MappingPathRules.java#L22)
 
-These rules check annotations on compiled bytecode, not the OpenAPI document Springdoc actually serves. A green run here does not guarantee the published document is correct.
+### `path-variables-in-template`
+
+A `@PathVariable` that names its variable matches a `{name}` in the handler's path. Without a match, Spring returns 500 for every request to that handler.
+
+```diff
+-@GetMapping("/users/{id}")
++@GetMapping("/users/{userId}")
+ public UserView user(@PathVariable("userId") UUID userId) { ... }
+```
+
+A `@PathVariable` with no explicit name is not checked.
+
+Rule code: [`RoutingRules.pathVariablesAppearInTemplate`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/RoutingRules.java#L36)
+
+### `request-mapping-names-method`
+
+A handler method with `@RequestMapping` names its HTTP verbs. Without them the endpoint answers every verb. Prefer `@GetMapping`, `@PostMapping` and the rest, or set `method`.
+
+```diff
+-@RequestMapping("/query/sync")
++@PostMapping("/query/sync")
+ public QueryResult querySync(@RequestBody QueryRequest request) { ... }
+```
+
+`@RequestMapping` on a class only sets a path prefix, so it needs no verb.
+
+Rule code: [`RequestMethodRules.requestMappingNamesMethod`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/RequestMethodRules.java#L21)
+
+### `get-has-no-consumes`
+
+A GET handler does not set `consumes`. A GET has no body, so clients send no `Content-Type` and Spring never matches the request to the handler. The caller gets a 415, or another handler answers.
+
+```diff
+-@GetMapping(path = "/accessRule/allTypes", consumes = "application/json")
++@GetMapping("/accessRule/allTypes")
+ public List<String> allTypes() { ... }
+```
+
+If the class's `@RequestMapping` sets `consumes`, put `consumes = "*/*"` on the GET handler.
+
+Rule code: [`ContentTypeRules.getDoesNotNarrowConsumes`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/ContentTypeRules.java#L27)
+
+## Authorization
+
+### `handler-declares-authorization`
+
+Every PSAMA handler has exactly one of `@PreAuthorize` or `@PublicEndpoint`, on the method. PSAMA is the only module covered, because it is the only one whose handlers decide their own authorization.
+
+```diff
++@PublicEndpoint(Access.AUTHENTICATED)
+ @GetMapping("/user/me")
+ public UserView me() { ... }
+```
+
+- `Access.AUTHENTICATED`: any logged-in caller may use the endpoint.
+- `Access.ANONYMOUS`: no token needed. The route must also be listed in `security.public-routes.shipped`.
+- `@PublicEndpoint` does not open an endpoint. It records the decision, and PSAMA's filter chain enforces it.
+
+Rule code: [`SecurityRules.handlersDeclareAuthorization`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SecurityRules.java#L182)
+
+### `preauthorize-uses-standard-form`
+
+`@PreAuthorize` is `hasAuthority('A')` or `hasAnyAuthority('A', 'B')`, with literal names. `hasRole('ADMIN')` looks for `ROLE_ADMIN`, and no authority in this reactor has that prefix, so it denies everyone.
+
+```diff
+-@PreAuthorize("hasRole('ADMIN')")
++@PreAuthorize("hasAnyAuthority('ADMIN', 'SUPER_ADMIN')")
+ @GetMapping("/users")
+ public List<UserView> users() { ... }
+```
+
+Each name must be a field of PSAMA's [`AuthNaming.AuthRoleNaming`](../../services/pic-sure-auth-microapp/pic-sure-auth-services/src/main/java/edu/harvard/hms/dbmi/avillach/auth/utils/AuthNaming.java). Add a new authority there first.
+
+Rule code: [`SecurityRules.preAuthorizeNamesAuthorities`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SecurityRules.java#L132)
+
+### `preauthorize-only-on-handlers`
+
+`@PreAuthorize` goes on controller handler methods, not on classes or service methods. Spring enforces it in those places, but the published document does not show it.
+
+```diff
+-@PreAuthorize("hasAuthority('ADMIN')")
+ @RestController
+ public class UserController {
+
++    @PreAuthorize("hasAuthority('ADMIN')")
+     @GetMapping("/users")
+     public List<UserView> users() { ... }
+ }
+```
+
+Rule code: [`SecurityRules.preAuthorizeOnlyOnHandlers`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SecurityRules.java#L105)
+
+### `guards-enable-method-security`
+
+A module that uses `@PreAuthorize` has a class with `@EnableMethodSecurity`. Without it, Spring ignores every guard in the module.
+
+```diff
+ @Configuration
++@EnableMethodSecurity
+ public class SecurityConfig { ... }
+```
+
+`prePostEnabled = false` also fails, because it turns the guards off.
+
+Rule code: [`SecurityRules.methodSecurityEnabled`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SecurityRules.java#L155)
+
+### `no-replaced-security-annotations`
+
+No class or method uses `@RolesAllowed`, `@PermitAll`, `@DenyAll` or `@Secured`. Spring ignores them here, so they protect nothing.
+
+```diff
+-@RolesAllowed("ADMIN")
++@PreAuthorize("hasAuthority('ADMIN')")
+ @GetMapping("/users")
+ public List<UserView> users() { ... }
+```
+
+Rule code: [`SecurityRules.noReplacedSecurityAnnotations`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SecurityRules.java#L76)
+
+### `no-role-checks`
+
+No code calls `hasRole`, `hasAnyRole` or `isUserInRole`. This is the `ROLE_` prefix problem from `preauthorize-uses-standard-form`, caught in filter chains and request checks.
+
+```diff
+ http.authorizeHttpRequests(auth -> auth
+-    .requestMatchers("/admin/**").hasRole("ADMIN")
++    .requestMatchers("/admin/**").hasAuthority("ADMIN")
+     .anyRequest().authenticated()
+ );
+```
+
+Rule code: [`SecurityRules.noRoleChecks`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SecurityRules.java#L215)
+
+## Audit labels
+
+### `handler-has-audit-event`
+
+Every handler has `@AuditEvent`, which gives its requests a type and an action in the audit log. Without it they are logged as `UNLABELED`. No module is exempt.
+
+```diff
++@AuditEvent(type = "OTHER", action = "banner.list_active")
+ @GetMapping("/active")
+ public List<Banner> activeBanners() { ... }
+```
+
+Rule code: [`AuditRules.auditEventOnEveryHandler`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L46)
+
+### `internal-handlers-use-internal-audit-action`
+
+If a handler's path has an `internal` segment, its audit action starts with `internal_`. No other handler uses that prefix. An audit search can then separate service-to-service calls from client calls.
+
+```diff
+-@AuditEvent(type = "OTHER", action = "query.read")
++@AuditEvent(type = "OTHER", action = "internal_query.read")
+ @GetMapping("/internal/queries/{picsureId}")
+ public StoredQuery query(@PathVariable("picsureId") UUID picsureId) { ... }
+```
+
+- Name the action `internal_<resource>.<verb>`. The rule checks only the prefix.
+- Split a handler that maps both internal and public paths into two.
+- After a rename, update the test that pins the label and any saved audit search that uses it.
+
+Rule code: [`AuditRules.internalHandlersUseInternalAuditAction`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L71)
+
+### `gateway-audit-table-matches-handler-labels`
+
+The query and operations services send no audit events of their own, so the gateway's event is the only record of their requests. The gateway labels that event from `picsure.gateway.audit.routes` in its [`application.yml`](../../services/pic-sure-gateway/src/main/resources/application.yml). For every public handler in those services, the table gives the same type and action as the handler's `@AuditEvent`. A request that matches no entry is logged as `OTHER`.
+
+For a `DELETE /operations/configuration/admin/{id}` handler with `@AuditEvent(type = "ADMIN", action = "configuration.delete")`:
+
+```diff
+ picsure:
+   gateway:
+     audit:
+       routes:
++        - pattern: '^/operations/configuration/admin/[^/]+$'
++          method: DELETE
++          event-type: ADMIN
++          action: configuration.delete
+```
+
+- The first matching entry wins, so put a specific pattern above a general one.
+- Remove an entry when its handler goes away. An entry that is the first match for no handler fails too, except `mcp.request`.
+- Mark a service that sends no audit events with its gateway route id: `documented; gateway-labelled: operations`.
+- Paths with an `internal` segment are not checked, because the gateway does not route them.
+
+Rule code: [`AuditRules.gatewayAuditTableMatchesHandlerLabels`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L118)
+
+## Error handling
+
+### `catch-all-advice-extends-base`
+
+A `@ControllerAdvice` or `@RestControllerAdvice` that handles `Exception`, `RuntimeException` or `Throwable` extends `ResponseEntityExceptionHandler`. Otherwise client errors that Spring would answer with a 4xx, such as an unreadable body or a wrong method, become 500s.
+
+```diff
+ @RestControllerAdvice
+-public class ErrorAdvice {
++public class ErrorAdvice extends ResponseEntityExceptionHandler {
+
+     @ExceptionHandler(Exception.class)
+     public ResponseEntity<ErrorBody> unexpected(Exception e) { ... }
+ }
+```
+
+- Override `handleExceptionInternal` to keep the service's own error body.
+- If the service already handles an exception the base class handles, move that code into the base-class override. Spring will not start with both.
+
+Rule code: [`ExceptionAdviceRules.catchAllAdviceExtendsBaseHandler`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/ExceptionAdviceRules.java#L36)
+
+## Configuration
+
+### `value-strings-well-formed`
+
+Every `@Value` placeholder is closed and names a plain key. Spring does not fail on a malformed one. It injects the text `${mail.subject` as the value.
+
+```diff
+-@Value("${mail.subject")
++@Value("${mail.subject}")
+ private String subject;
+```
+
+Rule code: [`ConfigurationRules.valueStringsAreWellFormed`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/ConfigurationRules.java#L40)
+
+### `value-keys-declared`
+
+Every key a module reads with `@Value` is declared in its `src/main/resources/META-INF/additional-spring-configuration-metadata.json`. That file is the module's one list of settings, and IDEs use it for completion.
+
+For a class that reads `@Value("${mail.subject}")`:
+
+```diff
+ {
+   "properties": [
++    {
++      "name": "mail.subject",
++      "type": "java.lang.String",
++      "description": "Subject line of the access-grant email."
++    }
+   ]
+ }
+```
+
+Add a `defaultValue` when the `@Value` has one.
+
+Rule code: [`ConfigurationRules.valueKeysAreDeclared`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/ConfigurationRules.java#L62)
+
+### `property-metadata-complete`
+
+Every entry in that metadata file has a name, a type and a description, and no name appears twice.
+
+```diff
+ {
+   "properties": [
+     {
+       "name": "mail.subject",
+-      "type": "java.lang.String"
++      "type": "java.lang.String",
++      "description": "Subject line of the access-grant email."
+     }
+   ]
+ }
+```
+
+Rule code: [`ConfigurationRules.metadataIsComplete`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/ConfigurationRules.java#L84)
+
+## Docker images
+
+### `base-images-pinned`
+
+Every `FROM` that names an external image pins it by digest, so two builds of one commit use the same base. Keep the tag so people can read the version.
+
+```diff
+-FROM amazoncorretto:25-alpine
++FROM amazoncorretto:25-alpine@sha256:<digest>
+```
+
+- Copy the digest from another Dockerfile in this repository that uses the image, or run `docker buildx imagetools inspect <image:tag>`.
+- Exempt: `FROM scratch`, and a stage declared earlier in the same file.
+
+Rule code: [`DockerfileRules.baseImagesArePinned`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/DockerfileRules.java#L86)
+
+## Tests
+
+Both rules read classes whose names end in `Test`, `Tests` or `IT`.
+
+### `no-constructor-parameter-mocks`
+
+No test class constructor takes a `@Mock`. JUnit creates that mock before Mockito starts strict stubbing, so Mockito never reports an unused or mismatched stub on it. Use a field and `@BeforeEach`.
+
+```diff
+ @ExtendWith(MockitoExtension.class)
+ class BannerServiceTest {
+
+-    private final BannerService service;
+-
+-    BannerServiceTest(@Mock BannerRepository repository) {
+-        service = new BannerService(repository);
+-    }
++    @Mock
++    private BannerRepository repository;
++
++    private BannerService service;
++
++    @BeforeEach
++    void setUp() {
++        service = new BannerService(repository);
++    }
+ }
+```
+
+Rule code: [`TestConventionRules.noConstructorParameterMocks`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/TestConventionRules.java#L35)
+
+### `test-methods-are-annotated`
+
+A `void` method with no parameters in a test class has a JUnit annotation. Without one it compiles and looks like a test, but never runs. Make helper methods `private`.
+
+```diff
++@Test
+ void expiredBannerIsHidden() { ... }
+```
+
+Rule code: [`TestConventionRules.testMethodsAreAnnotated`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/TestConventionRules.java#L65)
+
+## Module registry
+
+[`api-modules.properties`](src/test/resources/api-modules.properties) lists every module that has a controller and says whether clients use its API. These two rules keep the list accurate.
+
+### `controller-module-is-registered`
+
+Every module with a controller is listed, as `documented` or as `internal: <reason>`. Use `internal` when clients never call it.
+
+```diff
++services/pic-sure-example-service = documented
+```
+
+Rule code: [`RegistryRules.controllerModulesAreRegistered`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/RegistryRules.java#L42)
+
+### `documented-module-has-controllers`
+
+Every module marked `documented` was compiled and has a controller. Remove the entry when a module goes away. If the module still exists, run `make build`.
+
+```diff
+-services/pic-sure-retired-service = documented
+```
+
+Rule code: [`RegistryRules.documentedModulesYieldControllers`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/RegistryRules.java#L20)
+
+## How it works
+
+- **It runs after the reactor.** The root pom's `<modules>` does not list this module, because Maven gives no guarantee that a listed module runs last.
+- **It reads `target/classes` and `target/test-classes`.** Services are packaged as Spring Boot jars, which hide their classes from other modules, so this module cannot depend on them.
+- **It matches annotations by name.** The rule code needs neither Spring nor Swagger on its classpath.
+- **It does not read the served OpenAPI document.** Each service's `OpenApiDocumentTest` checks that.
+
+IntelliJ does not import this module with the reactor. Open it separately, and set `-Dreactor.root=<repo root>` on test runs started from the IDE.

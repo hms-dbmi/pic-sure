@@ -71,7 +71,7 @@ class InternalQueryWireTest {
         mockMvc.perform(
             post("/internal/queries").header(InternalTokenFilter.HEADER, validToken).contentType(MediaType.APPLICATION_JSON).content(
                 "{\"query\":\"{\\\"q\\\":1}\",\"status\":\"QUEUED\",\"picsureId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\","
-                    + "\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\",\"consents\":{\"\\\\_consents\\\\\":[\"phs1.c1\"]},"
+                    + "\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\",\"consents\":[\"phs1.c1\"],"
                     + "\"trigger\":\"FIRST_SUBMIT\",\"queryToVariantUuid\":\"3d2f7c1a-9b4e-5c6d-8e7f-0a1b2c3d4e5f\"}"
             )
         ).andExpect(status().isCreated()).andExpect(content().string("{\"picsureId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\"}"));
@@ -82,7 +82,7 @@ class InternalQueryWireTest {
         mockMvc.perform(
             post("/internal/queries").header(InternalTokenFilter.HEADER, validToken).contentType(MediaType.APPLICATION_JSON).content(
                 "{\"query\":\"{\\\"q\\\":1}\",\"status\":\"QUEUED\",\"picsureId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\","
-                    + "\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\",\"consents\":{\"\\\\_consents\\\\\":[\"phs1.c1\"]},"
+                    + "\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\",\"consents\":[\"phs1.c1\"],"
                     + "\"trigger\":\"FIRST_SUBMIT\",\"queryToVariantUuid\":\"3d2f7c1a-9b4e-5c6d-8e7f-0a1b2c3d4e5f\",\"sample\":true,"
                     + "\"resultType\":\"DATAFRAME_PFB\"}"
             )
@@ -119,7 +119,7 @@ class InternalQueryWireTest {
         mockMvc.perform(
             post("/internal/queries").header(InternalTokenFilter.HEADER, validToken).contentType(MediaType.APPLICATION_JSON).content(
                 "{\"query\":\"{\\\"q\\\":1}\",\"status\":\"QUEUED\",\"picsureId\":\"8694e3d4-5cb4-410f-8431-993445e6d3f6\","
-                    + "\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\",\"consents\":{\"\\\\_consents\\\\\":[\"phs2.c1\",\"phs1.c1\"]},"
+                    + "\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\",\"consents\":[\"phs2.c1\",\"phs1.c1\"],"
                     + "\"trigger\":\"FIRST_SUBMIT\",\"queryToVariantUuid\":\"3d2f7c1a-9b4e-5c6d-8e7f-0a1b2c3d4e5f\"}"
             )
         ).andExpect(status().isCreated());
@@ -135,7 +135,7 @@ class InternalQueryWireTest {
             )
             .contains(
                 ",\"readyTime\":null,\"userUuid\":\"5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11\","
-                    + "\"consents\":{\"\\\\_consents\\\\\":[\"phs1.c1\",\"phs2.c1\"]},\"runId\":\""
+                    + "\"consents\":[\"phs1.c1\",\"phs2.c1\"],\"runId\":\""
             ).matches(".*,\"runId\":\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\"}$");
     }
 

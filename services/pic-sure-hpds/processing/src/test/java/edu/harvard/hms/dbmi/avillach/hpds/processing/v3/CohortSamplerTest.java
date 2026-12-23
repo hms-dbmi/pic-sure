@@ -4,6 +4,7 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.PhenoCube;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.AuthorizationFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.UserConsent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -26,7 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -43,7 +46,7 @@ class CohortSamplerTest {
     private static final String NO_MEMBER_WARNING = "has no member in any of";
 
     @Mock
-    private PhenotypicObservationStore store;
+    private PartitionedPhenotypicObservationStore store;
 
     @Test
     void cohortAtOrBelowMinSizeReturnsEveryone() {
@@ -74,20 +77,23 @@ class CohortSamplerTest {
     void noGroupsReturnsMinSizeFromTheCohort() {
         Set<Integer> cohort = range(1, 1000);
 
-        Set<Integer> sample = sample(100, query(List.of()), cohort);
+        Set<Integer> sample = sample(100, noConsentsQuery(), cohort);
 
         assertEquals(100, sample.size());
     }
 
     @Test
-    void noConsentsFilterGivesOneGroupOfTheCohort() {
+    void authorizationFiltersWithoutConsentsGiveOneGroupOfTheCohort() {
         Set<Integer> cohort = range(1, 1000);
-        Query query = query(List.of(new AuthorizationFilter(HARMONIZED, Set.of("harmonized.c1"))));
+        Query query = query(
+            List.of(new AuthorizationFilter(HARMONIZED, Set.of("harmonized.c1")), new AuthorizationFilter(CONSENTS, Set.of("phs000001.c1"))),
+            Set.of()
+        );
 
         Set<Integer> sample = sample(100, query, cohort);
 
         assertEquals(100, sample.size());
-        assertEquals(sample(100, query(List.of()), cohort), sample);
+        assertEquals(sample(100, noConsentsQuery(), cohort), sample);
         verifyNoInteractions(store);
         List<Integer> ordered = List.copyOf(new TreeSet<>(sample));
         long breaks = IntStream.range(1, ordered.size()).filter(index -> ordered.get(index) != ordered.get(index - 1) + 1).count();
@@ -162,12 +168,10 @@ class CohortSamplerTest {
     }
 
     @Test
-    void severalConsentsEntriesUseTheUnionOfTheirValues() {
+    void consentValuesTheCallerDoesNotHoldAreNotGroups() {
         storeConsents(Map.of("phs000001.c1", range(1, 300), "phs000002.c1", range(301, 600), "phs000003.c1", range(601, 900)));
         Set<Integer> cohort = range(1, 900);
-        Query query = query(
-            List.of(new AuthorizationFilter(CONSENTS, Set.of("phs000001.c1")), new AuthorizationFilter(CONSENTS, Set.of("phs000002.c1")))
-        );
+        Query query = consentsQuery("phs000001.c1", "phs000002.c1");
 
         Set<Integer> sample = sample(100, query, cohort);
 
@@ -213,8 +217,6 @@ class CohortSamplerTest {
 
         assertEquals(Set.of(), sample(100, consentsQuery("phs000001.c1"), cohort));
         assertEquals(Set.of(), sample(100, consentsQuery("phs999999.c1"), cohort));
-        assertEquals(Set.of(), sample(100, consentsQuery(), cohort));
-        assertEquals(Set.of(), sample(100, query(List.of(new AuthorizationFilter(CONSENTS, null))), cohort));
 
         assertTrue(output.getOut().contains("cohort of 500 participants has no member in any of the 1 consent groups"));
         assertFalse(output.getOut().contains("phs000001"));
@@ -222,28 +224,25 @@ class CohortSamplerTest {
     }
 
     @Test
-    void consentsFilterWithNoValuesOrWithANullValueAddsNoGroupAndDoesNotFail(CapturedOutput output) {
+    void nullConsentValueAddsNoGroupAndDoesNotFail(CapturedOutput output) {
         storeConsents(Map.of("phs000001.c1", range(1, 250), "phs000002.c1", range(221, 400)));
         Set<Integer> cohort = range(1, 400);
         Query oneGroup = consentsQuery("phs000001.c1");
         Query oneGroupAndANullValue = consentsQuery("phs000001.c1", null);
-        Query oneGroupBesideAFilterWithNoValues =
-            query(List.of(new AuthorizationFilter(CONSENTS, null), new AuthorizationFilter(CONSENTS, Set.of("phs000001.c1"))));
         Query onlyANullValue = consentsQuery((String) null);
 
         Set<Integer> fromOneGroup = sample(100, oneGroup, cohort);
 
         assertEquals(100, fromOneGroup.size());
         assertEquals(fromOneGroup, sample(100, oneGroupAndANullValue, cohort));
-        assertEquals(fromOneGroup, sample(100, oneGroupBesideAFilterWithNoValues, cohort));
-        assertEquals(Set.of(), sample(100, onlyANullValue, cohort));
-        assertTrue(output.getOut().contains("cohort of 400 participants has no member in any of the 0 consent groups"));
+        assertEquals(sample(100, noConsentsQuery(), cohort), sample(100, onlyANullValue, cohort));
+        assertFalse(output.getOut().contains(NO_MEMBER_WARNING));
         assertFalse(output.getOut().contains(MISSING_CONCEPT_WARNING));
     }
 
     @Test
     void missingConsentsConceptGivesAnEmptySample(CapturedOutput output) {
-        when(store.getCube(CONSENTS)).thenReturn(Optional.empty());
+        when(store.getCube(CONSENTS, Set.of("phs000001.c1", "phs000002.c1"))).thenReturn(Optional.empty());
 
         assertEquals(Set.of(), sample(100, consentsQuery("phs000001.c1", "phs000002.c1"), range(1, 500)));
 
@@ -255,7 +254,7 @@ class CohortSamplerTest {
 
     @Test
     void consentsConceptThatIsNotTextGivesAnEmptySample(CapturedOutput output) {
-        when(store.getCube(CONSENTS)).thenReturn(Optional.of(new PhenoCube<>(CONSENTS, Double.class)));
+        when(store.getCube(CONSENTS, Set.of("phs000001.c1"))).thenReturn(Optional.of(new PhenoCube<>(CONSENTS, Double.class)));
 
         assertEquals(Set.of(), sample(100, consentsQuery("phs000001.c1"), range(1, 500)));
 
@@ -266,21 +265,31 @@ class CohortSamplerTest {
     }
 
     @Test
-    void harmonizedAndTopmedFiltersAddNoGroups() {
-        storeConsents(Map.of("phs000001.c1", range(1, 300)));
+    void authorizationFiltersBesideConsentsAddNoGroups() {
+        storeConsents(Map.of("phs000001.c1", range(1, 300), "phs000002.c1", range(301, 600)));
         Query query = query(
             List.of(
-                new AuthorizationFilter(HARMONIZED, Set.of("harmonized.c1")), new AuthorizationFilter(CONSENTS, Set.of("phs000001.c1")),
+                new AuthorizationFilter(HARMONIZED, Set.of("harmonized.c1")), new AuthorizationFilter(CONSENTS, Set.of("phs000002.c1")),
                 new AuthorizationFilter(TOPMED, Set.of("topmed.c1"))
-            )
+            ),
+            Set.of("phs000001.c1")
         );
 
         Set<Integer> sample = sample(100, query, range(1, 600));
 
         assertEquals(100, sample.size());
         assertTrue(range(1, 300).containsAll(sample));
-        verify(store, never()).getCube(HARMONIZED);
-        verify(store, never()).getCube(TOPMED);
+        verify(store, never()).getCube(eq(HARMONIZED), any());
+        verify(store, never()).getCube(eq(TOPMED), any());
+    }
+
+    @Test
+    void consentsConceptIsReadFromTheCallersPartitionsOnly() {
+        storeConsents(Map.of("phs000001.c1", range(1, 300), "phs000002.c1", range(301, 600)));
+
+        sample(100, consentsQuery("phs000002.c1", "phs000001.c1"), range(1, 600));
+
+        verify(store).getCube(CONSENTS, Set.of("phs000001.c1", "phs000002.c1"));
     }
 
     @Test
@@ -312,7 +321,7 @@ class CohortSamplerTest {
         Map<String, TreeSet<Integer>> live = storeConsents(Map.of("phs000001.c1", range(1, 250), "phs000002.c1", range(221, 400)));
         Map<String, TreeSet<Integer>> before = new TreeMap<>();
         live.forEach((value, members) -> before.put(value, new TreeSet<>(members)));
-        PhenoCube<?> cube = store.getCube(CONSENTS).orElseThrow();
+        PhenoCube<?> cube = store.getCube(CONSENTS, Set.of("phs000001.c1", "phs000002.c1")).orElseThrow();
 
         sample(100, consentsQuery("phs000001.c1", "phs000002.c1"), range(1, 400));
         sample(100, consentsQuery("phs000001.c1", "phs000002.c1"), range(200, 320));
@@ -385,7 +394,7 @@ class CohortSamplerTest {
     @Test
     void extremeIdsInTheWalkedCohortStayInsideTheCohort() {
         Set<Integer> cohort = new HashSet<>(Set.of(Integer.MIN_VALUE, -2_000_000_000, -5, -1, 0, 7, 2_000_000_000, Integer.MAX_VALUE));
-        Query query = query(List.of());
+        Query query = noConsentsQuery();
 
         Set<Integer> sample = sample(3, query, cohort);
 
@@ -482,16 +491,23 @@ class CohortSamplerTest {
         doAnswer(invocation -> {
             assertEquals(CONSENTS, invocation.getArgument(0), "only the consents concept may be read");
             return Optional.of(cube);
-        }).when(store).getCube(anyString());
+        }).when(store).getCube(anyString(), any());
         return categoryMap;
     }
 
     private static Query consentsQuery(String... values) {
-        return query(List.of(new AuthorizationFilter(CONSENTS, new HashSet<>(Arrays.asList(values)))));
+        return query(List.of(), new HashSet<>(Arrays.asList(values)));
     }
 
-    private static Query query(List<AuthorizationFilter> authorizationFilters) {
-        return new Query(List.of("\\demographics\\age\\"), authorizationFilters, null, List.of(), ResultType.DATAFRAME, null, null, true);
+    private static Query noConsentsQuery() {
+        return query(List.of(), Set.of());
+    }
+
+    private static Query query(List<AuthorizationFilter> authorizationFilters, Set<String> consents) {
+        Set<UserConsent> userConsents = consents.stream().map(UserConsent::new).collect(Collectors.toSet());
+        return new Query(
+            List.of("\\demographics\\age\\"), authorizationFilters, userConsents, null, List.of(), ResultType.DATAFRAME, null, null, true
+        );
     }
 
     private static Set<Integer> union(Set<Integer> first, Set<Integer> second, Set<Integer> third) {
