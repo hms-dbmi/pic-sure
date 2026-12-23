@@ -379,19 +379,31 @@ genomic query and grain runs and the same five `genomic-<grain>.csv` files are w
 expectations is a SKIP row with the reason `no expectations file` (never FAIL or INCONCLUSIVE, and SKIP never changes the exit code): the loaded count against
 `patients_sum` and the duplicates against the index (the loaded and duplicate counts stay in `genomic-release.csv`), the `info_columns` diff (the number of columns
 returned is reported), the group bounds, the batch's expected patients, objects and bytes, and the chromosome-folder set. The gates that need no expectations keep
-their rules: `genomic.presence` must count patients above 0, and the log must have the patient-count line. Panels, `--genomic-min-group`, `--genomic-full-scan`
-and the budgets are allowed. The result line says `QA PASS [phenotype + genomic, genomic measured, not compared]`, and `summary.scenario` starts with the same label.
+their rules: `genomic.presence` must count patients above 0, the log must have the patient-count line and `patients loaded` is a FAIL when it is 0 (PASS only above 0),
+and a gating query that gets an HTTP 5xx is a FAIL (a gating query over its budget is INCONCLUSIVE), so the exit code is not 0. Panels, `--genomic-min-group`,
+`--genomic-full-scan` and the budgets are allowed. The result line says `QA PASS [phenotype + genomic, genomic measured, not compared]`, and `summary.scenario` starts with
+the same label. **A measure-only run is not a gate result**: the release gate must always pass `--genomic-expect` (`GENOMIC_EXPECT=`); a run that prints `genomic measured, not compared`
+has compared nothing.
 
 `--genomic-groups <file>` (no `--genomic-expect`): the consent groups to count, one per line (`phs123456.c1`; blank lines and `#` comments are ignored).
 `genomic.groups` counts each (the `\_consents\` cross count under the presence filter) and writes `genomic-group.csv` rows with `visible_patients` and blank
 expected cells; a group that is not a value of `\_consents\` is a SKIP row. Without it the study partitions of a partitioned `--store` are the groups; with neither,
-`genomic.groups` is SKIP `no group list`. With `--genomic-expect` the groups come from the expectations (`--genomic-groups` is refused with it).
+`genomic.groups` is SKIP `no group list`. When none of the listed groups is a value of `\_consents\` the `genomic.groups` row is INCONCLUSIVE (the groups could not be
+looked at), as with expectations, not SKIP. A group file that cannot be read is an INCONCLUSIVE row and the groups cross count is not asked. With `--genomic-expect`
+the groups come from the expectations (`--genomic-groups` is refused with it). The group list names only the groups of that cross count; it never decides the consents
+of a query (see below).
 
 `--genomic-only` (needs `--genomic-dir`; refuses `--genomic-manifest` and any `--require`): the genomic checks only. The phenotype, union, global,
-studies-consents, open, stigvar, api and dict checks are one SKIP row `layers` / `not run` (`not run: genomic only`), never a failure, and the `global.layout` and `setup`
-store rules do not apply: `--store` may be a partitioned store, one unpartitioned HPDS dataset directory (it holds `allObservationsStore.javabin` itself), or omitted.
-The consents sent with the genomic queries are the `--genomic-groups` list (else the groups of the expectations, else the study partitions of a partitioned
-store) plus the global partition (the store's, else `_global`). The label is `QA PASS [genomic only, measured, not compared]` (`genomic only` with
+studies-consents, open, stigvar, api and dict checks are one SKIP row `layers` / `not run` (`not run: genomic only`), never a failure, and the `global.layout` rules
+do not apply. `--store` is required (it is refused without it, with the reason): a partitioned store, or one unpartitioned HPDS dataset directory (it holds
+`allObservationsStore.javabin` and `columnMeta.csv`).
+
+The consents that authorize every genomic query come from the store, never from the group list. A partitioned store: every study partition and the global
+partition (`_global` when the store has none), composed by the same code as the release gate. An unpartitioned dataset directory: every value of the `\_consents\`
+concept in its `columnMeta.csv` (`_global` is not added unless it is one of them); a dataset directory with no `columnMeta.csv`, or one with no `\_consents\` values, is
+an INCONCLUSIVE `setup` row and nothing is asked (`columnMeta.javabin` is not read). Why: the counts must match the release gate, which authorizes every partition plus
+global; a consent list cut to the groups would count fewer patients. The source and the number are in a `genomic.consents` row, in `summary.consents` and at the end of
+`summary.scenario` (`consents: 812 from store \_consents\ values`, or `consents: 40 study partition(s) + global (global)`). The label is `QA PASS [genomic only, measured, not compared]` (`genomic only` with
 `--genomic-expect`). `--consents-as-filter` (only with `--genomic-only`): send the consents as `authorizationFilters: [{"conceptPath": "\_consents\",
 "values": [...]}]` and no `userConsents`, for an HPDS whose query model has `authorizationFilters` and no `userConsents`; default off.
 

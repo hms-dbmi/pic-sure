@@ -30,7 +30,8 @@
 # Genomic data of the authorized HPDS (DATASET=dir): GENOMIC=fixture (default: a small genomic store built from public VCFs, laid out
 # all/<group>/<chromosome>/), empty (the genomic directory with no dataset folder: HPDS cannot start, QA must FAIL) or off (phenotype only, no genomic
 # processor), dir (GENOMIC_DIR=<folder with batchN/<chromosome>/>: an existing genomic copy, served read-write: HPDS writes cache files into it; QA reads
-# GENOMIC_EXPECT=<genomic-expected.json> when set (without it the run measures and compares nothing) and the optional GENOMIC_GROUPS=<file of consent groups>,
+# GENOMIC_EXPECT=<genomic-expected.json> when set (without it the run measures and compares nothing, which is not a gate result: the release gate always
+# sets GENOMIC_EXPECT; GENOMIC_ONLY takes its consents from the store, HPDS_DIR, so a store is always needed) and the optional GENOMIC_GROUPS=<file of consent groups>,
 # GENOMIC_ONLY=1 (the genomic checks only), CONSENTS_AS_FILTER=1 (with GENOMIC_ONLY: consents as authorizationFilters), GENOMIC_PANEL_PRESENCE,
 # GENOMIC_PANEL_CHROMOSOMES, GENOMIC_MIN_GROUP, GENOMIC_FULL_SCAN=1, GENOMIC_BUDGET, GENOMIC_GRAIN_BUDGET, GENOMIC_SCAN_BUDGET; make clean leaves that
 # folder alone), release and release-gap (the fixture shaped like a release, for

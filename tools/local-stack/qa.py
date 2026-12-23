@@ -2,9 +2,12 @@
 
   qa.py --hpds URL --store DIR [--open URL] [--api URL] [--dict URL] [--dataset NAME] [--manifest FILE ...] [--stigvars FILE] [--stigvar-limit N]
         [--require open,api,dict] [--obfuscation-threshold N] [--sample N] [--seed N] [--report-dir DIR]
+        [--genomic-dir DIR [--genomic-manifest FILE | --genomic-expect FILE | --genomic-groups FILE] [--genomic-only] [--consents-as-filter]]
 
-  --hpds      the HPDS that serves the partitions with the authorization filter on (queries must carry userConsents)
-  --store     the partition root on this machine: one directory per partition with columnMeta.csv (the source of truth for concept counts)
+  --hpds      the HPDS that serves the partitions with the authorization filter on (queries carry the consents as userConsents, or as an
+              authorizationFilters entry on \\_consents\\ with --consents-as-filter)
+  --store     required: the partition root on this machine, one directory per partition with columnMeta.csv (the source of truth for concept
+              counts). With --genomic-only it may also be one unpartitioned dataset directory (allObservationsStore.javabin and columnMeta.csv)
   --open      the open-mode HPDS (filter off) over the same partitions, with or without per-partition open columnMeta files
   --api       the query-service in front of --hpds (POST /hpds/auth/query/sync, X-User-Id; the open route /hpds/open/query/sync as the website calls it)
   --dict      the dictionary service (POST /concepts with a consent filter)
@@ -71,6 +74,19 @@ Checks (each one is reported per partition or per case, as PASS, FAIL, INCONCLUS
                           consents only; an unknown consent and no consents get nothing)
   --genomic-dir DIR / --genomic-manifest FILE   the genomic directory and the fixture's genomic.json. The counts per consent need the fixture's patients per
                           partition (built with GENOMIC_SPLIT_DIR); without them those checks are SKIPped with the reason
+  --genomic-only          with --genomic-dir of a release: the genomic checks only (the other layers are one `not run` row; --genomic-manifest and --require
+                          are refused). The consents sent with every genomic query come from the --store, never from the group list: every study partition
+                          and the global partition (as the release gate composes them), or for one unpartitioned dataset directory every value of its
+                          columnMeta.csv `\\_consents\\` concept. The source and the number of consents are in a `genomic.consents` row, the summary and the scenario
+  --consents-as-filter    with --genomic-only: the consents travel as authorizationFilters [{conceptPath: \\_consents\\, values}] and no userConsents (an HPDS
+                          whose query model has no userConsents); the default body is unchanged
+  --genomic-groups FILE   with --genomic-dir and no --genomic-expect: the consent groups to count in genomic.groups (one per line; blank lines and # comments ignored;
+                          default the study partitions of a partitioned store). They name only the groups of that cross count, never the consents of the queries.
+                          An unreadable file is INCONCLUSIVE and the cross count is not asked; a list of which no group is a value of \\_consents\\ is INCONCLUSIVE
+  measure-only            --genomic-dir of a release with no --genomic-expect and no --genomic-manifest: every genomic query is asked and counted, nothing that
+                          needs expectations is compared (those rows are SKIP `no expectations file`) and the result line says `genomic measured, not compared`.
+                          That is not a gate result: the release gate always passes --genomic-expect. The gates that need none still apply (patients loaded > 0,
+                          presence > 0, a gating 5xx is not a pass)
   --genomic-expect FILE   a real genomic release (genomic-expected.json, version 1, counts only) instead of the fixture's ids: genomic.patients, variant_spec, info,
                           combined and consent are SKIPped with that reason (never INCONCLUSIVE) and these run, the first five gating:
                           genomic.load      the HPDS log (whole): patients loaded + duplicates logged = patients_sum, duplicates <= cross_partition_patients_index,
@@ -166,11 +182,10 @@ class Client(compare.Hpds):
             return None, str(e)
 
     def query(self, consents, clause=None, result="COUNT", select=None, genomic_filters=None, timeout=60):
-        q = {"expectedResultType": result}
         if self.consents_as_filter:  # an HPDS whose query model has no userConsents
-            q["authorizationFilters"] = [{"conceptPath": pheno.CONSENTS_PATH, "values": list(consents)}]
-        else:
-            q["userConsents"] = [{"value": c} for c in consents]
+            q = {"authorizationFilters": [{"conceptPath": pheno.CONSENTS_PATH, "values": list(consents)}], "expectedResultType": result}
+        else:  # the default body: userConsents first, then expectedResultType
+            q = {"userConsents": [{"value": c} for c in consents], "expectedResultType": result}
         if clause is not None:
             q["phenotypicClause"] = clause
         if select is not None:
@@ -1446,7 +1461,8 @@ def check_genomic_load(rep, args, expect, logs):
         return None
     n = dups or 0
     if expect is None:  # measured only: the log's counts are kept, the comparisons with the index are not made
-        rep.add(check, "patients loaded", PASS, f"{loaded} patient ids loaded, {n} duplicate(s) logged", None, loaded)
+        rep.add(check, "patients loaded", PASS if loaded > 0 else FAIL,
+                f"{loaded} patient ids loaded, {n} duplicate(s) logged" if loaded > 0 else "the log says 0 patient ids loaded: no genomic data is served", "> 0", loaded)
         rep.add(check, genomic.CASE_LOADED, SKIP, NO_EXPECT)
         rep.add(check, genomic.CASE_DUPLICATES, SKIP, NO_EXPECT)
     else:
@@ -1501,7 +1517,7 @@ def check_genomic_groups(rep, hpds, consents, expect, presence, budget, min_grou
     patient of the group that another batch loaded), the shortfall (index - left out - visible) is information; a group that is not a value of
     `\\_consents\\` is SKIP (its name is not in the phenotype data). Visible patients are those in both the genomic data and the phenotype data.
     Without expectations (`expect` None) the groups are the given list (None or empty: SKIP, no group list), each is counted and its row has no
-    expected cells, and the bounds are one SKIP row; a list that names no value of `\\_consents\\` is a SKIP, not INCONCLUSIVE."""
+    expected cells, and the bounds are one SKIP row; a list that names no value of `\\_consents\\` is INCONCLUSIVE, as with expectations."""
     check = "genomic.groups"
     measured = expect is None
     if measured:
@@ -1524,7 +1540,7 @@ def check_genomic_groups(rep, hpds, consents, expect, presence, budget, min_grou
     if status == PASS:  # an answer that names no expected group says nothing about them: not a pass, not a failure
         matched = sum(1 for g in groups if is_count(counts.get(g)))
         if matched == 0:
-            status = SKIP if measured else INCONCLUSIVE
+            status = INCONCLUSIVE
             why = (f"no {'listed' if measured else 'expected'} group is a value of {pheno.CONSENTS_PATH} in the answer ({len(counts)} value(s) returned, "
                    f"{len(groups)} group(s) {'listed' if measured else 'expected'}): the groups could not be looked at")
     elif counts is None and not ans.over and ans.json() is not None:
@@ -1746,10 +1762,11 @@ def full_scan(rep, scan, hpds, presence, budget):
         rep.add(check, "any annotated variant", SKIP, scan.spent() or "the values of Variant_severity are not listed")
 
 
-def check_genomic_release(rep, hpds, opn, consents, expect, args, logs, manifest=None, groups=None):
+def check_genomic_release(rep, hpds, opn, consents, expect, args, logs, manifest=None, groups=None, groups_unreadable=False):
     """The checks of a run with --genomic-expect: the four gates on the HPDS (load, columns, presence, groups), the open HPDS, and the counts by grain.
     With `expect` None (no expectations file) every query is still asked and counted; the comparisons that need expectations are SKIP rows, and
-    `groups` is the list of consent groups to count (None: no list)."""
+    `groups` is the list of consent groups to count (None: no list); `groups_unreadable`: the list file could not be read (its INCONCLUSIVE row
+    is already in the report) and the groups cross count is not asked."""
     budget, grain_budget = args.genomic_budget, args.genomic_grain_budget
     panel_error = None
     try:
@@ -1786,6 +1803,8 @@ def check_genomic_release(rep, hpds, opn, consents, expect, args, logs, manifest
         rows.append({"metric": "patients_with_presence_panel_variant", "value": "" if n is None else n, "note": "in the genomic and the phenotype data, any consent"})
         if n == 0:
             rep.add("genomic.groups", "groups", SKIP, "no patient has a presence-panel variant (genomic.presence): the groups are not asked")
+        elif groups_unreadable:
+            pass  # the INCONCLUSIVE row of the unreadable group list is in the report: the groups are not asked
         else:
             check_genomic_groups(rep, hpds, consents, expect, presence, budget, args.genomic_min_group, groups)
     if getattr(args, "genomic_only", False):
@@ -1886,31 +1905,65 @@ def read_groups_file(path):
 
 
 def store_partitions(store):
-    """(study partitions, global partitions) named by a partitioned store directory; ([], []) for a directory that is one unpartitioned HPDS dataset
-    (it holds allObservationsStore.javabin itself), for a missing one and for no --store."""
+    """(study partitions, global partitions) named by a partitioned store directory, as the release gate names them (every subdirectory; the global
+    partitions are those named `global` or `_global`); ([], []) for a directory that is one unpartitioned HPDS dataset (it holds
+    allObservationsStore.javabin itself) and for a missing one."""
     if not store or not os.path.isdir(store) or os.path.isfile(os.path.join(store, "allObservationsStore.javabin")):
         return [], []
-    names = [n for n in sorted(os.listdir(store)) if os.path.isdir(os.path.join(store, n))
-             and any(os.path.isfile(os.path.join(store, n, f)) for f in ("columnMeta.csv", "allObservationsStore.javabin"))]
+    names = [n for n in sorted(os.listdir(store)) if os.path.isdir(os.path.join(store, n))]
     glob = [n for n in names if n in GLOBAL_NAMES]
     return [n for n in names if n not in glob], glob
 
 
-def run_genomic_only(rep, args, hpds, expect, measured, groups, manifest, logs, t0):
+def release_consents(all_parts, glob):
+    """The consents that authorize every genomic query of a release: every study partition and the global partition (`_global` when the store has none).
+    The release gate and --genomic-only both compose them here, so the counts of the two agree."""
+    return list(all_parts) + (list(glob) or [pheno.GLOBAL_PARTITION])
+
+
+def store_consents(store):
+    """(consents, source, None) of the store's consents, or (None, None, why). A partitioned store: every study partition and the global partition.
+    One unpartitioned dataset directory (allObservationsStore.javabin next to columnMeta.csv): every value of the `\\_consents\\` concept in its
+    columnMeta.csv (categoryValues). The binary columnMeta.javabin is not read; a dataset directory with no columnMeta.csv has no readable consents."""
+    if not store or not os.path.isdir(store):
+        return None, None, f"--store {store} is not a directory"
+    if os.path.isfile(os.path.join(store, "allObservationsStore.javabin")):
+        path = os.path.join(store, "columnMeta.csv")
+        if not os.path.isfile(path):
+            return None, None, (f"{store} is one unpartitioned dataset with no columnMeta.csv: the values of {pheno.CONSENTS_PATH} cannot be read "
+                                "(only columnMeta.csv is read, not columnMeta.javabin)")
+        concept = pheno.parse_column_meta(path).get(pheno.CONSENTS_PATH)
+        values = sorted(set(concept["values"])) if concept else []
+        if not values:
+            return None, None, f"the columnMeta.csv of {store} has no values of {pheno.CONSENTS_PATH}: the consents that authorize the genomic queries are unknown"
+        return values, f"{len(values)} from store {pheno.CONSENTS_PATH} values", None
+    studies, glob = store_partitions(store)
+    if not studies:
+        return None, None, f"no study partitions under {store}: the consents that authorize the genomic queries are unknown"
+    consents = release_consents(studies, glob)
+    return consents, f"{len(studies)} study partition(s) + global ({', '.join(glob) or pheno.GLOBAL_PARTITION})", None
+
+
+def run_genomic_only(rep, args, hpds, expect, measured, groups, groups_unreadable, manifest, logs, t0):
     """--genomic-only: the genomic checks and nothing else. The phenotype, union, global, studies-consents, open, stigvar, api and dict checks are one
-    "not run" row (never a failure), and the global-layout and store setup rules do not apply: --store may be one unpartitioned HPDS dataset or absent.
-    The consents of the genomic queries are the group list (--genomic-groups; else the groups of the expectations; else the study partitions of a
-    partitioned store) and the global partition."""
+    "not run" row (never a failure), and the global-layout rules do not apply: --store (required) may be one unpartitioned dataset.
+    The consents sent with every genomic query come from the store (store_consents), never from the group list. The groups are the list of
+    --genomic-groups, else the groups of the expectations, else the study partitions of a partitioned store; they only name the groups of the
+    groups cross count."""
     rep.add("layers", "not run", SKIP, "not run: genomic only (phenotype, union, global, studies-consents, open, stigvar, api and dict checks)")
-    studies, glob = store_partitions(getattr(args, "store", None))
+    consents, source, why = store_consents(args.store)
+    if consents is None:
+        rep.add("setup", "consents", INCONCLUSIVE, why)
+        return rep, {"genomic_only": True, "setup": "no consents", "seconds": round(time.time() - t0, 1)}
+    rep.add("genomic.consents", "consents", PASS, f"consents: {source}", None, len(consents))
+    studies, _ = store_partitions(args.store)
     if expect:
         groups = sorted(expect["groups"])
     elif groups is None and not args.genomic_groups:
         groups = studies or None
-    consents = list(groups or []) + (glob or [pheno.GLOBAL_PARTITION])
     if expect or measured:
-        check_genomic_release(rep, hpds, None, consents, expect, args, logs, manifest, groups)
-    return rep, {"genomic_only": True, "groups": len(groups or []), "seconds": round(time.time() - t0, 1)}
+        check_genomic_release(rep, hpds, None, consents, expect, args, logs, manifest, groups, groups_unreadable)
+    return rep, {"genomic_only": True, "groups": len(groups or []), "consents": f"{source}", "consents_count": len(consents), "seconds": round(time.time() - t0, 1)}
 
 
 def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker_inspect_env, logs=container_logs, state=container_state):
@@ -1950,13 +2003,14 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
             rep.add("genomic.patients", "manifest", INCONCLUSIVE, "no usable --genomic-manifest: the expected genomic answers are not known")
         else:
             check_genomic_patients(rep, args, manifest, logs)
-    groups = None
+    groups, groups_unreadable = None, False
     if measured:
         groups, why = read_groups_file(args.genomic_groups) if args.genomic_groups else (None, None)
         if why:
+            groups_unreadable = True
             rep.add("genomic.groups", os.path.basename(args.genomic_groups), INCONCLUSIVE, why)
     if args.genomic_only:
-        return run_genomic_only(rep, args, hpds, expect, measured, groups, manifest, logs, t0)
+        return run_genomic_only(rep, args, hpds, expect, measured, groups, groups_unreadable, manifest, logs, t0)
     meta = read_store(args.store)
     if not meta:
         rep.add("setup", "store", INCONCLUSIVE, f"no partitions under {args.store}")
@@ -2032,7 +2086,7 @@ def run(args, inspect=services_ref.inspect_container, env_inspect=compare.docker
         check_global(rep, hpds, opn, glob, all_parts, meta, sample)
         check_studies_consents(rep, hpds, opn, glob, all_parts, meta, manifests)
     if expect or measured:
-        check_genomic_release(rep, hpds, opn, all_parts + (glob or [pheno.GLOBAL_PARTITION]), expect, args, logs, manifest, groups if groups is not None else all_parts)
+        check_genomic_release(rep, hpds, opn, release_consents(all_parts, glob), expect, args, logs, manifest, groups if groups is not None else all_parts, groups_unreadable)
     elif with_genomic and not args.genomic_expect and manifest and manifest.get("variants"):
         check_genomic_queries(rep, hpds, parts, manifest, args)
     if opn:
@@ -2076,7 +2130,8 @@ def non_negative(text):
 def parse(argv):
     ap = argparse.ArgumentParser(description="Headless QA battery for the partitioned PIC-SURE stack (counts only).")
     ap.add_argument("--hpds", required=True)
-    ap.add_argument("--store", help="the partition root of the HPDS (required unless --genomic-only: then a partitioned store, one unpartitioned HPDS dataset directory, or none)")
+    ap.add_argument("--store", help="the partition root of the HPDS (required); with --genomic-only also one unpartitioned HPDS dataset directory (allObservationsStore.javabin "
+                    "and columnMeta.csv), whose \\_consents\\ values are the consents of the genomic queries")
     ap.add_argument("--open")
     ap.add_argument("--api")
     ap.add_argument("--dict")
@@ -2141,8 +2196,9 @@ def parse(argv):
             ap.error(f"--require {','.join(sorted(args.require))}: --genomic-only does not run those layers")
     elif args.consents_as_filter:
         ap.error("--consents-as-filter is allowed only with --genomic-only")
-    if not args.store and not args.genomic_only:
-        ap.error("--store is required (except with --genomic-only)")
+    if not args.store:
+        ap.error("--store is required" + (" with --genomic-only: the consents that authorize every genomic query come from the store (every study partition and the "
+                                          "global partition, or the \\_consents\\ values of one unpartitioned dataset)" if args.genomic_only else ""))
     return args
 
 
@@ -2245,8 +2301,11 @@ def main(argv):
     print_provenance(prov)
     print("scenario: " + scenario_label(args))
     rep, info = run(args)
+    scenario = scenario_label(args) + (f"; consents: {info['consents']}" if info.get("consents") else "")
+    if info.get("consents"):
+        print("consents: " + info["consents"])
     summary = {"counts": rep.counts(), "exit": rep.exit_code(), "targets": {"hpds": args.hpds, "open": args.open, "api": args.api, "dict": args.dict},
-               "provenance": prov, "scenario": scenario_label(args), **info}
+               "provenance": prov, **info, "scenario": scenario}
     write_reports(rep, summary, args.report_dir)
     print_summary(rep, args.report_dir, args.verbose)
     c = rep.counts()
