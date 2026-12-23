@@ -36,6 +36,10 @@ public class GlobalExceptionHandler extends PicsureExceptionAdvice {
 
     private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    /** The content of the response to an error status from an external service, in place of that service's own text. */
+    static final String EXTERNAL_SERVICE_ERROR =
+        "The external service answered with an error. Try again later or contact the system administrator.";
+
     /**
      * Handles database constraint violations which occur when trying to delete records that are referenced by other entities through
      * foreign keys.
@@ -134,15 +138,16 @@ public class GlobalExceptionHandler extends PicsureExceptionAdvice {
     }
 
     /**
-     * Handles HTTP client errors from external API calls.
-     * 
-     * @param ex The HTTP client error exception
-     * @return A response with the appropriate HTTP status from the exception
+     * Handles an error status from a call this service made to an identity provider or another external service. The response mirrors that
+     * status, and its content is the fixed {@link #EXTERNAL_SERVICE_ERROR} sentence. The external service's own status text and response
+     * body are logged and never returned, because they can name the service's address or carry its internal detail.
+     *
+     * @param ex the error status the external service answered with
+     * @return a response with the external service's status and a fixed body
      */
     @ExceptionHandler({HttpClientErrorException.class, HttpServerErrorException.class})
     public ResponseEntity<?> handleHttpClientError(Exception ex) {
         HttpStatus status = HttpStatus.BAD_GATEWAY;
-        String errorMsg = ex.getMessage();
 
         if (ex instanceof HttpClientErrorException clientEx) {
             status = HttpStatus.valueOf(clientEx.getStatusCode().value());
@@ -152,7 +157,7 @@ public class GlobalExceptionHandler extends PicsureExceptionAdvice {
             logger.error("HTTP server error: {} - {}", status, serverEx.getMessage());
         }
 
-        return PICSUREResponse.error(status, "Error communicating with external service", errorMsg);
+        return PICSUREResponse.error(status, "Error communicating with external service", EXTERNAL_SERVICE_ERROR);
     }
 
     /**

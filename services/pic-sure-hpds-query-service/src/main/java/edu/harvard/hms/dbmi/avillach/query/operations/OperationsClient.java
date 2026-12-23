@@ -112,7 +112,7 @@ public class OperationsClient {
         } catch (ResourceAccessException e) {
             throw gatewayTimeout("get", e);
         } catch (RestClientException e) {
-            throw badGateway("get", e.getMessage());
+            throw failed("get", e);
         }
     }
 
@@ -180,7 +180,7 @@ public class OperationsClient {
         } catch (ResourceAccessException e) {
             throw gatewayTimeout(operation, e);
         } catch (RestClientException e) {
-            throw badGateway(operation, e.getMessage());
+            throw failed(operation, e);
         }
     }
 
@@ -188,9 +188,29 @@ public class OperationsClient {
         return new PicsureException(HttpStatus.BAD_GATEWAY, "bad_gateway", "operations-service " + operation + " failed: " + detail);
     }
 
-    private PicsureException gatewayTimeout(String operation, Exception cause) {
-        return new PicsureException(
-            HttpStatus.GATEWAY_TIMEOUT, "gateway_timeout", "operations-service " + operation + " timed out: " + cause.getMessage()
-        );
+    /**
+     * Logs a failed call and builds the 502 for it. The caller sees only which operation failed, because the exception's message can carry
+     * the operations-service address or its response body.
+     *
+     * @param operation the name of the call that failed
+     * @param cause the failure, logged with its message and stack
+     * @return a 502 {@code bad_gateway} whose message names only the operation
+     */
+    private PicsureException failed(String operation, RestClientException cause) {
+        logger.error("operations-service {} failed", operation, cause);
+        return new PicsureException(HttpStatus.BAD_GATEWAY, "bad_gateway", "operations-service " + operation + " failed");
+    }
+
+    /**
+     * Logs a call that could not reach operations-service in time and builds the 504 for it. The caller sees only which operation timed
+     * out, because the exception's message names the address that was called.
+     *
+     * @param operation the name of the call that timed out
+     * @param cause the I/O failure, logged with its message and stack
+     * @return a 504 {@code gateway_timeout} whose message names only the operation
+     */
+    private PicsureException gatewayTimeout(String operation, ResourceAccessException cause) {
+        logger.error("operations-service {} timed out", operation, cause);
+        return new PicsureException(HttpStatus.GATEWAY_TIMEOUT, "gateway_timeout", "operations-service " + operation + " timed out");
     }
 }

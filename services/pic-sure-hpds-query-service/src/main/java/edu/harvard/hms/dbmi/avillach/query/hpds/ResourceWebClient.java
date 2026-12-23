@@ -129,7 +129,7 @@ public class ResourceWebClient {
             return http.post().uri(target.baseUrl() + "/query/" + resourceResultId + "/result").headers(h -> authorize(h, target))
                 .contentType(MediaType.APPLICATION_JSON).body(new GeneralQueryRequest()).retrieve().toEntity(byte[].class);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("HPDS result call failed: " + target.baseUrl(), e);
+            throw new HpdsCommunicationException("HPDS result call failed", target.baseUrl(), e);
         }
     }
 
@@ -146,7 +146,7 @@ public class ResourceWebClient {
             return http.post().uri(target.baseUrl() + "/query/" + resourceResultId + "/signed-url").headers(h -> authorize(h, target))
                 .contentType(MediaType.APPLICATION_JSON).body(new GeneralQueryRequest()).retrieve().body(SignedUrlResponse.class);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("HPDS signed-url call failed: " + target.baseUrl(), e);
+            throw new HpdsCommunicationException("HPDS signed-url call failed", target.baseUrl(), e);
         }
     }
 
@@ -165,7 +165,7 @@ public class ResourceWebClient {
                 }).body(outbound(req, NO_SERVER_RESULT_ID)).retrieve().toEntity(byte[].class);
             return new QuerySyncResult(down.getBody(), down.getHeaders().getFirst(QUERY_METADATA_FIELD));
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("HPDS sync call failed: " + target.baseUrl(), e);
+            throw new HpdsCommunicationException("HPDS sync call failed", target.baseUrl(), e);
         }
     }
 
@@ -175,7 +175,7 @@ public class ResourceWebClient {
         try {
             return http.post().uri(base + "/search").contentType(MediaType.APPLICATION_JSON).body(req).retrieve().body(SearchResults.class);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("HPDS search call failed: " + base, e);
+            throw new HpdsCommunicationException("HPDS search call failed", base, e);
         }
     }
 
@@ -197,7 +197,7 @@ public class ResourceWebClient {
                 .queryParamIfPresent("size", Optional.ofNullable(size)).encode().build().toUri();
             return http.get().uri(uri).retrieve().body(VALUES_PAGE);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("HPDS search/values call failed: " + base, e);
+            throw new HpdsCommunicationException("HPDS search/values call failed", base, e);
         }
     }
 
@@ -225,7 +225,7 @@ public class ResourceWebClient {
             return http.post().uri(uri).headers(h -> authorize(h, target)).contentType(MediaType.APPLICATION_JSON).body(req).retrieve()
                 .body(type);
         } catch (RestClientException e) {
-            throw new HpdsCommunicationException("HPDS call failed: " + uri, e);
+            throw new HpdsCommunicationException("HPDS call failed", uri, e);
         }
     }
 }

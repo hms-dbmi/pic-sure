@@ -29,6 +29,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -42,6 +43,7 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 
 import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
+import edu.harvard.hms.dbmi.avillach.openapi.ErrorBodiesHideUpstreamDetail;
 
 /**
  * Reproduces every 403, 405, 409, 502, and 504 the OpenAPI document declares, one case per endpoint, through the real controllers,
@@ -52,9 +54,13 @@ import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
  *
  * <p>The metadata read declares no 403 and no consent failure. Its cases here send the requests that would draw those answers from the
  * other reads and expect 200, with no call to the consent lookup.
+ *
+ * <p>{@link ErrorBodiesHideUpstreamDetail} checks every response these cases draw: no error body may name the URL of HPDS, the open
+ * backend, PSAMA or operations-service, an exception class, or a configured address or token.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
+@Import(ErrorBodiesHideUpstreamDetail.class)
 class DocumentedErrorResponsesTest {
 
     static final String USER = "auth0|alice";
