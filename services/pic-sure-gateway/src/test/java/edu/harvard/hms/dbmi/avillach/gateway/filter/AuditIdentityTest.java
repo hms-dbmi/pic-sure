@@ -33,7 +33,7 @@ class AuditIdentityTest {
         when(client.isEnabled()).thenReturn(true);
         RateLimitProperties rateLimit = mock(RateLimitProperties.class);
         when(rateLimit.trustedProxies()).thenReturn(List.of());
-        AuditFilterConfig config = new AuditFilterConfig();
+        AuditFilterConfig config = ShippedAuditProperties.config();
         return config.auditLoggingFilter(client, config.auditRouteTable(), audit, ClientTypeAllowlist.DEFAULT, rateLimit,
             new ClientIpResolver(List.of())).getFilter();
     }

@@ -23,6 +23,7 @@ import edu.harvard.hms.dbmi.avillach.commons.audit.ClientTypeAllowlist;
 import edu.harvard.hms.dbmi.avillach.commons.net.ClientIpResolver;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitProperties;
 import edu.harvard.hms.dbmi.avillach.gateway.filter.AuditFilterConfig;
+import edu.harvard.hms.dbmi.avillach.gateway.filter.ShippedAuditProperties;
 import edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServlet;
@@ -44,7 +45,7 @@ class ClientTypeAgreementTest {
     private MockHttpServletResponse run(MockHttpServletRequest request) throws Exception {
         when(logging.isEnabled()).thenReturn(true);
         AuditContext audit = new AuditContext();
-        AuditFilterConfig auditConfig = new AuditFilterConfig();
+        AuditFilterConfig auditConfig = ShippedAuditProperties.config();
         RateLimitProperties rateLimitOff = new RateLimitProperties(
             false, new RateLimitProperties.KeyLimits(60, 3000), new RateLimitProperties.KeyLimits(60, 3000),
             new RateLimitProperties.IpLimits(60, 3000, 300), new RateLimitProperties.Store(1000), List.of(), List.of()

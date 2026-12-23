@@ -19,6 +19,7 @@ import edu.harvard.hms.dbmi.avillach.gateway.auth.OpenAccessRequests;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.PsamaClient;
 import edu.harvard.hms.dbmi.avillach.gateway.auth.PublicEndpointPolicy;
 import edu.harvard.hms.dbmi.avillach.gateway.filter.AuditFilterConfig;
+import edu.harvard.hms.dbmi.avillach.gateway.filter.ShippedAuditProperties;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitProperties;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitStore;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -63,7 +64,7 @@ final class AuditFilterChain {
         SecurityConfig security = new SecurityConfig();
         OpenAccessRequests openAccessRequests = security.openAccessRequests(props, publicEndpoints);
         ObservabilityConfig observability = new ObservabilityConfig();
-        AuditFilterConfig auditConfig = new AuditFilterConfig();
+        AuditFilterConfig auditConfig = ShippedAuditProperties.config();
         List<FilterRegistrationBean<?>> registrations = List.of(
             observability.requestIdFilter(), observability.accessLogFilter(),
             auditConfig.auditLoggingFilter(logging, auditConfig.auditRouteTable(), audit, ClientTypeAllowlist.DEFAULT, rateLimit, clientIps),

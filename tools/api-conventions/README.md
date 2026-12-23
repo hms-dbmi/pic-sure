@@ -22,7 +22,7 @@ Run `make build` again after you edit a class. The rules read compiled classes, 
 
 ## All rules
 
-"Documented" means the modules marked `documented` in [`api-modules.properties`](src/test/resources/api-modules.properties).
+"Documented" and "gateway-labelled" mean the modules marked `documented` and `gateway-labelled` in [`api-modules.properties`](src/test/resources/api-modules.properties).
 
 | Rule | Requires | Covers |
 |---|---|---|
@@ -51,6 +51,7 @@ Run `make build` again after you edit a class. The rules read compiled classes, 
 | **Audit labels** | | |
 | [`handler-has-audit-event`](#handler-has-audit-event) | A handler has `@AuditEvent` | Every module |
 | [`internal-handlers-use-internal-audit-action`](#internal-handlers-use-internal-audit-action) | `internal_` actions match `/internal/` paths | Every module |
+| [`gateway-audit-table-matches-handler-labels`](#gateway-audit-table-matches-handler-labels) | The gateway's audit table gives each handler its own `@AuditEvent` label | Gateway-labelled |
 | **Error handling** | | |
 | [`catch-all-advice-extends-base`](#catch-all-advice-extends-base) | A catch-all advice extends `ResponseEntityExceptionHandler` | Every module |
 | **Configuration** | | |
@@ -347,7 +348,7 @@ Every handler has `@AuditEvent`, which gives its requests a type and an action i
  public List<Banner> activeBanners() { ... }
 ```
 
-Rule code: [`AuditRules.auditEventOnEveryHandler`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L26)
+Rule code: [`AuditRules.auditEventOnEveryHandler`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L46)
 
 ### `internal-handlers-use-internal-audit-action`
 
@@ -364,7 +365,31 @@ If a handler's path has an `internal` segment, its audit action starts with `int
 - Split a handler that maps both internal and public paths into two.
 - After a rename, update the test that pins the label and any saved audit search that uses it.
 
-Rule code: [`AuditRules.internalHandlersUseInternalAuditAction`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L51)
+Rule code: [`AuditRules.internalHandlersUseInternalAuditAction`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L71)
+
+### `gateway-audit-table-matches-handler-labels`
+
+The query and operations services send no audit events of their own, so the gateway's event is the only record of their requests. The gateway labels that event from `picsure.gateway.audit.routes` in its [`application.yml`](../../services/pic-sure-gateway/src/main/resources/application.yml). For every public handler in those services, the table gives the same type and action as the handler's `@AuditEvent`. A request that matches no entry is logged as `OTHER`.
+
+For a `DELETE /operations/configuration/admin/{id}` handler with `@AuditEvent(type = "ADMIN", action = "configuration.delete")`:
+
+```diff
+ picsure:
+   gateway:
+     audit:
+       routes:
++        - pattern: '^/operations/configuration/admin/[^/]+$'
++          method: DELETE
++          event-type: ADMIN
++          action: configuration.delete
+```
+
+- The first matching entry wins, so put a specific pattern above a general one.
+- Remove an entry when its handler goes away. An entry that is the first match for no handler fails too, except `mcp.request`.
+- Mark a service that sends no audit events with its gateway route id: `documented; gateway-labelled: operations`.
+- Paths with an `internal` segment are not checked, because the gateway does not route them.
+
+Rule code: [`AuditRules.gatewayAuditTableMatchesHandlerLabels`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/AuditRules.java#L118)
 
 ## Error handling
 

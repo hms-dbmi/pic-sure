@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -20,15 +21,23 @@ import java.util.stream.Collectors;
  * module rather than to each controller inside it, so a service that is never exposed to clients is
  * excluded once. An internal entry must state why, because an unexplained exclusion outlives the person
  * who added it.
+ *
+ * <p>An entry may also name the gateway route that forwards the module's public paths, after a semicolon, as
+ * {@code documented; gateway-labelled: operations}. Such a module emits no audit events of its own: the gateway's
+ * event for its requests is the only record, so its {@code @AuditEvent} labels must come back from the gateway's
+ * label table.
  */
 public final class ModuleRegistry {
 
     private static final String RESOURCE = "api-modules.properties";
+    private static final String GATEWAY_LABELLED = "gateway-labelled";
 
     private final Map<String, ModuleScope> scopes;
+    private final Map<String, String> gatewayRoutes;
 
-    private ModuleRegistry(Map<String, ModuleScope> scopes) {
+    private ModuleRegistry(Map<String, ModuleScope> scopes, Map<String, String> gatewayRoutes) {
         this.scopes = scopes;
+        this.gatewayRoutes = gatewayRoutes;
     }
 
     /**
@@ -52,12 +61,15 @@ public final class ModuleRegistry {
     /**
      * Parses registry text.
      *
-     * @param source registry text, one {@code module = scope} entry per line
+     * @param source registry text, one {@code module = scope} or {@code module = scope; gateway-labelled: <route id>}
+     *     entry per line
      * @return the parsed registry
-     * @throws IllegalArgumentException on an unknown scope, a bare internal with no reason, or a duplicate module
+     * @throws IllegalArgumentException on an unknown scope, a bare internal with no reason, a duplicate module, an
+     *     unknown attribute after the semicolon, or a {@code gateway-labelled} with no route id
      */
     public static ModuleRegistry parse(Reader source) {
         Map<String, ModuleScope> scopes = new LinkedHashMap<>();
+        Map<String, String> gatewayRoutes = new LinkedHashMap<>();
         try (BufferedReader reader = new BufferedReader(source)) {
             String line;
             while ((line = reader.readLine()) != null) {
@@ -74,12 +86,29 @@ public final class ModuleRegistry {
                 if (scopes.containsKey(module)) {
                     throw new IllegalArgumentException("duplicate registry entry for " + module);
                 }
-                scopes.put(module, parseScope(module, value));
+                int attribute = value.indexOf(';');
+                scopes.put(module, parseScope(module, attribute < 0 ? value : value.substring(0, attribute).trim()));
+                if (attribute >= 0) {
+                    gatewayRoutes.put(module, parseGatewayRoute(module, value.substring(attribute + 1).trim()));
+                }
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        return new ModuleRegistry(scopes);
+        return new ModuleRegistry(scopes, gatewayRoutes);
+    }
+
+    private static String parseGatewayRoute(String module, String attribute) {
+        int colon = attribute.indexOf(':');
+        String keyword = colon < 0 ? attribute : attribute.substring(0, colon).trim();
+        String route = colon < 0 ? "" : attribute.substring(colon + 1).trim();
+        if (!keyword.equals(GATEWAY_LABELLED)) {
+            throw new IllegalArgumentException("unknown attribute '" + attribute + "' for " + module);
+        }
+        if (route.isBlank()) {
+            throw new IllegalArgumentException(GATEWAY_LABELLED + " entry for " + module + " must name a gateway route id after a colon");
+        }
+        return route;
     }
 
     private static ModuleScope parseScope(String module, String value) {
@@ -114,6 +143,14 @@ public final class ModuleRegistry {
      */
     public boolean contains(String modulePath) {
         return scopes.containsKey(modulePath);
+    }
+
+    /**
+     * @return every module marked {@code gateway-labelled}, mapped to the id of the gateway route that forwards its
+     *     public paths, in registry order
+     */
+    public Map<String, String> gatewayLabelledModules() {
+        return Collections.unmodifiableMap(gatewayRoutes);
     }
 
     /** @return every module path marked documented, in registry order */

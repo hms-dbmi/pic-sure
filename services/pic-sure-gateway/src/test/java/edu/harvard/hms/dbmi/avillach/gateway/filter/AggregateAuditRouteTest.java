@@ -15,7 +15,7 @@ import edu.harvard.hms.dbmi.avillach.commons.audit.AuditRoute;
  */
 class AggregateAuditRouteTest {
 
-    private final AuditFilterConfig config = new AuditFilterConfig();
+    private final AuditFilterConfig config = ShippedAuditProperties.config();
 
     @Test
     void openQuerySyncMapsToQuerySync() {
