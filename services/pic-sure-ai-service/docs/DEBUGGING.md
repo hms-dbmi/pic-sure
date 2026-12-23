@@ -67,6 +67,7 @@ With the workbench on, `WorkbenchAudit` sends these to the logging service (`LOG
 | `action` | Other fields | When |
 | --- | --- | --- |
 | `workbench.cohort.load` | `query_id`, `concept_paths`, `outcome`; on success `row_count`, `column_count` | A cohort is fetched, or the fetch fails. Reusing one already in the session is not a new event. |
+| `workbench.variants.load` | `genes`, `outcome`; on success `row_count`, `column_count` (0 when nobody carries a match) | Variants are fetched, or the load fails or is over the limit. Reusing a file already in the session is not a new event. |
 | `workbench.cell.run` | `workbench_session`, `cell_id`, `status`, `exception_type`, `code_hash`, `code_length`, `duration_ms`, `output_bytes` | The model runs a cell. |
 | `workbench.cell.replay` | as above | A kept cell is run again to check a notebook. |
 | `workbench.code.download` | `workbench_session` (absent once the session has ended), `format` | A download succeeds. |

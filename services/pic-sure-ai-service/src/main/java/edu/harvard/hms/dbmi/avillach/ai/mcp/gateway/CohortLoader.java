@@ -66,7 +66,7 @@ public class CohortLoader {
     private static final Duration MIN_POLL_INTERVAL = Duration.ofMillis(10);
 
     /**
-     * @param queryId the gateway's result id
+     * @param queryId the gateway's result id, or null for data that came without one
      * @param file the file's name in the session
      * @param columns the header's column names, in file order
      * @param rows the data rows, without the header
@@ -144,7 +144,7 @@ public class CohortLoader {
         this.fetchClient = client(gatewayUrl, connectTimeout, limits.fetchTimeout());
     }
 
-    private static RestClient client(String gatewayUrl, Duration connectTimeout, Duration readTimeout) {
+    static RestClient client(String gatewayUrl, Duration connectTimeout, Duration readTimeout) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(connectTimeout);
         factory.setReadTimeout(readTimeout);
@@ -187,9 +187,13 @@ public class CohortLoader {
      * copy it into its code, and it dropped characters from a 32-character one. Eight still keep the few files of one session apart.
      */
     public static String fileFor(JsonNode query) {
+        return fileFor("cohort-", query);
+    }
+
+    static String fileFor(String prefix, JsonNode query) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(query.toString().getBytes(StandardCharsets.UTF_8));
-            return "cohort-" + HexFormat.of().formatHex(digest, 0, 4) + ".csv";
+            return prefix + HexFormat.of().formatHex(digest, 0, 4) + ".csv";
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
@@ -386,7 +390,7 @@ public class CohortLoader {
     }
 
     /** The JDK wraps a read timeout, so look down the whole cause chain rather than only at the first cause. */
-    private static boolean causedByTimeout(Throwable error) {
+    static boolean causedByTimeout(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof SocketTimeoutException) {
                 return true;

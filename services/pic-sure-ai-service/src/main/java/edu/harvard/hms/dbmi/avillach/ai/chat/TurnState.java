@@ -2,8 +2,10 @@ package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,6 +34,22 @@ final class TurnState {
         if (ToolUseLoopService.teachesPaths(tool)) {
             conceptPaths.learnFrom(content);
         }
+        if (ToolUseLoopService.SEARCH_GENES.equals(tool)) {
+            for (JsonNode match : ToolUseLoopService.readJson(content).path("genes")) {
+                if (match.path("gene").isTextual()) {
+                    knownGenes.add(match.path("gene").textValue());
+                }
+                match.path("similar").forEach(gene -> knownGenes.add(gene.asText()));
+            }
+        }
+    }
+
+    /** Every gene a search_genes result has named, as the data spells it; only these may be loaded. */
+    private final Set<String> knownGenes = new LinkedHashSet<>();
+
+    /** @return the gene as the data spells it, or empty when no search_genes result has named it */
+    Optional<String> knownGene(String name) {
+        return knownGenes.contains(name) ? Optional.of(name) : knownGenes.stream().filter(name::equalsIgnoreCase).findFirst();
     }
 
     /** Facets seen in the request or in a list_facets result; only these may be used or proposed. */
@@ -97,7 +115,7 @@ final class TurnState {
     TurnProgress progress = new TurnProgress();
     /** The cohorts this turn loaded, in order: counts from the loaded file only, never what the model said. */
     final List<CohortLoad> cohortLoads = new ArrayList<>();
-    /** load_cohort calls this turn that reached the gateway, failed or not, counted against the per-turn cap. */
+    /** load_cohort and load_variants calls this turn that reached the gateway, failed or not, counted against the per-turn cap. */
     int cohortLoadAttempts;
     /** The messages sent to the researcher this turn with update_user, in order. */
     final List<TurnUpdate> updates = new ArrayList<>();

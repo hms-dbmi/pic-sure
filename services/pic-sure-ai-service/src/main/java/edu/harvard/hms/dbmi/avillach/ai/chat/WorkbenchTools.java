@@ -1,13 +1,18 @@
 package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +31,7 @@ import org.springframework.stereotype.Component;
 import edu.harvard.hms.dbmi.avillach.ai.error.ErrorSummary;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.gateway.CohortLoader;
+import edu.harvard.hms.dbmi.avillach.ai.mcp.gateway.VariantLoader;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
@@ -39,6 +45,7 @@ import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperText;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ReplayCell;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ReplayResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.WorkbenchException;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.GenomicFilter;
 
 /**
  * The code-execution tools, {@code run_code} and {@code describe_data}. Like {@link ProposeQueryTool} they are local: dispatched to the
@@ -56,12 +63,13 @@ class WorkbenchTools {
     static final String RUN_CODE = "run_code";
     static final String DESCRIBE_DATA = "describe_data";
     static final String LOAD_COHORT = "load_cohort";
+    static final String LOAD_VARIANTS = "load_variants";
     static final String DROP_CELL = "drop_cell";
     static final String SAVE_NOTEBOOK = "save_notebook";
     static final String RERUN_ALL = "rerun_all";
     static final String UPDATE_USER = "update_user";
     static final Set<String> NAMES = Set.of(
-        RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL, UPDATE_USER, ImageTools.VIEW_CHART,
+        RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, LOAD_VARIANTS, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL, UPDATE_USER, ImageTools.VIEW_CHART,
         ImageTools.VIEW_PAPER_PAGE
     );
     /**
@@ -73,9 +81,9 @@ class WorkbenchTools {
      * Besides run_code, the tools whose successful calls later turns see as they were: a load, so the model knows what is there, an update,
      * so it knows what it has told the researcher, and a page of the paper, so it need not look at it again.
      */
-    static final Set<String> KEPT_FOR_LATER_TURNS = Set.of(LOAD_COHORT, UPDATE_USER, ImageTools.VIEW_PAPER_PAGE);
+    static final Set<String> KEPT_FOR_LATER_TURNS = Set.of(LOAD_COHORT, LOAD_VARIANTS, UPDATE_USER, ImageTools.VIEW_PAPER_PAGE);
     /** The tools that compute something or fetch the data for it. */
-    static final Set<String> ANALYSIS_STEPS = Set.of(RUN_CODE, LOAD_COHORT, RERUN_ALL);
+    static final Set<String> ANALYSIS_STEPS = Set.of(RUN_CODE, LOAD_COHORT, LOAD_VARIANTS, RERUN_ALL);
     /** The longest markdown item save_notebook accepts, so a notebook of the model's words stays a notebook and not a document dump. */
     static final int MAX_MARKDOWN_CHARS = 20_000;
     /** The most messages one turn may send with update_user. */
@@ -146,6 +154,33 @@ class WorkbenchTools {
     private static final String LOAD_COHORT_SCHEMA =
         "{\"type\":\"object\",\"properties\":{\"select\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}";
 
+    private static final String LOAD_VARIANTS_DESCRIPTION =
+        """
+            Load which variants the researcher's cohort carries in the genes you name, so run_code can use them. It uses the filters on their \
+            screen, except genomic ones. Each gene must be a name search_genes returned. severity and frequency narrow the variants and may be \
+            left out. The file has one row for each variant a patient carries: Patient ID, the variant (CHROM, POSITION, REF, ALT), its \
+            annotations, and genotype, 0/1 for one copy or 1/1 for two. A patient with no row either carries none of these variants or has no \
+            genomic data, and the file cannot tell which. Join it to a cohort file on the patient ID, the first column of both. It returns the \
+            row and column counts, the column names and the file's name, never the rows. Too many variants loads nothing and says how many there are.""";
+    private static final String LOAD_VARIANTS_SCHEMA = """
+        {"type":"object","properties":{"genes":{"type":"array","items":{"type":"string"}},\
+        "severity":{"type":"array","items":{"type":"string","enum":["HIGH","MODERATE","LOW"]}},\
+        "frequency":{"type":"array","items":{"type":"string","enum":["Novel","Rare","Common"]}}},"required":["genes"]}""";
+
+    /** An argument of load_variants that narrows by one of HPDS's variant annotations. */
+    private record VariantFilter(String argument, String key, List<String> values) {
+    }
+
+    private static final List<VariantFilter> VARIANT_FILTERS = List.of(
+        new VariantFilter("severity", "Variant_severity", List.of("HIGH", "MODERATE", "LOW")),
+        new VariantFilter("frequency", "Variant_frequency_as_text", List.of("Novel", "Rare", "Common"))
+    );
+    private static final String NO_VARIANTS_RESULT =
+        "No variants were found: nobody in the researcher's cohort carries a matching variant in these genes, or nobody in it has genomic "
+            + "data. Nothing was loaded.";
+    private static final String GENOMIC_FILTERS_NOT_USED =
+        "The genomic filters on the researcher's screen were not used here, so this can include patients they filter out. Tell them.";
+
     private final AnalysisWorkbench workbench;
     private final ObjectMapper json;
     private final int maxRunsPerTurn;
@@ -159,6 +194,8 @@ class WorkbenchTools {
     private final int maxReplayCells;
     /** Null when no loader is configured, which keeps load_cohort from being offered. */
     private final CohortLoader cohortLoader;
+    /** Null when no loader is configured, which keeps load_variants from being offered. */
+    private final VariantLoader variantLoader;
     private final int maxLoadsPerTurn;
     /** Null in tests that look at no pictures, which is the same as images being off. */
     private final ImageTools images;
@@ -174,13 +211,14 @@ class WorkbenchTools {
         @Value("${picsure.ai.workbench.cell-timeout:30s}") Duration cellTimeout,
         @Value("${picsure.ai.conversation.max-conversations-per-owner}") int maxKernelsPerOwner, CohortLoader cohortLoader,
         @Value("${picsure.ai.workbench.load.max-loads-per-turn:2}") int maxLoadsPerTurn, CellLogStore logs,
-        @Value("${picsure.ai.workbench.replay.max-cells:" + DEFAULT_MAX_REPLAY_CELLS + "}") int maxReplayCells, ImageTools images
+        @Value("${picsure.ai.workbench.replay.max-cells:" + DEFAULT_MAX_REPLAY_CELLS + "}") int maxReplayCells, ImageTools images,
+        VariantLoader variantLoader
     ) {
         this(workbench, json, conversations, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Executors.newFixedThreadPool(2, runnable -> {
             Thread thread = new Thread(runnable, "workbench-close");
             thread.setDaemon(true);
             return thread;
-        }), cohortLoader, maxLoadsPerTurn, logs, maxReplayCells, images);
+        }), cohortLoader, maxLoadsPerTurn, logs, maxReplayCells, images, variantLoader);
     }
 
     /** @param closer runs the session closes a dropped owner triggers, off the conversation store's lock */
@@ -190,18 +228,18 @@ class WorkbenchTools {
     ) {
         this(
             workbench, json, conversations, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, closer, null, 2,
-            new CellLogStore(conversations, Duration.ofHours(1), 10_000), DEFAULT_MAX_REPLAY_CELLS, null
+            new CellLogStore(conversations, Duration.ofHours(1), 10_000), DEFAULT_MAX_REPLAY_CELLS, null, null
         );
     }
 
     WorkbenchTools(
         AnalysisWorkbench workbench, ObjectMapper json, ConversationStore conversations, int maxRunsPerTurn, Duration cellTimeout,
         int maxKernelsPerOwner, Executor closer, CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells,
-        ImageTools images
+        ImageTools images, VariantLoader variantLoader
     ) {
         this(
             workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, closer, cohortLoader, maxLoadsPerTurn, logs, maxReplayCells,
-            images
+            images, variantLoader
         );
         // A dropped owner's session holds patient data on disk, so it goes with their conversations. The store calls this while holding
         // its lock, and a close is a call to the sandbox that may be slow, so it is handed off rather than made there.
@@ -224,7 +262,7 @@ class WorkbenchTools {
         AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, CellLogStore logs,
         int maxReplayCells
     ) {
-        this(workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, maxReplayCells, null);
+        this(workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, maxReplayCells, null, null);
     }
 
     /** For tests that look at pictures. */
@@ -233,7 +271,8 @@ class WorkbenchTools {
         ImageTools images
     ) {
         this(
-            workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, DEFAULT_MAX_REPLAY_CELLS, images
+            workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, DEFAULT_MAX_REPLAY_CELLS,
+            images, null
         );
     }
 
@@ -253,15 +292,24 @@ class WorkbenchTools {
         AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner,
         CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs
     ) {
+        this(workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, cohortLoader, maxLoadsPerTurn, logs, null);
+    }
+
+    /** For tests that load variants. */
+    WorkbenchTools(
+        AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner,
+        CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, VariantLoader variantLoader
+    ) {
         this(
             workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, cohortLoader, maxLoadsPerTurn, logs,
-            DEFAULT_MAX_REPLAY_CELLS, null
+            DEFAULT_MAX_REPLAY_CELLS, null, variantLoader
         );
     }
 
     private WorkbenchTools(
         AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, Executor closer,
-        CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells, ImageTools images
+        CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells, ImageTools images,
+        VariantLoader variantLoader
     ) {
         if (maxReplayCells < 1) {
             throw new IllegalArgumentException("picsure.ai.workbench.replay.max-cells must be at least 1, was " + maxReplayCells);
@@ -289,6 +337,7 @@ class WorkbenchTools {
         this.logs = logs;
         this.maxReplayCells = maxReplayCells;
         this.cohortLoader = cohortLoader;
+        this.variantLoader = variantLoader;
         this.maxLoadsPerTurn = maxLoadsPerTurn;
         this.images = images;
     }
@@ -399,6 +448,9 @@ class WorkbenchTools {
         if (cohortLoader != null) {
             definitions.add(new ToolDefinition(LOAD_COHORT, LOAD_COHORT_DESCRIPTION, LOAD_COHORT_SCHEMA));
         }
+        if (variantLoader != null) {
+            definitions.add(new ToolDefinition(LOAD_VARIANTS, LOAD_VARIANTS_DESCRIPTION, LOAD_VARIANTS_SCHEMA));
+        }
         if (imagesOn()) {
             definitions.addAll(images.definitions(withPaper));
         }
@@ -430,13 +482,17 @@ class WorkbenchTools {
     }
 
     /**
-     * As {@link #call(String, JsonNode, String, TurnState)}, for the tools that also need the researcher's token: {@link #LOAD_COHORT}
-     * calls the gateway as them.
+     * As {@link #call(String, JsonNode, String, TurnState)}, for the tools that also need the researcher's token: {@link #LOAD_COHORT} and
+     * {@link #LOAD_VARIANTS} call the gateway as them.
      *
      * @param caller the researcher whose token the gateway calls carry
      */
     ToolResult call(String tool, JsonNode arguments, CallerContext caller, TurnState state) {
-        return LOAD_COHORT.equals(tool) ? loadCohort(arguments, caller, state) : call(tool, arguments, state.owner, state);
+        return switch (tool) {
+            case LOAD_COHORT -> loadCohort(arguments, caller, state);
+            case LOAD_VARIANTS -> loadVariants(arguments, caller, state);
+            default -> call(tool, arguments, state.owner, state);
+        };
     }
 
     /** Shows the researcher a message now. Only one that was sent counts toward the limit. */
@@ -481,8 +537,7 @@ class WorkbenchTools {
             return ToolResult.failure("load_cohort's select must be a list of concept paths.");
         }
         java.util.Set<String> select = new java.util.LinkedHashSet<>();
-        // A query accepted earlier in this turn is what the researcher's screen is about to show, so it replaces the one they sent.
-        ProposeQueryInput base = state.query != null ? state.query.mapPaths(state.conceptPaths::canonical) : state.currentQuery;
+        ProposeQueryInput base = baseQuery(state);
         if (base != null && base.select() != null) {
             select.addAll(base.select());
         }
@@ -517,13 +572,103 @@ class WorkbenchTools {
         ObjectNode body = (ObjectNode) ChatStateValidator.toJson(query);
         body.put("expectedResultType", "DATAFRAME");
         request.set("query", body);
+        return load(
+            state, CohortLoader.fileFor(request), () -> cohortLoader.useLoaded(state.owner, request, workbench),
+            () -> Optional.of(cohortLoader.load(caller, state.owner, request, workbench)), null
+        );
+    }
+
+    /**
+     * Loads the variants the researcher's cohort carries in the genes the model names. The filters are the researcher's own, except their
+     * genomic ones: HPDS keeps one gene filter, so theirs and this one cannot both apply. Only genes a search_genes result has named may be
+     * used, and a refused call reaches no gateway.
+     */
+    private ToolResult loadVariants(JsonNode arguments, CallerContext caller, TurnState state) {
+        if (variantLoader == null) {
+            return ToolResult.failure("Unknown tool: " + LOAD_VARIANTS);
+        }
+        Optional<Set<String>> requested = texts(arguments.path("genes"));
+        if (requested.isEmpty() || requested.get().isEmpty()) {
+            return ToolResult.failure("load_variants needs genes, a list of gene names from search_genes, such as {\"genes\":[\"FTO\"]}.");
+        }
+        Set<String> genes = new TreeSet<>();
+        for (String name : requested.get()) {
+            Optional<String> gene = state.knownGene(name);
+            if (gene.isEmpty()) {
+                return ToolResult.failure(
+                    "Unknown gene: " + ProposeQueryTool.clip(name) + ". A gene must come from a search_genes result in this conversation. "
+                        + "Call search_genes first, then use a name it returned."
+                );
+            }
+            genes.add(gene.get());
+        }
+        List<GenomicFilter> filters = new ArrayList<>();
+        filters.add(new GenomicFilter("Gene_with_variant", List.copyOf(genes), null, null));
+        for (VariantFilter filter : VARIANT_FILTERS) {
+            Optional<Set<String>> values = texts(arguments.path(filter.argument()));
+            if (values.isEmpty() || !filter.values().containsAll(values.get())) {
+                return ToolResult.failure(
+                    "load_variants' " + filter.argument() + " must be a list of any of " + String.join(", ", filter.values()) + "."
+                );
+            }
+            if (!values.get().isEmpty()) {
+                filters.add(new GenomicFilter(filter.key(), List.copyOf(new TreeSet<>(values.get())), null, null));
+            }
+        }
+        ProposeQueryInput base = baseQuery(state);
+        ObjectNode request = json.createObjectNode();
+        ObjectNode body = (ObjectNode) ChatStateValidator
+            .toJson(new ProposeQueryInput(List.of(), base == null ? null : base.phenotypicClause(), filters));
+        body.put("expectedResultType", "VCF_EXCERPT");
+        request.set("query", body);
+        boolean ignoresFilters = base != null && base.genomicFilters() != null && !base.genomicFilters().isEmpty();
+        return load(
+            state, VariantLoader.fileFor(request), () -> variantLoader.useLoaded(state.owner, request, workbench),
+            () -> variantLoader.load(caller, state.owner, List.copyOf(genes), request, workbench),
+            ignoresFilters ? GENOMIC_FILTERS_NOT_USED : null
+        );
+    }
+
+    /** @return the distinct names in a list, none when it was left out, or empty when it is not a list of non-blank text */
+    private static Optional<Set<String>> texts(JsonNode list) {
+        Set<String> texts = new LinkedHashSet<>();
+        if (list.isMissingNode() || list.isNull()) {
+            return Optional.of(texts);
+        }
+        if (!list.isArray()) {
+            return Optional.empty();
+        }
+        for (JsonNode element : list) {
+            if (!element.isTextual() || element.textValue().isBlank()) {
+                return Optional.empty();
+            }
+            texts.add(element.textValue().strip());
+        }
+        return Optional.of(texts);
+    }
+
+    /** A query accepted earlier in this turn is what the researcher's screen is about to show, so it replaces the one they sent. */
+    private static ProposeQueryInput baseQuery(TurnState state) {
+        return state.query != null ? state.query.mapPaths(state.conceptPaths::canonical) : state.currentQuery;
+    }
+
+    /**
+     * Uses a file already in the session, or loads it within the turn's limit.
+     *
+     * @param file the name the load gives its file
+     * @param loader does the load; empty when there was nothing to load
+     * @param note something the model must know about the data besides what is in it, or null
+     */
+    private ToolResult load(
+        TurnState state, String file, Supplier<Optional<LoadedFile>> useLoaded, Supplier<Optional<CohortLoader.Loaded>> loader, String note
+    ) {
         lastUse.put(state.owner, sequence.incrementAndGet());
         // The same query, loaded earlier in this session: use that file again and call no gateway. It is not a new load, so it is not
         // counted.
-        var existing = cohortLoader.useLoaded(state.owner, request, workbench);
+        Optional<LoadedFile> existing = useLoaded.get();
         if (existing.isPresent()) {
-            logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(CohortLoader.fileFor(request));
-            return alreadyLoaded(CohortLoader.fileFor(request), existing.get());
+            logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(file);
+            return alreadyLoaded(file, existing.get(), note);
         }
         // A paper's cohort is the model's reading of it, so the researcher is told what it is before the slow part starts.
         if (state.paper != null && state.updates.isEmpty()) {
@@ -533,12 +678,17 @@ class WorkbenchTools {
         // cap.
         if (state.cohortLoadAttempts >= maxLoadsPerTurn) {
             return ToolResult.failure(
-                "Not loaded: the limit on load_cohort calls for this message is reached. Use the data already loaded, or tell the researcher."
+                "Not loaded: the limit on load_cohort calls for this message is reached, load_variants calls included. Use the data already "
+                    + "loaded, or tell the researcher."
             );
         }
         state.cohortLoadAttempts++;
         try {
-            CohortLoader.Loaded loaded = cohortLoader.load(caller, state.owner, request, workbench);
+            Optional<CohortLoader.Loaded> result = loader.get();
+            if (result.isEmpty()) {
+                return ToolResult.success(note == null ? NO_VARIANTS_RESULT : NO_VARIANTS_RESULT + " " + note);
+            }
+            CohortLoader.Loaded loaded = result.get();
             state.cohortLoads.add(new CohortLoad(loaded.rows(), loaded.columns().size()));
             logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(loaded.file());
             ArrayNode columns = json.createArrayNode();
@@ -550,22 +700,29 @@ class WorkbenchTools {
             content.put("columns", loaded.columns().size());
             content.set("column_names", columns);
             content.put("path", loaded.file());
-            return ToolResult.success(envelope.toString());
+            return withNote(envelope, note);
         } catch (CohortLoader.CohortLoadException e) {
             return ToolResult.failure(e.getMessage());
         } catch (WorkbenchException e) {
             // A load of the same query by this owner that finished while this one ran leaves the name taken: its file is the answer.
-            var finished = cohortLoader.useLoaded(state.owner, request, workbench);
+            Optional<LoadedFile> finished = useLoaded.get();
             if (finished.isPresent()) {
-                logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(CohortLoader.fileFor(request));
-                return alreadyLoaded(CohortLoader.fileFor(request), finished.get());
+                logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(file);
+                return alreadyLoaded(file, finished.get(), note);
             }
-            log.warn("Workbench cohort load failed: {}", ErrorSummary.of(e));
+            log.warn("Workbench data load failed: {}", ErrorSummary.of(e));
             return ToolResult.failure(e.getMessage());
         } catch (RuntimeException e) {
-            log.warn("Workbench cohort load failed unexpectedly: {}", ErrorSummary.of(e));
+            log.warn("Workbench data load failed unexpectedly: {}", ErrorSummary.of(e));
             return ToolResult.failure(UNAVAILABLE_RESULT);
         }
+    }
+
+    private static ToolResult withNote(ObjectNode envelope, String note) {
+        if (note != null) {
+            envelope.put("note", note);
+        }
+        return ToolResult.success(envelope.toString());
     }
 
     private ToolResult runCode(JsonNode arguments, String owner, TurnState state) {
@@ -833,7 +990,7 @@ class WorkbenchTools {
     }
 
     /** What load_cohort returns for a query already loaded: its column names and file, flagged, never a row. */
-    private ToolResult alreadyLoaded(String file, LoadedFile loaded) {
+    private ToolResult alreadyLoaded(String file, LoadedFile loaded, String note) {
         ArrayNode columns = json.createArrayNode();
         loaded.columns().forEach(columns::add);
         ObjectNode envelope = json.createObjectNode();
@@ -845,7 +1002,7 @@ class WorkbenchTools {
         content.put("columns", loaded.columns().size());
         content.set("column_names", columns);
         content.put("path", file);
-        return ToolResult.success(envelope.toString());
+        return withNote(envelope, note);
     }
 
     private ToolResult describeData(String owner) {

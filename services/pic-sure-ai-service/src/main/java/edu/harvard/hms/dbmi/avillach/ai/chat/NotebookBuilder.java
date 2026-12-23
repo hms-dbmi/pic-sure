@@ -62,9 +62,17 @@ final class NotebookBuilder {
         if (files.isEmpty()) {
             return text.append(DownloadHeader.NO_FILE).toString();
         }
-        text.append(DownloadHeader.RUN_IT).append("\n\n");
-        files.forEach(file -> text.append("- `").append(file).append("`\n"));
+        files(text, DownloadHeader.RUN_IT, files.stream().filter(file -> !DownloadHeader.isVariants(file)).toList());
+        files(text, DownloadHeader.VARIANTS, files.stream().filter(DownloadHeader::isVariants).toList());
         return text.toString().stripTrailing();
+    }
+
+    private static void files(StringBuilder text, String howToGetThem, List<String> files) {
+        if (!files.isEmpty()) {
+            text.append(howToGetThem).append("\n\n");
+            files.forEach(file -> text.append("- `").append(file).append("`\n"));
+            text.append('\n');
+        }
     }
 
     private static ObjectNode markdown(int[] counter, String text) {
