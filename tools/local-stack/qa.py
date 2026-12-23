@@ -7,7 +7,8 @@
   --hpds      the HPDS that serves the partitions with the authorization filter on (queries carry the consents as userConsents, or as an
               authorizationFilters entry on \\_consents\\ with --consents-as-filter)
   --store     required: the partition root on this machine, one directory per partition with columnMeta.csv (the source of truth for concept
-              counts). With --genomic-only it may also be one unpartitioned dataset directory (allObservationsStore.javabin and columnMeta.csv)
+              counts). With --genomic-only it may also be one unpartitioned dataset directory (allObservationsStore.javabin with columnMeta.csv, or with only
+              columnMeta.javabin: the consents values then come from the HPDS concept search)
   --open      the open-mode HPDS (filter off) over the same partitions, with or without per-partition open columnMeta files
   --api       the query-service in front of --hpds (POST /hpds/auth/query/sync, X-User-Id; the open route /hpds/open/query/sync as the website calls it)
   --dict      the dictionary service (POST /concepts with a consent filter)
@@ -1912,13 +1913,14 @@ def read_genomic_manifest(path):
 
 
 def read_groups_file(path):
-    """(groups, None) of a --genomic-groups file: one consent group per line, blank lines and `#` comments ignored; (None, why) when it cannot be read."""
+    """(groups, None) of a --genomic-groups file: one consent group per line, blank lines and `#` comments ignored; (None, why) when it cannot be read or lists no group."""
     try:
         with open(path, encoding="utf-8") as f:
             lines = [ln.split("#", 1)[0].strip() for ln in f]
     except (OSError, UnicodeError) as e:
         return None, f"cannot read --genomic-groups {path}: {e}"
-    return sorted({ln for ln in lines if ln}), None
+    groups = sorted({ln for ln in lines if ln})
+    return (groups, None) if groups else (None, f"--genomic-groups {path} lists no group")
 
 
 def store_partitions(store):
@@ -2154,7 +2156,8 @@ def parse(argv):
     ap = argparse.ArgumentParser(description="Headless QA battery for the partitioned PIC-SURE stack (counts only).")
     ap.add_argument("--hpds", required=True)
     ap.add_argument("--store", help="the partition root of the HPDS (required); with --genomic-only also one unpartitioned HPDS dataset directory (allObservationsStore.javabin "
-                    "and columnMeta.csv), whose \\_consents\\ values are the consents of the genomic queries")
+                    "with columnMeta.csv, or with only columnMeta.javabin: then from the HPDS concept search), whose \\_consents\\ values are the consents of the "
+                    "genomic queries")
     ap.add_argument("--open")
     ap.add_argument("--api")
     ap.add_argument("--dict")
@@ -2172,7 +2175,7 @@ def parse(argv):
     ap.add_argument("--genomic-groups", help="with --genomic-dir and no --genomic-expect: a file of consent groups to count, one per line (phs123456.c1; blank lines and # comments "
                     "ignored); default the study partitions of a partitioned store")
     ap.add_argument("--genomic-only", action="store_true", help="with --genomic-dir: run the genomic checks only (the phenotype, union, global, open, stigvar, api and dict checks are "
-                    "reported as not run); --store may be one unpartitioned HPDS dataset directory or omitted")
+                    "reported as not run); --store is required and may be one unpartitioned HPDS dataset directory")
     ap.add_argument("--consents-as-filter", action="store_true", help="with --genomic-only: send the consents as authorizationFilters [{conceptPath: \\_consents\\, values}] and no "
                     "userConsents (an HPDS whose query model has authorizationFilters and no userConsents)")
     ap.add_argument("--genomic-panel-presence", help="TSV of the genes (first column) whose union is the bounded presence filter (default fixtures/genomic-panel-presence.tsv)")

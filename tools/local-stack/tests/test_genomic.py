@@ -1494,6 +1494,16 @@ class ReleaseQaTest(GenomicQaBase):
             self.assertNotIn("CATEGORICAL_CROSS_COUNT", FakeRelease.asked, only)
             self.assertEqual(rep.exit_code(), 2, only)
 
+    def test_a_group_list_with_only_comments_is_inconclusive_and_the_groups_cross_count_is_not_asked(self):
+        FakeRelease.asked.clear()
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_measure(hpds, only=True, groups="# none yet\n\n")
+        rows = self.rows(rep, "genomic.groups")
+        self.assertEqual([r["status"] for r in rows], [qa.INCONCLUSIVE])
+        self.assertIn("lists no group", rows[0]["detail"])
+        self.assertNotIn("CATEGORICAL_CROSS_COUNT", FakeRelease.asked)
+        self.assertEqual(rep.exit_code(), 2)
+
     def test_a_group_list_that_names_no_value_of_the_consents_is_inconclusive_not_a_skip(self):
         with serve(variant(FakeRelease)) as hpds:
             rep = self.run_measure(hpds, only=True, groups="phs123456.c1\nphs123456.c2\n")
