@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,8 +40,14 @@ public class WorkbenchDownloadController {
 
     private final CellLogStore logs;
     private final ConversationStore conversations;
+    private final AnalysisWorkbench workbench;
+    private final WorkbenchAudit audit;
 
-    public WorkbenchDownloadController(CellLogStore logs, ConversationStore conversations) {
+    public WorkbenchDownloadController(
+        CellLogStore logs, ConversationStore conversations, AnalysisWorkbench workbench, WorkbenchAudit audit
+    ) {
+        this.workbench = workbench;
+        this.audit = audit;
         this.logs = logs;
         this.conversations = conversations;
     }
@@ -79,6 +87,7 @@ public class WorkbenchDownloadController {
         boolean reproduced = log.reproduced();
         byte[] file = "ipynb".equals(format) ? NotebookBuilder.build(items, keptById, log.files(), reproduced)
             : PyScriptBuilder.build(items, keptById, log.files(), reproduced);
+        audit.downloaded(caller.owner(), workbench.sessionId(caller.owner()).orElse(null), format);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("X-Content-Type-Options", "nosniff")
             .header("X-Download-Reproduced", String.valueOf(reproduced)).contentType(MediaType.APPLICATION_OCTET_STREAM).body(file);
     }

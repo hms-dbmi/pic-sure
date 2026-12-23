@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +32,7 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 import edu.harvard.hms.dbmi.avillach.ai.chat.CallerContext;
 import edu.harvard.hms.dbmi.avillach.ai.error.ErrorSummary;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
@@ -114,6 +116,7 @@ public class CohortLoader {
     private final String gatewayUrl;
     private final Duration connectTimeout;
     private final Limits limits;
+    private final WorkbenchAudit audit;
 
     @Autowired
     public CohortLoader(
@@ -123,12 +126,13 @@ public class CohortLoader {
         @Value("${picsure.ai.workbench.load.submit-timeout:20s}") Duration submitTimeout,
         @Value("${picsure.ai.workbench.load.poll-timeout:120s}") Duration pollTimeout,
         @Value("${picsure.ai.workbench.load.poll-interval:2s}") Duration pollInterval,
-        @Value("${picsure.ai.workbench.load.fetch-timeout:60s}") Duration fetchTimeout
+        @Value("${picsure.ai.workbench.load.fetch-timeout:60s}") Duration fetchTimeout, WorkbenchAudit audit
     ) {
-        this(gatewayUrl, connectTimeout, new Limits(maxRows, maxBytes, submitTimeout, pollTimeout, pollInterval, fetchTimeout));
+        this(gatewayUrl, connectTimeout, new Limits(maxRows, maxBytes, submitTimeout, pollTimeout, pollInterval, fetchTimeout), audit);
     }
 
-    public CohortLoader(String gatewayUrl, Duration connectTimeout, Limits limits) {
+    public CohortLoader(String gatewayUrl, Duration connectTimeout, Limits limits, WorkbenchAudit audit) {
+        this.audit = audit;
         if (gatewayUrl == null || gatewayUrl.isBlank()) {
             throw new IllegalStateException("picsure.ai.mcp.gateway-url is required when the workbench is on");
         }
@@ -159,9 +163,22 @@ public class CohortLoader {
      *         and what the session already held is untouched ({@link AnalysisWorkbench#loadData} never replaces a file)
      */
     public Loaded load(CallerContext caller, String owner, JsonNode query, AnalysisWorkbench workbench) {
-        String queryId = submit(caller, query);
-        awaitAvailable(caller, queryId);
-        return fetch(caller, owner, queryId, fileFor(query), workbench);
+        List<String> conceptPaths = new ArrayList<>();
+        query.path("query").path("select").forEach(path -> conceptPaths.add(path.asText()));
+        String queryId = null;
+        Loaded loaded = null;
+        try {
+            queryId = submit(caller, query);
+            awaitAvailable(caller, queryId);
+            loaded = fetch(caller, owner, queryId, fileFor(query), workbench);
+            return loaded;
+        } finally {
+            if (loaded == null) {
+                audit.cohortLoadFailed(owner, queryId, conceptPaths);
+            } else {
+                audit.cohortLoaded(owner, queryId, conceptPaths, loaded.rows(), loaded.columns().size());
+            }
+        }
     }
 
     /**

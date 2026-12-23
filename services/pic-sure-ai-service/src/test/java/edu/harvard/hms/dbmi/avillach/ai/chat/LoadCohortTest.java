@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicFilterType;
+import edu.harvard.hms.dbmi.avillach.ai.audit.AuditCapture;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.gateway.CohortLoader;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
@@ -83,7 +84,8 @@ class LoadCohortTest {
 
     private CohortLoader loader(long maxRows, long maxBytes, Duration submit, Duration poll, Duration fetch) {
         return new CohortLoader(
-            server.baseUrl(), Duration.ofSeconds(2), new CohortLoader.Limits(maxRows, maxBytes, submit, poll, Duration.ofMillis(20), fetch)
+            server.baseUrl(), Duration.ofSeconds(2), new CohortLoader.Limits(maxRows, maxBytes, submit, poll, Duration.ofMillis(20), fetch),
+            capture.audit
         );
     }
 
@@ -91,6 +93,7 @@ class LoadCohortTest {
         return loader(1000, 1_000_000, Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(2));
     }
 
+    private final AuditCapture capture = new AuditCapture();
     private final CellLogStore logs = new CellLogStore(Duration.ofHours(1), 100);
 
     private WorkbenchTools tools(CohortLoader loader) {
@@ -384,7 +387,7 @@ class LoadCohortTest {
                 "http://localhost:" + socket.getLocalPort(), Duration.ofSeconds(2),
                 new CohortLoader.Limits(
                     1000, 1_000_000, Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofMillis(20), Duration.ofMillis(300)
-                )
+                ), capture.audit
             );
 
             ToolResult result = tools(stalling).call("load_cohort", args("{}"), CALLER, turn());
@@ -791,6 +794,41 @@ class LoadCohortTest {
             assertFalse(event.getFormattedMessage().contains(CANARY), event.getFormattedMessage());
             assertTrue(event.getThrowableProxy() == null || !event.getThrowableProxy().getMessage().contains(CANARY));
         }
+    }
+
+    // ---- the audit event ----
+
+    @Test
+    void aLoadGivesOneAuditEventWithTheUserTheQueryAndTheCountsAndNoValue() {
+        stubHappyPath(CSV);
+        WorkbenchTools tools = tools(loader());
+
+        tools.call("load_cohort", args("{}"), CALLER, turn());
+
+        assertEquals(1, capture.events.size());
+        Map<String, Object> event = capture.of("workbench.cohort.load").getFirst().getMetadata();
+        assertEquals(Set.of("user_id", "query_id", "concept_paths", "row_count", "column_count", "outcome"), event.keySet());
+        assertEquals(ID, event.get("query_id"));
+        assertEquals(List.of(AGE, SEX), event.get("concept_paths"));
+        assertEquals(3L, event.get("row_count"));
+        assertEquals(2, event.get("column_count"));
+        assertEquals("success", event.get("outcome"));
+        assertFalse(capture.json().contains(CANARY), capture.json());
+        assertFalse(capture.json().contains("Female"), "a filter's values are not recorded");
+        assertFalse(capture.json().contains("researcher-jwt"));
+    }
+
+    @Test
+    void aFailedLoadGivesOneAuditEventWithNoCounts() {
+        stubHappyPath(CSV);
+
+        tools(loader(1000, 20, Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(2)))
+            .call("load_cohort", args("{}"), CALLER, turn());
+
+        assertEquals(1, capture.events.size());
+        Map<String, Object> event = capture.of("workbench.cohort.load").getFirst().getMetadata();
+        assertEquals(Set.of("user_id", "query_id", "concept_paths", "outcome"), event.keySet());
+        assertEquals("failure", event.get("outcome"));
     }
 
     @Test

@@ -58,3 +58,23 @@ INFO is meant for dashboards and auditing: fixed `key=value` fields, no research
   `conversationId` the model sees only earlier messages and final replies (see [Conversation history](../README.md#conversation-history)).
 - `search_concepts` is a dictionary text search: "BMI" returned no results on the NHANES dictionary while "body mass index"
   matched. The model recovered by retrying; that matching behavior is on the dictionary side.
+
+## Audit events
+
+With the workbench on, `WorkbenchAudit` sends these to the logging service (`LOGGING_SERVICE_URL`, `LOGGING_API_KEY`), with
+`event_type` `WORKBENCH`. The logging service adds the time. Each has `user_id`, and the request id when there is one.
+
+| `action` | Other fields | When |
+| --- | --- | --- |
+| `workbench.cohort.load` | `query_id`, `concept_paths`, `outcome`; on success `row_count`, `column_count` | A cohort is fetched, or the fetch fails. Reusing one already in the session is not a new event. |
+| `workbench.cell.run` | `workbench_session`, `cell_id`, `status`, `exception_type`, `code_hash`, `code_length`, `duration_ms`, `output_bytes` | The model runs a cell. |
+| `workbench.cell.replay` | as above | A kept cell is run again to check a notebook. |
+| `workbench.code.download` | `workbench_session` (absent once the session has ended), `format` | A download succeeds. |
+| `workbench.paper.upload` | `page_count`, `byte_size`, `outcome` | A paper is attached or refused. |
+| `workbench.session.open` | `workbench_session` | A session starts. |
+| `workbench.session.close` | `workbench_session`, `reason`: `requested`, `conversations_dropped`, `idle`, `failed`, `shutdown` | A session ends. |
+
+- No event holds code, an error message, a filter's values or patient data. `code_hash` is SHA-256 of the session id, a newline and
+  the code. An exception type that is not a well-known one is recorded as `other`, because code can name its own.
+- Sending is best effort: a failure logs a WARN and the request carries on. A crash records no close, and the closes sent at shutdown
+  can be lost if the service exits first.

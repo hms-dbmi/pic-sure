@@ -341,6 +341,7 @@ class PaperTurnTest {
 
         assertEquals(1, queued.size());
         verify(workbench, never()).close(any());
+        verify(workbench, never()).close(any(), any());
     }
 
     /** Lets a test say when an owner's last conversation is dropped. */

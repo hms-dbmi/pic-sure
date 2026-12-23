@@ -23,6 +23,7 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.ToolResultEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConverseModelClient;
 import edu.harvard.hms.dbmi.avillach.ai.model.ModelTurnResult;
 import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.CloseReason;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellResult;
@@ -889,6 +890,12 @@ class WorkbenchToolsLoopTest {
                 throw failure;
             }
             return schema;
+        }
+
+        @Override
+        public void close(String owner, CloseReason reason) {
+            assertEquals(CloseReason.CONVERSATIONS_DROPPED, reason);
+            closed.add(owner);
         }
 
         @Override
