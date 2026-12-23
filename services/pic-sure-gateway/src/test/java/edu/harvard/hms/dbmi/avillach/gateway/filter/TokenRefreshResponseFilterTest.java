@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import static org.mockito.Mockito.*;
 
@@ -18,8 +19,9 @@ class TokenRefreshResponseFilterTest {
 
         new TokenRefreshResponseFilter().doFilter(req, resp, chain);
 
-        verify(chain).doFilter(req, resp);
-        verify(resp).setHeader("Authorization", "Bearer new-token");
+        InOrder order = inOrder(resp, chain);
+        order.verify(resp).setHeader("Authorization", "Bearer new-token");
+        order.verify(chain).doFilter(req, resp);
     }
 
     @Test
