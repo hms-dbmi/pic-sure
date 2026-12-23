@@ -34,6 +34,21 @@ class PyScriptBuilderTest {
     }
 
     @Test
+    void theHeaderSaysAVariantsFileIsNotAPlainExport() {
+        LoggedCell one = cell("c1", "x = 1");
+        List<NotebookItem> layout = NotebookItem.defaultLayout(List.of(one));
+
+        String both = script(layout, byId(one), List.of("cohort-1a.csv", "variants-2b.csv"));
+        String cohortOnly = script(layout, byId(one), List.of("cohort-1a.csv"));
+        String variantsOnly = script(layout, byId(one), List.of("variants-2b.csv"));
+
+        assertTrue(both.indexOf("cohort-1a.csv") < both.indexOf(DownloadHeader.VARIANTS), both);
+        assertTrue(both.indexOf(DownloadHeader.VARIANTS) < both.indexOf("variants-2b.csv"), both);
+        assertFalse(cohortOnly.contains(DownloadHeader.VARIANTS), cohortOnly);
+        assertFalse(variantsOnly.contains(DownloadHeader.RUN_IT), variantsOnly);
+    }
+
+    @Test
     void theHeaderSaysWhetherTheCodeWasReproduced() {
         LoggedCell one = cell("c1", "x = 1");
         List<NotebookItem> layout = NotebookItem.defaultLayout(List.of(one));

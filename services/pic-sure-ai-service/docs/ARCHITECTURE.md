@@ -124,6 +124,7 @@ flowchart TD
 | `count_participants`, `cross_count` | `pic-sure-mcp` via gateway | Obfuscated open-access counts that ignore consents. Offered to every caller. |
 | `authorized_count_participants`, `authorized_cross_count` | `pic-sure-mcp` via gateway | Exact counts filtered by the caller's own consents, run with their token. Offered to authorized (logged-in) callers only, whose system prompt says when to use each kind and to keep the two apart. |
 | `authorized_study_counts` | `pic-sure-mcp` via gateway | Exact participants per study, as the caller. Authorized callers only. Counts by study consent concept when the open channel lists them per study, otherwise (the usual case) by dataset from cached dictionary candidates (see the `pic-sure-mcp` README). Its studies may be consent paths, so it is treated like a cross count and teaches the path guard nothing. |
+| `search_genes` | `pic-sure-mcp` via gateway | Which genes the data holds variants for, as the caller: names only. Authorized callers only. `load_variants` accepts only genes it returned. |
 | `get_adapter_code` | `pic-sure-mcp` via gateway | Withheld by default (`AI_MCP_EXCLUDED_TOOLS`) to save input tokens. |
 | `propose_query` | This service | Query, facets and search proposals. Selected variables are a change (`addSelect` / `removeSelect`), not a list. |
 

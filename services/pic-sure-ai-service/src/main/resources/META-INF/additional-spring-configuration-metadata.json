@@ -153,7 +153,7 @@
     {
       "name": "picsure.ai.workbench.load.max-loads-per-turn",
       "type": "java.lang.Integer",
-      "description": "Most load_cohort calls in one chat turn, failed ones included. Maps from AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN.",
+      "description": "Most load_cohort and load_variants calls in one chat turn, together, failed ones included. Maps from AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN.",
       "defaultValue": 2
     },
     {
@@ -191,6 +191,18 @@
       "type": "java.time.Duration",
       "description": "Longest the result call may wait without receiving data. Maps from AI_WORKBENCH_LOAD_FETCH_TIMEOUT.",
       "defaultValue": "60s"
+    },
+    {
+      "name": "picsure.ai.workbench.load.max-variants",
+      "type": "java.lang.Long",
+      "description": "Most variants one load_variants call may ask for, counted before anything is fetched. Maps from AI_WORKBENCH_LOAD_MAX_VARIANTS.",
+      "defaultValue": 10000
+    },
+    {
+      "name": "picsure.ai.workbench.load.variants-timeout",
+      "type": "java.time.Duration",
+      "description": "Longest load_variants waits for the variants without receiving data. Maps from AI_WORKBENCH_LOAD_VARIANTS_TIMEOUT.",
+      "defaultValue": "180s"
     },
     {
       "name": "picsure.ai.workbench.gate.include-images",

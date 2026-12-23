@@ -116,7 +116,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
 
     /** Tools that run on the authorized channel with the caller's token, which an open caller's token cannot use. */
     static final Set<String> AUTHORIZED_ONLY_TOOLS =
-        Set.of(AUTHORIZED_COUNT_PARTICIPANTS, "authorized_cross_count", "authorized_study_counts");
+        Set.of(AUTHORIZED_COUNT_PARTICIPANTS, "authorized_cross_count", "authorized_study_counts", "search_genes");
 
     /** The obfuscated count tools, withheld from an authorized turn. */
     static final Set<String> OPEN_ONLY_TOOLS = Set.of("count_participants", "cross_count");
@@ -134,6 +134,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
      */
     private static final Set<String> CROSS_COUNT_TOOLS = Set.of("cross_count", "authorized_cross_count", "authorized_study_counts");
     static final String SEARCH_CONCEPTS = "search_concepts";
+    static final String SEARCH_GENES = "search_genes";
 
     private static final int MAX_EMPTY_RETRIES = 2;
 

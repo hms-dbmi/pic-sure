@@ -46,7 +46,7 @@ picsure:
       # load_cohort: rows reach the session through the gateway's /hpds/auth/query (submit, poll, fetch) as the researcher. The query service
       # reads a whole result into memory, so keep the caps below what its heap handles. Placeholder defaults until spike-bdc-readiness sets them; max-bytes is sized so pandas can read a full file within the sandbox memory limit (AI_WORKBENCH_MEMORY, 1g).
       load:
-        # Most load_cohort calls in one turn, failed ones included.
+        # Most load_cohort and load_variants calls in one turn, together, failed ones included.
         max-loads-per-turn: ${AI_WORKBENCH_LOAD_MAX_LOADS_PER_TURN:2}
         # Most data rows (without the header) and bytes one cohort may hold; a load past either stops and loads nothing.
         max-rows: ${AI_WORKBENCH_LOAD_MAX_ROWS:1000000}
@@ -57,6 +57,11 @@ picsure:
         poll-timeout: ${AI_WORKBENCH_LOAD_POLL_TIMEOUT:120s}
         poll-interval: ${AI_WORKBENCH_LOAD_POLL_INTERVAL:2s}
         fetch-timeout: ${AI_WORKBENCH_LOAD_FETCH_TIMEOUT:60s}
+        # Most variants one load_variants call may ask for. HPDS and the query service each hold the whole answer in memory, about 4 bytes per
+        # variant per patient, so this must sit below what their heaps handle.
+        max-variants: ${AI_WORKBENCH_LOAD_MAX_VARIANTS:10000}
+        # Longest load_variants waits for the variants. The query service gives up on HPDS after 300s, and the browser stops waiting at about 5 minutes.
+        variants-timeout: ${AI_WORKBENCH_LOAD_VARIANTS_TIMEOUT:180s}
       # The container runtime that starts sandboxes: docker or podman (the same CLI arguments). Its API socket must be reachable by this service.
       runtime: ${AI_WORKBENCH_RUNTIME:docker}
       # Required when the workbench is on. The pinned sandbox image, by image ID (sha256:...): a tarball loaded with `docker load` has no registry digest.

@@ -30,8 +30,8 @@ final class PyScriptBuilder {
         if (files.isEmpty()) {
             comment(script, DownloadHeader.NO_FILE);
         } else {
-            comment(script, DownloadHeader.RUN_IT);
-            files.forEach(file -> comment(script, "  " + file));
+            files(script, DownloadHeader.RUN_IT, files.stream().filter(file -> !DownloadHeader.isVariants(file)).toList());
+            files(script, DownloadHeader.VARIANTS, files.stream().filter(DownloadHeader::isVariants).toList());
         }
         for (NotebookItem item : items) {
             script.append('\n');
@@ -53,6 +53,13 @@ final class PyScriptBuilder {
     }
 
     /** Writes the text as comment lines, splitting on every line break Python or an editor might see, so none can start a code line. */
+    private static void files(StringBuilder script, String howToGetThem, List<String> files) {
+        if (!files.isEmpty()) {
+            comment(script, howToGetThem);
+            files.forEach(file -> comment(script, "  " + file));
+        }
+    }
+
     private static void comment(StringBuilder script, String text) {
         for (String line : text.split("\\R", -1)) {
             script.append(line.isEmpty() ? "#" : "# " + line).append('\n');

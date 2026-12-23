@@ -98,7 +98,8 @@ class ToolUseLoopServiceTest {
 
         assertEquals(
             List.of(
-                "search_concepts", "authorized_count_participants", "authorized_cross_count", "authorized_study_counts", "propose_query"
+                "search_concepts", "authorized_count_participants", "authorized_cross_count", "authorized_study_counts", "search_genes",
+                "propose_query"
             ), model.lastToolNames
         );
         assertFalse(model.lastSystemPrompt.contains("cannot count"), model.lastSystemPrompt);
@@ -140,11 +141,13 @@ class ToolUseLoopServiceTest {
                 .handle(request, AUTHORIZED_CALLER);
             assertTrue(authorized.lastToolNames.contains("authorized_cross_count"), "flag=" + flag);
             assertTrue(authorized.lastToolNames.contains("authorized_study_counts"), "flag=" + flag);
+            assertTrue(authorized.lastToolNames.contains("search_genes"), "flag=" + flag);
 
             FakeModelClient open = FakeModelClient.returning(doneTurn("ok"));
             new ToolUseLoopService(open, FakeToolGateway.listingCountTools(), PROPOSE_QUERY_TOOL, 8).handle(request, OPEN_CALLER);
             assertFalse(open.lastToolNames.contains("authorized_cross_count"), "flag=" + flag);
             assertFalse(open.lastToolNames.contains("authorized_study_counts"), "flag=" + flag);
+            assertFalse(open.lastToolNames.contains("search_genes"), "flag=" + flag);
         }
     }
 
@@ -2287,7 +2290,7 @@ class ToolUseLoopServiceTest {
             FakeToolGateway gateway = new FakeToolGateway();
             gateway.listed = List.of(
                 "search_concepts", "count_participants", "cross_count", "authorized_count_participants", "authorized_cross_count",
-                "authorized_study_counts"
+                "authorized_study_counts", "search_genes"
             ).stream().map(name -> new ToolDefinition(name, name, "{}")).toList();
             return gateway;
         }
