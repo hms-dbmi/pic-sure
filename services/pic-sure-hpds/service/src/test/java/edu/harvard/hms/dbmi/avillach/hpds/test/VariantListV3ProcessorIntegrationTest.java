@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(SpringExtension.class)
@@ -103,6 +104,22 @@ public class VariantListV3ProcessorIntegrationTest {
         });
     }
 
+
+    @Test
+    public void runVcfExcerptQuery_variantWithNoCalls_exportsNoCallGenotypes() {
+        GenomicFilter genomicFilter = new GenomicFilter("Gene_with_variant", List.of("ABC1"), null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, List.of(genomicFilter), ResultType.COUNT, null, null);
+
+        String[] vcfExcerptLines = variantListProcessor.runVcfExcerptQuery(query, true).split("\\n");
+        List<String> header = Arrays.asList(vcfExcerptLines[0].split("\\t"));
+        int firstPatientColumn = header.indexOf("Patients with this variant NOT in subset") + 1;
+
+        Arrays.stream(vcfExcerptLines).skip(1).map(line -> line.split("\\t")).forEach(columns -> {
+            List<String> genotypes = Arrays.asList(columns).subList(firstPatientColumn, columns.length);
+            assertTrue(genotypes.contains("./."));
+            assertFalse(genotypes.contains("0/0"));
+        });
+    }
 
     @Test
     public void runVcfExcerptQuery_validGeneWithVariantAndPhenoQuery() {
