@@ -372,7 +372,8 @@ class OpenApiDocumentTest {
         JsonNode profile = document.path("components").path("schemas").path("UserProfileResponse").path("properties");
         assertThat(profile.path("acceptedTOS").path("type").asText()).as("acceptedTOS is a boolean on the profile").isEqualTo("boolean");
         JsonNode consents = document.path("components").path("schemas").path("UserConsentsResponse").path("properties").path("consents");
-        assertThat(consents.path("additionalProperties").path("type").asText()).isEqualTo("array");
+        assertThat(consents.path("type").asText()).isEqualTo("array");
+        assertThat(consents.path("items").path("type").asText()).isEqualTo("string");
     }
 
     @Test

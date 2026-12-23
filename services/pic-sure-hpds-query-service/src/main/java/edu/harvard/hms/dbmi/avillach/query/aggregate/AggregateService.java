@@ -63,6 +63,8 @@ public class AggregateService {
         ResultType.CONTINUOUS_CROSS_COUNT, ResultType.AGGREGATE_VCF_EXCERPT, ResultType.VCF_EXCERPT
     );
 
+    private static final String STUDIES_CONSENTS_KEY = "\\_studies_consents\\";
+
     private final Logger logger = LoggerFactory.getLogger(getClass());
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -136,6 +138,9 @@ public class AggregateService {
         boolean crossCountShaped = obfuscate && (expectedResultType == ResultType.CROSS_COUNT || expectedResultType == ResultType.COUNT);
         Query dispatched = crossCountShaped ? openCrossCount(query) : query;
         ResponseEntity<String> backendResp = backend.querySync(envelope(dispatched));
+        if (crossCountShaped) {
+            logOpenCrossCountProblems(dispatched, backendResp.getBody());
+        }
         String responseString = obfuscate ? getExpectedResponse(expectedResultType, backendResp.getBody(), query) : backendResp.getBody();
 
         ResponseEntity.BodyBuilder out = ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON);
@@ -184,6 +189,24 @@ public class AggregateService {
         return conceptMetadata.categoryValues(concepts);
     }
 
+    /**
+     * Logs why an open cross count would come back empty. A missing total is reported by {@link ObfuscationService}. Only keys are logged,
+     * never the unobfuscated counts.
+     */
+    private void logOpenCrossCountProblems(Query dispatched, String body) {
+        if (dispatched.select() == null || dispatched.select().isEmpty()) {
+            logger.warn("Open cross count dispatched with an empty select: no study-consents paths were found on the open HPDS");
+        }
+        try {
+            Map<String, Object> counts = body == null ? null : objectMapper.readValue(body, new TypeReference<Map<String, Object>>() {});
+            if (counts != null && Integer.valueOf(-1).equals(counts.get(STUDIES_CONSENTS_KEY))) {
+                logger.warn("Open HPDS failed to count {} (returned -1); see the open HPDS log", STUDIES_CONSENTS_KEY);
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            // ObfuscationService reports a response it cannot read.
+        }
+    }
+
     /** No matter the type, fetch the CROSS_COUNT incl. ALL study consents (used for chart suppression). */
     private String getCrossCountForQuery(Query query) {
         return backend.querySync(envelope(openCrossCount(query))).getBody();
@@ -199,6 +222,7 @@ public class AggregateService {
         }
 
         Map<String, Map<String, Integer>> continuous = objectMapper.readValue(continuousJson, new TypeReference<>() {});
+        obfuscation.removeSmallCharts(continuous);
         Map<String, Map<String, Object>> binned = getBinnedContinuousCrossCount(continuous, obfuscation.maxChartBins(crossCounts));
         return objectMapper.writeValueAsString(obfuscation.obfuscateChartCounts(binned));
     }
@@ -233,8 +257,8 @@ public class AggregateService {
      */
     Query openCrossCount(Query query) {
         return new Query(
-            studyConsentPaths.studyConsentPaths(), query.authorizationFilters(), query.phenotypicClause(), query.genomicFilters(),
-            ResultType.CROSS_COUNT, null, query.id(), query.sample()
+            studyConsentPaths.studyConsentPaths(), query.authorizationFilters(), query.userConsents(), query.phenotypicClause(),
+            query.genomicFilters(), ResultType.CROSS_COUNT, null, query.id(), query.sample()
         );
     }
 

@@ -1,9 +1,11 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing.v3;
 
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import com.google.common.collect.Sets;
-import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.*;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.PhenotypeMetaStore;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.util.SetUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
+import java.util.concurrent.ExecutionException;
 import java.util.function.BinaryOperator;
 import java.util.stream.Collectors;
 
@@ -20,9 +23,9 @@ public class PhenotypicQueryExecutor {
 
     private static Logger log = LoggerFactory.getLogger(PhenotypicQueryExecutor.class);
 
-    private final PhenotypeMetaStore phenotypeMetaStore;
+    private final PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
-    private final PhenotypicObservationStore phenotypicObservationStore;
+    private final LoadingCache<String, Set<String>> childConceptCache;
 
     private final int minimumClauseSize;
 
@@ -32,59 +35,39 @@ public class PhenotypicQueryExecutor {
      */
     @Autowired
     public PhenotypicQueryExecutor(
-        PhenotypeMetaStore phenotypeMetaStore, PhenotypicObservationStore phenotypicObservationStore,
-        @Value("${hpds.minimumClauseSize:0}") int minimumClauseSize
+        PartitionedPhenotypicObservationStore phenotypicObservationStore,
+        @Value("${CHILD_CONCEPT_CACHE_SIZE:500}") int childConceptCacheSize, @Value("${hpds.minimumClauseSize:0}") int minimumClauseSize
     ) {
-        this.phenotypeMetaStore = phenotypeMetaStore;
         this.phenotypicObservationStore = phenotypicObservationStore;
         this.minimumClauseSize = minimumClauseSize;
         if (minimumClauseSize > 0) {
             log.info("Phenotypic clauses matching fewer than {} patients will match nobody", minimumClauseSize);
         }
+        this.childConceptCache = CacheBuilder.newBuilder().maximumSize(childConceptCacheSize).build(new CacheLoader<>() {
+            @Override
+            public Set<String> load(String key) {
+                return loadChildConceptPaths(key);
+            }
+        });
     }
 
     public Set<Integer> getPatientSet(Query query) {
-        if (minimumClauseSize > 0) {
-            return getPatientSetWithMinimumClauseSize(query);
-        }
-        List<PhenotypicClause> mergedClauses = new ArrayList<>();
-
-        List<PhenotypicClause> authorizationClauses = authorizationFiltersToPhenotypicClause(query.authorizationFilters());
-        mergedClauses.addAll(authorizationClauses);
-
+        Set<String> consents = query.consentValues();
         if (query.phenotypicClause() != null) {
-            mergedClauses.add(query.phenotypicClause());
-        }
-
-        if (!mergedClauses.isEmpty()) {
-            PhenotypicSubquery authorizedSubquery = new PhenotypicSubquery(null, mergedClauses, Operator.AND);
-            return evaluatePhenotypicClause(authorizedSubquery);
+            return minimumClauseSize > 0 ? evaluateWithMinimum(query.phenotypicClause(), consents)
+                : evaluatePhenotypicClause(query.phenotypicClause(), consents);
         } else {
-            // if there are no phenotypic queries, return all patients
-            return phenotypeMetaStore.getPatientIds();
+            // if there are no phenotypic queries, return all patients the caller's consents grant
+            return phenotypicObservationStore.getPatientIds(consents);
         }
     }
 
-    /** Authorization filters are not subject to the minimum; every other clause is measured within the patients they allow. */
-    private Set<Integer> getPatientSetWithMinimumClauseSize(Query query) {
-        List<PhenotypicClause> authorizationClauses = authorizationFiltersToPhenotypicClause(query.authorizationFilters());
-        Set<Integer> authorized = authorizationClauses.isEmpty() ? null
-            : evaluatePhenotypicClause(new PhenotypicSubquery(null, authorizationClauses, Operator.AND));
-
-        if (query.phenotypicClause() == null) {
-            return authorized != null ? authorized : phenotypeMetaStore.getPatientIds();
-        }
-        return evaluateWithMinimum(query.phenotypicClause(), authorized);
-    }
-
-    private Set<Integer> evaluateWithMinimum(PhenotypicClause clause, Set<Integer> authorized) {
+    /** The store only returns patients in the caller's consent partitions, so every clause is measured within the authorized patients. */
+    private Set<Integer> evaluateWithMinimum(PhenotypicClause clause, Set<String> consents) {
         Set<Integer> matched = switch (clause) {
             case PhenotypicSubquery subquery -> subquery.phenotypicClauses().parallelStream()
-                .map(child -> evaluateWithMinimum(child, authorized)).reduce(getReducer(subquery.operator())).get();
-            case PhenotypicFilter filter -> {
-                Set<Integer> keys = evaluatePhenotypicFilter(filter);
-                yield authorized == null ? keys : SetUtils.intersection(keys, authorized);
-            }
+                .map(child -> evaluateWithMinimum(child, consents)).reduce(getReducer(subquery.operator())).get();
+            case PhenotypicFilter filter -> evaluatePhenotypicFilter(filter, consents);
         };
         return matched.size() < minimumClauseSize ? new HashSet<>() : matched;
     }
@@ -97,47 +80,47 @@ public class PhenotypicQueryExecutor {
         }).collect(Collectors.toList());
     }
 
-    private Set<Integer> evaluatePhenotypicClause(PhenotypicClause phenotypicClause) {
+    private Set<Integer> evaluatePhenotypicClause(PhenotypicClause phenotypicClause, Set<String> consents) {
         return switch (phenotypicClause) {
-            case PhenotypicSubquery phenotypicSubquery -> evaluatePhenotypicSubquery(phenotypicSubquery);
-            case PhenotypicFilter phenotypicFilter -> evaluatePhenotypicFilter(phenotypicFilter);
+            case PhenotypicSubquery phenotypicSubquery -> evaluatePhenotypicSubquery(phenotypicSubquery, consents);
+            case PhenotypicFilter phenotypicFilter -> evaluatePhenotypicFilter(phenotypicFilter, consents);
         };
     }
 
-    private Set<Integer> evaluatePhenotypicFilter(PhenotypicFilter phenotypicFilter) {
+    private Set<Integer> evaluatePhenotypicFilter(PhenotypicFilter phenotypicFilter, Set<String> consents) {
         return switch (phenotypicFilter.phenotypicFilterType()) {
-            case FILTER -> evaluateFilterFilter(phenotypicFilter);
-            case REQUIRED -> evaluateRequiredFilter(phenotypicFilter);
-            case ANY_RECORD_OF -> evaluateAnyRecordOfFilter(phenotypicFilter);
+            case FILTER -> evaluateFilterFilter(phenotypicFilter, consents);
+            case REQUIRED -> evaluateRequiredFilter(phenotypicFilter, consents);
+            case ANY_RECORD_OF -> evaluateAnyRecordOfFilter(phenotypicFilter, consents);
         };
     }
 
-    private Set<Integer> evaluateAnyRecordOfFilter(PhenotypicFilter phenotypicFilter) {
-        Set<String> matchingConcepts = phenotypeMetaStore.getChildConceptPaths(phenotypicFilter.conceptPath());
+    private Set<Integer> evaluateAnyRecordOfFilter(PhenotypicFilter phenotypicFilter, Set<String> consents) {
+        Set<String> matchingConcepts = getChildConceptPaths(phenotypicFilter.conceptPath());
         Set<Integer> ids = new TreeSet<>();
         for (String concept : matchingConcepts) {
-            ids.addAll(phenotypicObservationStore.getAllKeys(concept));
+            ids.addAll(phenotypicObservationStore.getAllKeys(concept, consents));
         }
         return ids;
     }
 
-    private Set<Integer> evaluateFilterFilter(PhenotypicFilter phenotypicFilter) {
+    private Set<Integer> evaluateFilterFilter(PhenotypicFilter phenotypicFilter, Set<String> consents) {
         if (phenotypicFilter.values() != null) {
-            return phenotypicObservationStore.getKeysForValues(phenotypicFilter.conceptPath(), phenotypicFilter.values());
+            return phenotypicObservationStore.getKeysForValues(phenotypicFilter.conceptPath(), phenotypicFilter.values(), consents);
         } else if (phenotypicFilter.max() != null || phenotypicFilter.min() != null) {
             return phenotypicObservationStore
-                .getKeysForRange(phenotypicFilter.conceptPath(), phenotypicFilter.min(), phenotypicFilter.max());
+                .getKeysForRange(phenotypicFilter.conceptPath(), phenotypicFilter.min(), phenotypicFilter.max(), consents);
         } else {
             throw new IllegalArgumentException("Either values or one of min/max must be set for a filter");
         }
     }
 
-    private Set<Integer> evaluateRequiredFilter(PhenotypicFilter phenotypicFilter) {
-        return new HashSet<>(phenotypicObservationStore.getAllKeys(phenotypicFilter.conceptPath()));
+    private Set<Integer> evaluateRequiredFilter(PhenotypicFilter phenotypicFilter, Set<String> consents) {
+        return phenotypicObservationStore.getAllKeys(phenotypicFilter.conceptPath(), consents);
     }
 
-    private Set<Integer> evaluatePhenotypicSubquery(PhenotypicSubquery phenotypicSubquery) {
-        return phenotypicSubquery.phenotypicClauses().parallelStream().map(this::evaluatePhenotypicClause)
+    private Set<Integer> evaluatePhenotypicSubquery(PhenotypicSubquery phenotypicSubquery, Set<String> consents) {
+        return phenotypicSubquery.phenotypicClauses().parallelStream().map(clause -> evaluatePhenotypicClause(clause, consents))
             .reduce(getReducer(phenotypicSubquery.operator()))
             // todo: deal with empty lists
             .get();
@@ -180,11 +163,24 @@ public class PhenotypicQueryExecutor {
     }
 
 
-    public Map<String, ColumnMeta> getMetaStore() {
-        return phenotypeMetaStore.getMetaStore();
+    public Map<String, SummaryColumnMeta> getMetaStore() {
+        return phenotypicObservationStore.getMetaStore();
     }
 
-    public Set<Integer> getPatientIds() {
-        return phenotypeMetaStore.getPatientIds();
+    public Set<Integer> getPatientIds(Set<String> consents) {
+        return phenotypicObservationStore.getPatientIds(consents);
+    }
+
+    public Set<String> getChildConceptPaths(String conceptPath) {
+        try {
+            return childConceptCache.get(conceptPath);
+        } catch (ExecutionException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    public Set<String> loadChildConceptPaths(String conceptPath) {
+        return phenotypicObservationStore.getMetaStore().keySet().stream().filter(column -> column.startsWith(conceptPath))
+            .collect(Collectors.toSet());
     }
 }

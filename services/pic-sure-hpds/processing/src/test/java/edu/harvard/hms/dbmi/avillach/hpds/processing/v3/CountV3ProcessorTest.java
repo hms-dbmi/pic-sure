@@ -1,21 +1,22 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing.v3;
 
-import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.KeyAndValue;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.PhenoCube;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Operator;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicFilter;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicFilterType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.PhenotypicSubquery;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.UserConsent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,7 +26,11 @@ import java.util.TreeSet;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,13 +42,12 @@ class CountV3ProcessorTest {
     private QueryExecutor queryExecutor;
 
     @Mock
-    private PhenotypicObservationStore phenotypicObservationStore;
+    private PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     @BeforeEach
     public void setup() {
         countV3Processor = new CountV3Processor(queryExecutor, phenotypicObservationStore);
     }
-
 
     @Test
     public void runCrossCounts_validPaths_returnPatientCounts() {
@@ -53,15 +57,16 @@ class CountV3ProcessorTest {
         String conceptPath1 = "\\_studies_consents\\phs001194\\HMB\\";
         String conceptPath2 = "\\_studies_consents\\phs000007\\HMB-IRB-MDS\\";
 
-        Query fullQuery = new Query(List.of(conceptPath1, conceptPath2), List.of(), null, List.of(), ResultType.CROSS_COUNT, null, null);
+        Query fullQuery =
+            new Query(List.of(conceptPath1, conceptPath2), List.of(), Set.of(), null, List.of(), ResultType.CROSS_COUNT, null, null);
 
         Query queryConcept1 = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath1, null, null, null, null), List.of(),
-            null, null, null
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath1, null, null, null, null),
+            List.of(), null, null, null
         );
         Query queryConcept2 = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath2, null, null, null, null), List.of(),
-            null, null, null
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath2, null, null, null, null),
+            List.of(), null, null, null
         );
 
         when(queryExecutor.getPatientSubsetForQuery(fullQuery)).thenReturn(allPaientIds);
@@ -85,15 +90,16 @@ class CountV3ProcessorTest {
         String conceptPath1 = "\\_studies_consents\\phs001194\\HMB\\";
         String conceptPath2 = "\\_studies_consents\\phs000007\\HMB-IRB-MDS\\";
 
-        Query fullQuery = new Query(List.of(conceptPath1, conceptPath2), List.of(), null, List.of(), ResultType.CROSS_COUNT, null, null);
+        Query fullQuery =
+            new Query(List.of(conceptPath1, conceptPath2), List.of(), Set.of(), null, List.of(), ResultType.CROSS_COUNT, null, null);
 
         Query queryConcept1 = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath1, null, null, null, null), List.of(),
-            null, null, null
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath1, null, null, null, null),
+            List.of(), null, null, null
         );
         Query queryConcept2 = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath2, null, null, null, null), List.of(),
-            null, null, null
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath2, null, null, null, null),
+            List.of(), null, null, null
         );
 
         when(queryExecutor.getPatientSubsetForQuery(fullQuery)).thenReturn(allPaientIds);
@@ -118,15 +124,16 @@ class CountV3ProcessorTest {
         String conceptPath1 = "\\_studies_consents\\phs001194\\HMB\\";
         String conceptPath2 = "\\_studies_consents\\phs000007\\HMB-IRB-MDS\\";
 
-        Query fullQuery = new Query(List.of(conceptPath1, conceptPath2), List.of(), null, List.of(), ResultType.CROSS_COUNT, null, null);
+        Query fullQuery =
+            new Query(List.of(conceptPath1, conceptPath2), List.of(), Set.of(), null, List.of(), ResultType.CROSS_COUNT, null, null);
 
         Query queryConcept1 = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath1, null, null, null, null), List.of(),
-            null, null, null
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath1, null, null, null, null),
+            List.of(), null, null, null
         );
         Query queryConcept2 = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath2, null, null, null, null), List.of(),
-            null, null, null
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath2, null, null, null, null),
+            List.of(), null, null, null
         );
 
         when(queryExecutor.getPatientSubsetForQuery(fullQuery)).thenReturn(allPaientIds);
@@ -147,16 +154,15 @@ class CountV3ProcessorTest {
     public void runContinuousCrossCounts_requiredNumericConcept_returnsObservedValues() {
         String conceptPath = "\\demographics\\AGE\\";
         PhenotypicFilter required = new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath, null, null, null, null);
-        Query query = new Query(List.of(), List.of(), required, List.of(), ResultType.CONTINUOUS_CROSS_COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), required, List.of(), ResultType.CONTINUOUS_CROSS_COUNT, null, null);
 
         PhenoCube<Double> cube = new PhenoCube<>(conceptPath, Double.class);
-        cube.setSortedByKey(
-            new KeyAndValue[] {new KeyAndValue<>(1, 18.0), new KeyAndValue<>(2, 19.0), new KeyAndValue<>(3, 19.0)}
-        );
+        cube.setSortedByKey(new KeyAndValue[] {new KeyAndValue<>(1, 18.0), new KeyAndValue<>(2, 19.0), new KeyAndValue<>(3, 19.0)});
 
         when(queryExecutor.getPatientSubsetForQuery(query)).thenReturn(Set.of(1, 3));
-        when(queryExecutor.getDictionary()).thenReturn(Map.of(conceptPath, new ColumnMeta().setName(conceptPath).setCategorical(false)));
-        when(phenotypicObservationStore.getCube(conceptPath)).thenReturn(java.util.Optional.of(cube));
+        when(queryExecutor.getDictionary())
+            .thenReturn(Map.of(conceptPath, new SummaryColumnMeta().setName(conceptPath).setCategorical(false)));
+        when(phenotypicObservationStore.getCube(conceptPath, Set.of())).thenReturn(java.util.Optional.of(cube));
 
         Map<String, Map<Double, Integer>> crossCounts = countV3Processor.runContinuousCrossCounts(query);
 
@@ -170,7 +176,7 @@ class CountV3ProcessorTest {
         PhenotypicFilter maleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("male"), null, null, null);
         PhenotypicFilter femaleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("female"), null, null, null);
         PhenotypicSubquery subquery = new PhenotypicSubquery(null, List.of(maleFilter, femaleFilter), Operator.OR);
-        Query query = new Query(List.of(), List.of(), subquery, List.of(), ResultType.CATEGORICAL_CROSS_COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), subquery, List.of(), ResultType.CATEGORICAL_CROSS_COUNT, null, null);
 
         TreeMap<String, TreeSet<Integer>> categoryMap = new TreeMap<>();
         categoryMap.put("male", new TreeSet<>(Set.of(1, 2, 3)));
@@ -179,7 +185,7 @@ class CountV3ProcessorTest {
         cube.setCategoryMap(categoryMap);
 
         when(queryExecutor.getPatientSubsetForQuery(query)).thenReturn(Set.of(1, 2, 3, 4, 5));
-        when(phenotypicObservationStore.getCube(sexPath)).thenReturn(Optional.of(cube));
+        when(phenotypicObservationStore.getCube(sexPath, Set.of())).thenReturn(Optional.of(cube));
 
         Map<String, Map<String, Integer>> crossCounts = countV3Processor.runCategoryCrossCounts(query);
 
@@ -194,7 +200,7 @@ class CountV3ProcessorTest {
     public void runCategoryCrossCounts_requiredFilterPartialBaseSet_countsEachPatientOnce() {
         String sexPath = "\\demographics\\SEX\\";
         PhenotypicFilter requiredSex = new PhenotypicFilter(PhenotypicFilterType.REQUIRED, sexPath, null, null, null, null);
-        Query query = new Query(List.of(), List.of(), requiredSex, List.of(), ResultType.CATEGORICAL_CROSS_COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), requiredSex, List.of(), ResultType.CATEGORICAL_CROSS_COUNT, null, null);
 
         TreeMap<String, TreeSet<Integer>> categoryMap = new TreeMap<>();
         categoryMap.put("male", new TreeSet<>(Set.of(1, 2, 3)));
@@ -205,8 +211,8 @@ class CountV3ProcessorTest {
         // Base set is a partial subset of every category, forcing the per-patient counting path.
         // Only patient 1 (male) and patient 4 (female) are in the cohort, so each category count must be exactly 1.
         when(queryExecutor.getPatientSubsetForQuery(query)).thenReturn(Set.of(1, 4));
-        when(queryExecutor.getDictionary()).thenReturn(Map.of(sexPath, new ColumnMeta().setName(sexPath).setCategorical(true)));
-        when(phenotypicObservationStore.getCube(sexPath)).thenReturn(Optional.of(cube));
+        when(queryExecutor.getDictionary()).thenReturn(Map.of(sexPath, new SummaryColumnMeta().setName(sexPath).setCategorical(true)));
+        when(phenotypicObservationStore.getCube(sexPath, Set.of())).thenReturn(Optional.of(cube));
 
         Map<String, Map<String, Integer>> crossCounts = countV3Processor.runCategoryCrossCounts(query);
 
@@ -222,14 +228,14 @@ class CountV3ProcessorTest {
         // range is OR'd with a filter on another concept. The age distribution must include 40 because patient 2 is in the cohort; the
         // filter range only constrains the cohort, not which values are displayed.
         PhenotypicFilter youngFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, agePath, null, 10.0, 20.0, null);
-        Query query = new Query(List.of(), List.of(), youngFilter, List.of(), ResultType.CONTINUOUS_CROSS_COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), youngFilter, List.of(), ResultType.CONTINUOUS_CROSS_COUNT, null, null);
 
         PhenoCube<Double> cube = new PhenoCube<>(agePath, Double.class);
         cube.setSortedByKey(new KeyAndValue[] {new KeyAndValue<>(1, 15.0), new KeyAndValue<>(2, 40.0), new KeyAndValue<>(3, 65.0)});
 
         when(queryExecutor.getPatientSubsetForQuery(query)).thenReturn(Set.of(1, 2));
-        when(queryExecutor.getDictionary()).thenReturn(Map.of(agePath, new ColumnMeta().setName(agePath).setCategorical(false)));
-        when(phenotypicObservationStore.getCube(agePath)).thenReturn(Optional.of(cube));
+        when(queryExecutor.getDictionary()).thenReturn(Map.of(agePath, new SummaryColumnMeta().setName(agePath).setCategorical(false)));
+        when(phenotypicObservationStore.getCube(agePath, Set.of())).thenReturn(Optional.of(cube));
 
         Map<String, Map<Double, Integer>> crossCounts = countV3Processor.runContinuousCrossCounts(query);
 
@@ -240,15 +246,34 @@ class CountV3ProcessorTest {
     }
 
     @Test
+    public void runCrossCounts_perConceptCopyCarriesCallerConsents() {
+        String conceptPath = "\\open_access-1000Genomes\\data\\SEX\\";
+        Set<UserConsent> userConsents = Set.of(new UserConsent("partition1"));
+        Query fullQuery = new Query(List.of(conceptPath), List.of(), userConsents, null, List.of(), ResultType.CROSS_COUNT, null, null);
+
+        when(queryExecutor.getPatientSubsetForQuery(any())).thenReturn(Set.of(1, 2, 3));
+
+        Map<String, Integer> crossCounts = countV3Processor.runCrossCounts(fullQuery);
+        assertTrue(crossCounts.get(conceptPath) > 0);
+
+        ArgumentCaptor<Query> executed = ArgumentCaptor.forClass(Query.class);
+        verify(queryExecutor, atLeastOnce()).getPatientSubsetForQuery(executed.capture());
+        assertTrue(
+                executed.getAllValues().stream().allMatch(executedQuery -> Set.of("partition1").equals(executedQuery.consentValues())),
+                "every query reaching the executor must carry the caller's consents, including the per-concept copy"
+        );
+    }
+
+    @Test
     public void runObservationCrossCounts_manyConcepts_returnsEveryConcept() {
         Set<Integer> basePatients = Set.of(1, 2, 3);
         List<String> concepts = IntStream.range(0, 2000).mapToObj(i -> "\\concept" + i + "\\").toList();
-        Query query = new Query(concepts, List.of(), null, List.of(), ResultType.OBSERVATION_CROSS_COUNT, null, null);
+        Query query = new Query(concepts, List.of(), Set.of(), null, List.of(), ResultType.OBSERVATION_CROSS_COUNT, null, null);
         PhenoCube<Double> cube = new PhenoCube<>("cube", Double.class);
         cube.setSortedByKey(new KeyAndValue[] {new KeyAndValue<>(1, 1.0), new KeyAndValue<>(2, 2.0), new KeyAndValue<>(9, 3.0)});
 
         when(queryExecutor.getPatientSubsetForQuery(query)).thenReturn(basePatients);
-        when(phenotypicObservationStore.getCube(anyString())).thenReturn(Optional.of(cube));
+        when(phenotypicObservationStore.getCube(anyString(), eq(Set.of()))).thenReturn(Optional.of(cube));
 
         Map<String, Integer> counts = countV3Processor.runObservationCrossCounts(query);
         assertEquals(concepts.size(), counts.size());

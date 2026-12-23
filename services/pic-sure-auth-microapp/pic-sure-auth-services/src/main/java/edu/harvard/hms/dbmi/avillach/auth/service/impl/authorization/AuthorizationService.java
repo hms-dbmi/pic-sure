@@ -249,7 +249,7 @@ public class AuthorizationService {
 
     private static boolean hasConsents(UserConsents userConsents) {
         return userConsents != null && userConsents.getConsents() != null
-            && userConsents.getConsents().values().stream().filter(Objects::nonNull).anyMatch(consents -> !consents.isEmpty());
+            && userConsents.getConsents().stream().filter(Objects::nonNull).anyMatch(consents -> !consents.isEmpty());
     }
 
     /**

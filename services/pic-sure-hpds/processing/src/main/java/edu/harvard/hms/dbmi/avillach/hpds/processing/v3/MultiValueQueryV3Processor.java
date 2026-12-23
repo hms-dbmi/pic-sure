@@ -4,6 +4,7 @@ import com.google.common.collect.Lists;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.KeyAndValue;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.PhenoCube;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +27,7 @@ public class MultiValueQueryV3Processor implements HpdsV3Processor {
     private final int idBatchSize;
     private final QueryExecutor queryExecutor;
 
-    private final PhenotypicObservationStore phenotypicObservationStore;
+    private final PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     private final CohortSampler cohortSampler;
 
@@ -35,7 +36,7 @@ public class MultiValueQueryV3Processor implements HpdsV3Processor {
 
     @Autowired
     public MultiValueQueryV3Processor(
-        QueryExecutor queryExecutor, PhenotypicObservationStore phenotypicObservationStore, CohortSampler cohortSampler,
+        QueryExecutor queryExecutor, PartitionedPhenotypicObservationStore phenotypicObservationStore, CohortSampler cohortSampler,
         @Value("${ID_BATCH_SIZE:0}") int idBatchSize
     ) {
         this.queryExecutor = queryExecutor;
@@ -79,26 +80,27 @@ public class MultiValueQueryV3Processor implements HpdsV3Processor {
 
     private Map<String, Map<Integer, List<String>>> buildResult(Query query, TreeSet<Integer> ids) {
         ConcurrentHashMap<String, Map<Integer, List<String>>> pathToPatientToValueMap = new ConcurrentHashMap<>();
-        List<ColumnMeta> columns = query.select().stream().map(queryExecutor.getDictionary()::get).filter(Objects::nonNull).toList();
-        List<String> paths = columns.stream().map(ColumnMeta::getName).collect(Collectors.toList());
+        List<SummaryColumnMeta> columns = query.select().stream().map(queryExecutor.getDictionary()::get).filter(Objects::nonNull).toList();
+        List<String> paths = columns.stream().map(SummaryColumnMeta::getName).collect(Collectors.toList());
         int columnCount = paths.size() + 1;
 
         ArrayList<Integer> columnIndex = queryExecutor.useResidentCubesFirst(paths, columnCount);
 
         // todo: investigate if the parallel stream will thrash the cache if the number of executors is > number of resident cubes
+        Set<String> consents = query.consentValues();
         columnIndex.parallelStream().forEach((columnId) -> {
             String columnPath = paths.get(columnId - 1);
-            Map<Integer, List<String>> patientIdToValueMap = processColumn(ids, columnPath);
+            Map<Integer, List<String>> patientIdToValueMap = processColumn(ids, columnPath, consents);
             pathToPatientToValueMap.put(columnPath, patientIdToValueMap);
         });
 
         return pathToPatientToValueMap;
     }
 
-    private Map<Integer, List<String>> processColumn(TreeSet<Integer> patientIds, String path) {
+    private Map<Integer, List<String>> processColumn(TreeSet<Integer> patientIds, String path, Set<String> consents) {
 
         Map<Integer, List<String>> patientIdToValueMap = new HashMap<>();
-        Optional<PhenoCube<?>> cubeOptional = phenotypicObservationStore.getCube(path);
+        Optional<PhenoCube<?>> cubeOptional = phenotypicObservationStore.getCube(path, consents);
 
         return cubeOptional.map(cube -> {
             KeyAndValue<?>[] cubeValues = cube.sortedByKey();
