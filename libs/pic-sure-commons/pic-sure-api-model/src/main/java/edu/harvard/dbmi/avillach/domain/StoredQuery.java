@@ -1,7 +1,6 @@
 package edu.harvard.dbmi.avillach.domain;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -42,9 +41,8 @@ public record StoredQuery(
         example = "5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11"
     ) UUID userUuid,
     @Schema(
-        description = "The consents of the latest run, as consent concept path to sorted consent values, or null when none were recorded.",
-        example = "{\"\\\\_consents\\\\\":[\"phs000001.c1\"]}"
-    ) Map<String, List<String>> consents,
+        description = "The consents of the latest run, sorted, or null when none were recorded.", example = "[\"phs000001.c1\"]"
+    ) List<String> consents,
     @Schema(
         description = "The id of the latest recorded run of the query, or null when no run was recorded.",
         example = "0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77"

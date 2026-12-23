@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing.v3;
 
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.KeyAndValue;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.PhenoCube;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
@@ -39,6 +40,8 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -55,7 +58,7 @@ class MultiValueQueryV3ProcessorSampleTest {
     private QueryExecutor queryExecutor;
 
     @Mock
-    private PhenotypicObservationStore phenotypicObservationStore;
+    private PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     @Mock
     private CohortSampler cohortSampler;
@@ -182,10 +185,10 @@ class MultiValueQueryV3ProcessorSampleTest {
     }
 
     private void givenColumns(Query query) {
-        Map<String, ColumnMeta> dictionary = new LinkedHashMap<>();
+        Map<String, SummaryColumnMeta> dictionary = new LinkedHashMap<>();
         ArrayList<Integer> columnIndex = new ArrayList<>();
         for (String path : query.select()) {
-            dictionary.put(path, new ColumnMeta().setName(path));
+            dictionary.put(path, new SummaryColumnMeta(new ColumnMeta().setName(path)));
             columnIndex.add(columnIndex.size() + 1);
         }
         when(queryExecutor.getDictionary()).thenReturn(dictionary);
@@ -193,7 +196,7 @@ class MultiValueQueryV3ProcessorSampleTest {
     }
 
     private void givenCube(PhenoCube<?> cube) {
-        when(phenotypicObservationStore.getCube(cube.name)).thenReturn(Optional.of(cube));
+        when(phenotypicObservationStore.getCube(eq(cube.name), any())).thenReturn(Optional.of(cube));
     }
 
     @SafeVarargs

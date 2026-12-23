@@ -113,7 +113,8 @@ public class AggregateController {
             responseCode = "200",
             description = "The obfuscated result. Its shape follows the query's expectedResultType, and the body is labelled "
                 + "application/json for every result type. A CONTINUOUS_CROSS_COUNT whose study consent count is below the obfuscation "
-                + "threshold answers 200 with an empty body.",
+                + "threshold answers 200 with an empty body. A CATEGORICAL_CROSS_COUNT or CONTINUOUS_CROSS_COUNT leaves out each concept "
+                + "whose counts sum below the chart minimum cohort.",
             content = @Content(
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
                 schema = @Schema(

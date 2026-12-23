@@ -17,7 +17,6 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NavigableSet;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -29,11 +28,11 @@ import java.util.TreeSet;
  * so a sample holds nobody the full export would not.
  *
  * <p>Selection rules: <ol> <li>A cohort of {@code sample.min-size} participants or fewer is returned whole.</li> <li>The groups are the
- * values of the query's authorization filters on {@link AuthorizationFilter#CONSENTS_CONCEPT_PATH}. Several such filters contribute the
- * union of their values. A group's members are the participants stored under that value, intersected with the cohort. Groups are never read
- * from a participant's own consent values, and no other authorization filter adds a group.</li> <li>When the query has no authorization
- * filter on that path at all, the cohort is one group. When it has one, the sample is drawn only from its groups: cohort members in no
- * group are never selected, and if no group has a cohort member the sample is empty.</li> <li>Groups take turns in name order. A turn takes
+ * caller's consents, the values of {@link Query#userConsents()}. A group's members are the participants the
+ * {@link AuthorizationFilter#CONSENTS_CONCEPT_PATH} concept lists under that value, read from the partitions of the caller's consents and
+ * intersected with the cohort. Groups are never read from a participant's own consent values, so a consent the caller does not hold is
+ * never a group.</li> <li>When the query has no consents, the cohort is one group. When it has some, the sample is drawn only from its
+ * groups: cohort members in no group are never selected, and if no group has a cohort member the sample is empty.</li> <li>Groups take turns in name order. A turn takes
  * the group's next participant who is in the cohort and not yet selected. A participant in several groups is selected once. A group with
  * nobody left leaves the rotation.</li> <li>The first round takes one participant from every group, even past {@code sample.min-size}.
  * After it, selection stops as soon as the sample holds {@code sample.min-size} participants or no group has anyone left.</li> </ol>
@@ -53,11 +52,11 @@ public class CohortSampler {
 
     private static final String GROUP_START_SEED = "pic-sure-sample-group-start";
 
-    private final PhenotypicObservationStore phenotypicObservationStore;
+    private final PartitionedPhenotypicObservationStore phenotypicObservationStore;
     private final SampleProperties sampleProperties;
 
     @Autowired
-    public CohortSampler(PhenotypicObservationStore phenotypicObservationStore, SampleProperties sampleProperties) {
+    public CohortSampler(PartitionedPhenotypicObservationStore phenotypicObservationStore, SampleProperties sampleProperties) {
         this.phenotypicObservationStore = phenotypicObservationStore;
         this.sampleProperties = sampleProperties;
     }
@@ -65,7 +64,7 @@ public class CohortSampler {
     /**
      * Selects the sample for a query.
      *
-     * @param query the query, whose consent authorization filters name the groups
+     * @param query the query, whose consents name the groups
      * @param cohort the participants the query matched, which is read and never modified
      * @return a new sorted set holding the sampled ids, always a subset of the cohort
      */
@@ -74,14 +73,12 @@ public class CohortSampler {
         if (cohort.size() <= minSize) {
             return new TreeSet<>(cohort);
         }
-        List<AuthorizationFilter> consentFilters = query.authorizationFilters().stream()
-            .filter(filter -> AuthorizationFilter.CONSENTS_CONCEPT_PATH.equals(filter.conceptPath())).toList();
+        Set<String> groupValues = new TreeSet<>(query.consentValues());
         SortedCohort sortedCohort = new SortedCohort(cohort);
-        if (consentFilters.isEmpty()) {
+        if (groupValues.isEmpty()) {
             return select(List.of(new GroupCursor(WHOLE_COHORT_GROUP, sortedCohort.get(), null)), minSize);
         }
-        Set<String> groupValues = groupValues(consentFilters);
-        Optional<PhenoCube<String>> consents = consentsCube();
+        Optional<PhenoCube<String>> consents = consentsCube(groupValues);
         if (consents.isEmpty()) {
             log.warn(
                 "Sample is empty because the consents concept is missing from the store or does not hold text values, so none of the {} "
@@ -101,16 +98,9 @@ public class CohortSampler {
         return sample;
     }
 
-    private static Set<String> groupValues(List<AuthorizationFilter> consentFilters) {
-        TreeSet<String> values = new TreeSet<>();
-        consentFilters.stream().map(AuthorizationFilter::values).filter(Objects::nonNull)
-            .forEach(filterValues -> filterValues.stream().filter(Objects::nonNull).forEach(values::add));
-        return values;
-    }
-
     @SuppressWarnings("unchecked")
-    private Optional<PhenoCube<String>> consentsCube() {
-        return phenotypicObservationStore.getCube(AuthorizationFilter.CONSENTS_CONCEPT_PATH).filter(PhenoCube::isStringType)
+    private Optional<PhenoCube<String>> consentsCube(Set<String> consents) {
+        return phenotypicObservationStore.getCube(AuthorizationFilter.CONSENTS_CONCEPT_PATH, consents).filter(PhenoCube::isStringType)
             .map(cube -> (PhenoCube<String>) cube);
     }
 

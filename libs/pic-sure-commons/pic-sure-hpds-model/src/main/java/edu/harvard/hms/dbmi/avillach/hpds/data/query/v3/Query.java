@@ -4,16 +4,21 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import io.swagger.v3.oas.annotations.media.Schema;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
+import java.util.stream.Collectors;
 
 @Schema(description = "A PIC-SURE v3 query: which patients to match and what to return about them.")
 public record Query(
     @Schema(
         description = "A list of concept paths to select. Ignored for expectedResultType that do not return fields, such as COUNT.",
         example = "[\"\\\\demographics\\\\AGE\\\\\", \"\\\\demographics\\\\SEX\\\\\"]"
-    ) List<String> select, @Schema(hidden = true) List<AuthorizationFilter> authorizationFilters,
+    ) List<String> select, @Deprecated @Schema(hidden = true) List<AuthorizationFilter> authorizationFilters,
+    // Omitted when empty so open queries keep the wire shape the open endpoint accepts.
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) @Schema(
+        description = "The caller's consents, which select the data partitions HPDS reads. The query service replaces any client-supplied "
+            + "value with the consents PSAMA grants the caller.",
+        example = "[{\"value\": \"phs000007.c1\"}]"
+    ) Set<UserConsent> userConsents,
     @Schema(description = "An object specifying phenotypic filters.") PhenotypicClause phenotypicClause,
     @Schema(description = "A list of genomic filters.") List<GenomicFilter> genomicFilters,
     @Schema(
@@ -34,11 +39,34 @@ public record Query(
     ) boolean sample
 ) {
 
+    public Query {
+        userConsents = userConsents == null ? Set.of() : userConsents;
+    }
+
     /**
      * Creates a query that is not a sample.
      *
      * @param select the concept paths to select
-     * @param authorizationFilters the filters that scope the query to the caller's consents
+     * @param authorizationFilters the deprecated consent filters
+     * @param userConsents the caller's consents
+     * @param phenotypicClause the phenotypic filters
+     * @param genomicFilters the genomic filters
+     * @param expectedResultType the result to compute
+     * @param picsureId the id the result of this query is stored under, assigned by the service that submits the query to HPDS
+     * @param id the internally generated id of this query
+     */
+    public Query(
+        List<String> select, List<AuthorizationFilter> authorizationFilters, Set<UserConsent> userConsents, PhenotypicClause phenotypicClause,
+        List<GenomicFilter> genomicFilters, ResultType expectedResultType, UUID picsureId, UUID id
+    ) {
+        this(select, authorizationFilters, userConsents, phenotypicClause, genomicFilters, expectedResultType, picsureId, id, false);
+    }
+
+    /**
+     * Creates a query with no consents that is not a sample.
+     *
+     * @param select the concept paths to select
+     * @param authorizationFilters the deprecated consent filters
      * @param phenotypicClause the phenotypic filters
      * @param genomicFilters the genomic filters
      * @param expectedResultType the result to compute
@@ -49,7 +77,26 @@ public record Query(
         List<String> select, List<AuthorizationFilter> authorizationFilters, PhenotypicClause phenotypicClause,
         List<GenomicFilter> genomicFilters, ResultType expectedResultType, UUID picsureId, UUID id
     ) {
-        this(select, authorizationFilters, phenotypicClause, genomicFilters, expectedResultType, picsureId, id, false);
+        this(select, authorizationFilters, Set.of(), phenotypicClause, genomicFilters, expectedResultType, picsureId, id, false);
+    }
+
+    /**
+     * Creates a query with no consents.
+     *
+     * @param select the concept paths to select
+     * @param authorizationFilters the deprecated consent filters
+     * @param phenotypicClause the phenotypic filters
+     * @param genomicFilters the genomic filters
+     * @param expectedResultType the result to compute
+     * @param picsureId the id the result of this query is stored under, assigned by the service that submits the query to HPDS
+     * @param id the internally generated id of this query
+     * @param sample whether the query returns a sample of the matching patients
+     */
+    public Query(
+        List<String> select, List<AuthorizationFilter> authorizationFilters, PhenotypicClause phenotypicClause,
+        List<GenomicFilter> genomicFilters, ResultType expectedResultType, UUID picsureId, UUID id, boolean sample
+    ) {
+        this(select, authorizationFilters, Set.of(), phenotypicClause, genomicFilters, expectedResultType, picsureId, id, sample);
     }
 
     @Override
@@ -57,6 +104,7 @@ public record Query(
         return select == null ? List.of() : select;
     }
 
+    @Deprecated
     @Override
     public List<AuthorizationFilter> authorizationFilters() {
         return authorizationFilters == null ? List.of() : authorizationFilters;
@@ -64,8 +112,8 @@ public record Query(
 
     public Query setAuthorizationFilters(List<AuthorizationFilter> authorizationFilters) {
         return new Query(
-            this.select, authorizationFilters == null ? List.of() : authorizationFilters, this.phenotypicClause, this.genomicFilters,
-            this.expectedResultType, this.picsureId, this.id, this.sample
+            this.select, authorizationFilters == null ? List.of() : authorizationFilters, this.userConsents, this.phenotypicClause,
+            this.genomicFilters, this.expectedResultType, this.picsureId, this.id, this.sample
         );
     }
 
@@ -77,10 +125,28 @@ public record Query(
      */
     public Query setPicsureId(UUID picsureId) {
         return new Query(
-            this.select, this.authorizationFilters, this.phenotypicClause, this.genomicFilters, this.expectedResultType, picsureId, this.id,
-            this.sample
+            this.select, this.authorizationFilters, this.userConsents, this.phenotypicClause, this.genomicFilters, this.expectedResultType,
+            picsureId, this.id, this.sample
         );
     }
+
+    @Override
+    public Set<UserConsent> userConsents() {
+        return userConsents == null ? Set.of() : userConsents;
+    }
+    
+    public Set<String> consentValues() {
+        return userConsents().stream().filter(Objects::nonNull).map(UserConsent::value).filter(Objects::nonNull)
+            .collect(Collectors.toUnmodifiableSet());
+    }
+
+    public Query setUserConsents(Set<UserConsent> userConsents) {
+        return new Query(
+                this.select, this.authorizationFilters, userConsents != null ? userConsents : Set.of(), this.phenotypicClause, this.genomicFilters,
+                this.expectedResultType, this.picsureId, this.id, this.sample
+        );
+    }
+
 
     @Override
     public List<GenomicFilter> genomicFilters() {
@@ -126,7 +192,8 @@ public record Query(
             return this;
         }
         return new Query(
-            select, authorizationFilters, phenotypicClause, genomicFilters, expectedResultType, picsureId, UUID.randomUUID(), sample
+            select, authorizationFilters, userConsents, phenotypicClause, genomicFilters, expectedResultType, picsureId, UUID.randomUUID(),
+            sample
         );
     }
 }
