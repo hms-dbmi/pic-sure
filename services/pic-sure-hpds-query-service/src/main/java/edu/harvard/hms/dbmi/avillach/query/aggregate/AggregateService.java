@@ -222,6 +222,7 @@ public class AggregateService {
         }
 
         Map<String, Map<String, Integer>> continuous = objectMapper.readValue(continuousJson, new TypeReference<>() {});
+        obfuscation.removeSmallCharts(continuous);
         Map<String, Map<String, Object>> binned = getBinnedContinuousCrossCount(continuous, obfuscation.maxChartBins(crossCounts));
         return objectMapper.writeValueAsString(obfuscation.obfuscateChartCounts(binned));
     }

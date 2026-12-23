@@ -231,9 +231,26 @@ class ObfuscationServiceTest {
 
     @Test
     void categoricalReturnsNullForSmallCohort() throws Exception {
-        String categorical = "{\"\\\\gender\\\\\":{\"male\":20,\"female\":20}}";
+        String categorical = "{\"\\\\gender\\\\\":{\"male\":20,\"female\":30}}";
         assertThat(svc.processCategoricalCrossCounts(categorical, "{\"\\\\_studies_consents\\\\\":\"40\"}", Map.of())).isNull();
         assertThat(svc.processCategoricalCrossCounts(categorical, "{\"\\\\_studies_consents\\\\\":\"50\"}", Map.of())).contains("20 ±5");
+    }
+
+    @Test
+    void categoricalDropsChartsBelowTheMinimumCohortWhenTheCohortIsLargeEnough() throws Exception {
+        String categorical = "{\"\\\\gender\\\\\":{\"male\":20,\"female\":30},\"\\\\asthma\\\\\":{\"yes\":25,\"no\":24}}";
+        String out = svc.processCategoricalCrossCounts(categorical, "{\"\\\\_studies_consents\\\\\":\"500\"}", Map.of());
+        assertThat(out).contains("gender").doesNotContain("asthma");
+    }
+
+    @Test
+    void removeSmallChartsKeepsChartsAtTheMinimumCohort() {
+        Map<String, Map<String, Object>> charts = new LinkedHashMap<>();
+        charts.put("\\a\\", Map.of("x", 25, "y", 25));
+        charts.put("\\b\\", Map.of("x", 49));
+        charts.put("\\c\\", null);
+        svc.removeSmallCharts(charts);
+        assertThat(charts).containsOnlyKeys("\\a\\");
     }
 
     @Test

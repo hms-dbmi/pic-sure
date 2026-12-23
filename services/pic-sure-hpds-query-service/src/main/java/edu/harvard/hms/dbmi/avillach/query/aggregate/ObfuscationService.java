@@ -25,7 +25,8 @@ import java.util.Set;
  * <p>Cross counts are keyed {@code \_studies_consents\}, {@code \_studies_consents\<study>\} and
  * {@code \_studies_consents\<study>\<consent>\}. Below the consent threshold a value is suppressed. Otherwise a consent group shows the
  * midpoint of its threshold-wide bucket, a study shows the bucket midpoint of its consent groups' sum, and the total is rounded up. Chart
- * buckets are suppressed below the chart threshold and rounded, and small cohorts get no chart.
+ * buckets are suppressed below the chart threshold and rounded. Small cohorts get no charts, and a chart whose own counts sum below the
+ * minimum cohort is dropped.
  */
 @Service
 public class ObfuscationService {
@@ -234,6 +235,7 @@ public class ObfuscationService {
         if (categorical == null) {
             return categoricalEntityString;
         }
+        removeSmallCharts(categorical);
         for (Map.Entry<String, Map<String, Object>> entry : categorical.entrySet()) {
             if (visualizationFormatter.skipKey(entry.getKey())) continue;
             categorical.put(
@@ -241,6 +243,18 @@ public class ObfuscationService {
             );
         }
         return objectMapper.writeValueAsString(obfuscateChartCounts(categorical));
+    }
+
+    /**
+     * Removes each chart whose raw counts sum below the minimum cohort. A patient with several values of a concept is counted once per
+     * value.
+     */
+    void removeSmallCharts(Map<String, ? extends Map<String, ?>> charts) {
+        charts.values().removeIf(values -> values == null || chartTotal(values) < chartMinimumCohort);
+    }
+
+    private static long chartTotal(Map<String, ?> values) {
+        return values.values().stream().filter(Number.class::isInstance).mapToLong(v -> ((Number) v).longValue()).sum();
     }
 
     public Map<String, Map<String, ObfuscatedCount>> obfuscateChartCounts(Map<String, Map<String, Object>> chartCounts) {
