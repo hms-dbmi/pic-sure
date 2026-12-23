@@ -675,6 +675,56 @@ export function touchedCloneWarning(d) {
   return `::warning file=${escapeCommandProperty(d.firstFile.name)},line=${s},endLine=${e},title=Duplicated code touched::${escapeCommandData(message)}`;
 }
 
+/**
+ * Matches a `java.lang` error that the JVM throws when two classes on one classpath were compiled against different
+ * versions of a library. A test can pass while one of these kills a background thread, so the build log is the only
+ * place it shows.
+ */
+export const LINKAGE_ERROR =
+  /\bjava\.lang\.(NoSuchMethodError|NoClassDefFoundError|NoSuchFieldError|IncompatibleClassChangeError|AbstractMethodError|UnsupportedClassVersionError|ClassNotFoundException)\b/;
+
+/** Matches the warning SLF4J 2 prints when no logging provider is on the classpath and every log call is dropped. */
+export const SLF4J_NO_PROVIDER = /SLF4J(\([A-Z]\))?: No SLF4J providers were found/;
+
+/**
+ * Finds the lines of a build log that report a linkage error.
+ * @param {string} text the whole log
+ * @param {{pattern: string, flags?: string, reason: string}[]} allowedLines lines to skip, each with the reason it is
+ *   expected
+ * @returns {{line: number, text: string}[]} each offending line with its 1-based number
+ */
+export function findLinkageErrors(text, allowedLines = []) {
+  const allowed = allowedLines.map((a) => new RegExp(a.pattern, a.flags));
+  return text.split('\n').flatMap((line, i) =>
+    LINKAGE_ERROR.test(line) && !allowed.some((r) => r.test(line)) ? [{ line: i + 1, text: line.trim() }] : [],
+  );
+}
+
+/**
+ * The module a surefire report belongs to.
+ * @param {string} reportPath e.g. `./services/a/target/surefire-reports/TEST-x.xml`
+ * @returns {string} e.g. `services/a`, or an empty string for the reactor root
+ */
+export function surefireModule(reportPath) {
+  return reportPath.replace(/^\.\//, '').replace(/\/?target\/surefire-reports\/[^/]+$/, '');
+}
+
+/**
+ * Finds the modules whose test JVM ran without an SLF4J provider, so its log output was silently dropped.
+ * @param {{path: string, text: string}[]} reports surefire XML reports with their paths
+ * @param {{glob: string, reason: string}[]} allowedModules module globs where a missing provider is expected
+ * @returns {{module: string, report: string}[]} one entry per offending module, naming the first report that shows it
+ */
+export function modulesMissingSlf4jProvider(reports, allowedModules = []) {
+  const globs = allowedModules.map((a) => a.glob);
+  const found = new Map();
+  for (const { path, text } of reports) {
+    const module = surefireModule(path);
+    if (!found.has(module) && SLF4J_NO_PROVIDER.test(text) && !matchAny(globs, module)) found.set(module, path);
+  }
+  return [...found].map(([module, report]) => ({ module, report }));
+}
+
 // Workflow-command escaping: data for the message, and the stricter set for property values like file=.
 export const escapeCommandData = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 export const escapeCommandProperty = (s) => escapeCommandData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');

@@ -41,13 +41,19 @@ jobs:
       # JaCoCo is attached from the command line for the Diff coverage job; its version comes
       # from jacoco.version in the root pom's pluginManagement, where Dependabot keeps it current.
       - name: Verify with Maven
-        run: >-
-          mvn -T1C -B
-          org.jacoco:jacoco-maven-plugin:prepare-agent
-          verify
-          org.jacoco:jacoco-maven-plugin:report
-          -Dmaven.test.failure.ignore=true
-      # Reads the target/classes the previous step just produced. Deliberately without
+        run: |
+          set -o pipefail
+          mvn -T1C -B \
+            org.jacoco:jacoco-maven-plugin:prepare-agent \
+            verify \
+            org.jacoco:jacoco-maven-plugin:report \
+            -Dmaven.test.failure.ignore=true \
+            | tee "$RUNNER_TEMP/maven-verify.log"
+      - name: No linkage errors in test output
+        run: |
+          mapfile -t reports < <(find . -path '*/target/surefire-reports/TEST-*.xml')
+          node .github/scripts/risk/no-linkage-errors-in-test-output.mjs "$RUNNER_TEMP/maven-verify.log" "${reports[@]}"
+      # Reads the target/classes the Maven verify step produced. Deliberately without
       # maven.test.failure.ignore: the reactor step carries that flag, so a convention
       # violation has to fail loudly here or it would be masked. Deliberately without a
       # reactor.root override: surefire forks the test JVM with the module's own basedir as

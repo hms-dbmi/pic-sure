@@ -55,6 +55,7 @@
              manages 3.17.0, which the advisories flag; 3.18.0 is what commons-compress
              itself asks for. -->
         <commons-lang3.version>3.22.0</commons-lang3.version>
+        <commons-io.version>2.20.0</commons-io.version>
         <pic-sure-openapi.version>3.0.0</pic-sure-openapi.version>
         <springdoc.version>2.9.1</springdoc.version>
         <swagger-core.version>2.2.55</swagger-core.version>
@@ -110,6 +111,11 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-lang3</artifactId>
                 <version>${commons-lang3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-io</groupId>
+                <artifactId>commons-io</artifactId>
+                <version>${commons-io.version}</version>
             </dependency>
             <!-- Apache publishes no BOM for the embedded Tomcat artifacts, so each one
                  the reactor resolves is listed by hand. -->

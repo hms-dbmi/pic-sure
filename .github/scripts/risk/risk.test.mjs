@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   mergeClones, addedCodeLines, partitionByAddedCode, touchedCloneWarning, linesStartingInBlockComment, escapeCommandProperty, globToRegExp, parsePatch, bumpLevel, extractBumps, evaluate, parseJacoco, jacocoSourceRoot, parseLcov, diffCoverage, renderReport, checkRunPayload, reviewDecision,
+  findLinkageErrors, surefireModule, modulesMissingSlf4jProvider,
 } from './lib.mjs';
 
 const policy = JSON.parse(readFileSync(new URL('../../risk/policy.json', import.meta.url), 'utf8'));
@@ -487,4 +488,52 @@ test('a touched clone that does not fail gets a warning naming both fragments', 
     touchedCloneWarning(d),
     '::warning file=src/main/java/A%2CB.java,line=11,endLine=20,title=Duplicated code touched::src/main/java/A,B.java:11-20 and B.java:31-40 are duplicated code that this PR edits next to. No added code is inside the duplicated block, so the check does not fail.',
   );
+});
+
+test('linkage errors in a build log are found by line', () => {
+  const log = [
+    '[INFO] Running edu.example.BannerMySqlTest',
+    `Exception in thread "Thread-20" java.lang.NoSuchMethodError: 'long org.apache.commons.io.file.attribute.FileTimes.toUnixTime(java.nio.file.attribute.FileTime)'`,
+    '\tat org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.transferModTime(TarArchiveOutputStream.java:616)',
+    'Caused by: java.lang.NoClassDefFoundError: org/example/Gone',
+    'java.lang.ClassNotFoundException: org.example.Gone',
+    'java.lang.IncompatibleClassChangeError: Found interface',
+    'java.lang.AbstractMethodError: Receiver class',
+    'java.lang.NoSuchFieldError: CONSTANT',
+    'java.lang.UnsupportedClassVersionError: class file version 69.0',
+  ].join('\n');
+  assert.deepEqual(findLinkageErrors(log).map((l) => l.line), [2, 4, 5, 6, 7, 8, 9]);
+  assert.match(findLinkageErrors(log)[0].text, /^Exception in thread "Thread-20" java\.lang\.NoSuchMethodError/);
+});
+
+test('linkage check ignores look-alikes and allowlisted lines', () => {
+  const log = [
+    'NoSuchMethodError without the java.lang prefix',
+    'my.pkg.ClassNotFoundException: not the JDK one',
+    'java.lang.NoSuchMethodErrorHandler is not an error class',
+    '\tat java.lang.ClassLoader.loadClass(ClassLoader.java:526)',
+    'java.lang.ClassNotFoundException: org.example.OptionalPlugin',
+  ].join('\n');
+  assert.deepEqual(findLinkageErrors(log, [{ pattern: 'OptionalPlugin', reason: 'probed on purpose' }]), []);
+  assert.deepEqual(findLinkageErrors(log).map((l) => l.line), [5]);
+});
+
+test('surefire reports map to their module', () => {
+  assert.equal(surefireModule('./services/a/target/surefire-reports/TEST-x.xml'), 'services/a');
+  assert.equal(surefireModule('libs/b/c/target/surefire-reports/TEST-y.xml'), 'libs/b/c');
+  assert.equal(surefireModule('./target/surefire-reports/TEST-z.xml'), '');
+});
+
+test('a missing SLF4J provider fails outside allowlisted modules, once per module', () => {
+  const warn = '<system-err><![CDATA[SLF4J(W): No SLF4J providers were found.\n]]></system-err>';
+  const reports = [
+    { path: './libs/pic-sure-commons/pic-sure-hpds-model/target/surefire-reports/TEST-a.xml', text: warn },
+    { path: './services/s/target/surefire-reports/TEST-b.xml', text: warn },
+    { path: './services/s/target/surefire-reports/TEST-c.xml', text: 'SLF4J: No SLF4J providers were found.' },
+    { path: './services/t/target/surefire-reports/TEST-d.xml', text: '<system-out>fine</system-out>' },
+  ];
+  assert.deepEqual(modulesMissingSlf4jProvider(reports, policy.testOutput.slf4jNoProviderModules), [
+    { module: 'services/s', report: './services/s/target/surefire-reports/TEST-b.xml' },
+  ]);
+  assert.equal(modulesMissingSlf4jProvider(reports).length, 2);
 });

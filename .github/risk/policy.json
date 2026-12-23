@@ -165,5 +165,15 @@
     "include": ["**/src/main/java/**/*.java"],
     "exclude": ["**/src/test/**", "**/generated/**", "**/*Application.java", "**/*Config.java", "**/*Configuration.java"],
     "failOnMissingFile": false
+  },
+
+  "testOutput": {
+    "allowedLinkageLines": [],
+    "slf4jNoProviderModules": [
+      {
+        "glob": "libs/**",
+        "reason": "Library modules ship no SLF4J provider on purpose; the service that depends on one brings its own."
+      }
+    ]
   }
 }
