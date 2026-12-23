@@ -52,7 +52,6 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.QueryIdentity;
 import edu.harvard.hms.dbmi.avillach.query.config.HpdsProperties;
 import edu.harvard.hms.dbmi.avillach.query.config.QueryRowLockProperties;
 import edu.harvard.hms.dbmi.avillach.query.consent.ConsentAuthorizationService;
-import edu.harvard.hms.dbmi.avillach.query.consent.ConsentFilterBuilder;
 import edu.harvard.hms.dbmi.avillach.query.consent.PsamaConsentClient;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsBackendSelector;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsBackendSelector.HpdsTarget;
@@ -75,7 +74,6 @@ class QueryServiceUnsettledRowTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String TOKEN = "Bearer caller-token";
-    private static final String CONSENT_PATH = "\\_consents\\";
     private static final Set<String> NARROW = Set.of("phs001.c1");
     private static final Set<String> WIDE = Set.of("phs001.c1", "phs001.c2");
     private static final UUID ALICE = UUID.fromString("5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11");
@@ -131,7 +129,7 @@ class QueryServiceUnsettledRowTest {
         hpdsProperties.setAuthUrl("http://hpds/PIC-SURE");
         return new QueryService(
             operationsClient, hpds, new HpdsBackendSelector(hpdsProperties),
-            new ConsentAuthorizationService(psama, new ConsentFilterBuilder(), true), new SampleRules(), rowLocks, unsettledRows
+            new ConsentAuthorizationService(psama, true), new SampleRules(), rowLocks, unsettledRows
         );
     }
 
@@ -246,8 +244,7 @@ class QueryServiceUnsettledRowTest {
 
     private static Set<String> consentsOf(InvocationOnMock submit) {
         Query query = (Query) submit.<QueryRequest>getArgument(1).getQuery();
-        return query.authorizationFilters().stream().filter(filter -> CONSENT_PATH.equals(filter.conceptPath())).findFirst().orElseThrow()
-            .values();
+        return query.consentValues();
     }
 
     private static GatewayUser alice() {
@@ -258,12 +255,12 @@ class QueryServiceUnsettledRowTest {
         return new Query(List.of("\\demographics\\AGE\\"), List.of(), null, List.of(), ResultType.DATAFRAME, null, null);
     }
 
-    private static Map<String, List<String>> recorded(Set<String> consents) {
-        return Map.of(CONSENT_PATH, consents.stream().sorted().toList());
+    private static List<String> recorded(Set<String> consents) {
+        return consents.stream().sorted().toList();
     }
 
     private void callerHolds(Set<String> consents) {
-        when(psama.fetch(TOKEN)).thenReturn(Map.of(CONSENT_PATH, consents));
+        when(psama.fetch(TOKEN)).thenReturn(consents);
     }
 
     /** Stores Alice's row as an owned submit under the given consents leaves it, and the finished job HPDS built for it. */

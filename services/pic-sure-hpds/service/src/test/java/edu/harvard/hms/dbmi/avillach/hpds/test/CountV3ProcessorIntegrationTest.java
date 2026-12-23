@@ -9,8 +9,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import java.util.List;
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @EnableAutoConfiguration
 @SpringBootTest(classes = edu.harvard.hms.dbmi.avillach.hpds.service.HpdsApplication.class)
 @ActiveProfiles("integration-test")
+@AutoConfigureMockMvc
 public class CountV3ProcessorIntegrationTest {
 
     @Autowired
@@ -38,8 +41,8 @@ public class CountV3ProcessorIntegrationTest {
     @Test
     public void runCategoryCrossCounts_multipleConceptsNoFilters() {
         Query query = new Query(
-            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\"), List.of(), null, null,
-            ResultType.CROSS_COUNT, null, null
+            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\"), List.of(), Set.of(),
+            null, null, ResultType.CROSS_COUNT, null, null
         );
 
         Map<String, Integer> crossCountsMap = countProcessor.runCrossCounts(query);
@@ -51,8 +54,8 @@ public class CountV3ProcessorIntegrationTest {
     @Test
     public void runCategoryCrossCounts_unknownConceptNoFilters() {
         Query query = new Query(
-            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\NOT_REAL_DOESNT_EXIST\\"), List.of(), null,
-            null, ResultType.CROSS_COUNT, null, null
+            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\NOT_REAL_DOESNT_EXIST\\"), List.of(),
+            Set.of(), null, null, ResultType.CROSS_COUNT, null, null
         );
 
         Map<String, Integer> crossCountsMap = countProcessor.runCrossCounts(query);
@@ -71,7 +74,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicSubquery phenotypicSubquery = new PhenotypicSubquery(null, List.of(sexFilter, populationFilter), Operator.AND);
 
         Query query = new Query(
-            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\SYNTHETIC_HEIGHT\\"), List.of(),
+            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\SYNTHETIC_HEIGHT\\"), List.of(), Set.of(),
             phenotypicSubquery, null, ResultType.CROSS_COUNT, null, null
         );
 
@@ -92,7 +95,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicSubquery phenotypicSubquery = new PhenotypicSubquery(null, List.of(sexFilter, populationFilter), Operator.AND);
 
         Query query = new Query(
-            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\SYNTHETIC_HEIGHT\\"), List.of(),
+            List.of("\\open_access-1000Genomes\\data\\SEX\\", "\\open_access-1000Genomes\\data\\SYNTHETIC_HEIGHT\\"), List.of(), Set.of(),
             phenotypicSubquery, null, ResultType.CROSS_COUNT, null, null
         );
 
@@ -112,7 +115,7 @@ public class CountV3ProcessorIntegrationTest {
         );
 
         PhenotypicSubquery phenotypicSubquery = new PhenotypicSubquery(null, List.of(sexFilter, populationFilter), Operator.AND);
-        Query query = new Query(List.of(), List.of(), phenotypicSubquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), phenotypicSubquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<String, Integer>> crossCounts = countProcessor.runCategoryCrossCounts(query);
         assertEquals(2, crossCounts.size());
@@ -122,9 +125,9 @@ public class CountV3ProcessorIntegrationTest {
     }
 
     /**
-     * With an OR clause the cohort is broader than any single filter's values, so a cross count reports each concept's full
-     * distribution across that cohort: SEX shows female (present via the OR'd POPULATION branch) alongside the called-out male, and
-     * POPULATION shows the populations of the OR'd males alongside the called-out Finnish.
+     * With an OR clause the cohort is broader than any single filter's values, so a cross count reports each concept's full distribution
+     * across that cohort: SEX shows female (present via the OR'd POPULATION branch) alongside the called-out male, and POPULATION shows the
+     * populations of the OR'd males alongside the called-out Finnish.
      */
     @Test
     public void runCategoryCrossCounts_twoFiltersOr_reportsFullCohortDistribution() {
@@ -135,7 +138,7 @@ public class CountV3ProcessorIntegrationTest {
             new PhenotypicFilter(PhenotypicFilterType.FILTER, populationPath, Set.of("Finnish"), null, null, null);
 
         PhenotypicSubquery phenotypicSubquery = new PhenotypicSubquery(null, List.of(sexFilter, populationFilter), Operator.OR);
-        Query query = new Query(List.of(), List.of(), phenotypicSubquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), phenotypicSubquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<String, Integer>> crossCounts = countProcessor.runCategoryCrossCounts(query);
 
@@ -157,7 +160,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicFilter sexFilter =
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\open_access-1000Genomes\\data\\SEX\\", Set.of("male"), null, null, null);
         Query query = new Query(
-            List.of(), List.of(), sexFilter, List.of(new GenomicFilter("chr21,5032061,A,G", List.of("0/1", "1/1"), null, null)),
+            List.of(), List.of(), Set.of(), sexFilter, List.of(new GenomicFilter("chr21,5032061,A,G", List.of("0/1", "1/1"), null, null)),
             ResultType.COUNT, null, null
         );
 
@@ -176,7 +179,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicFilter maleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("male"), null, null, null);
         PhenotypicFilter femaleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("female"), null, null, null);
         PhenotypicSubquery subquery = new PhenotypicSubquery(null, List.of(maleFilter, femaleFilter), Operator.OR);
-        Query query = new Query(List.of(), List.of(), subquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), subquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<String, Integer>> crossCounts = countProcessor.runCategoryCrossCounts(query);
 
@@ -197,7 +200,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicFilter maleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("male"), null, null, null);
         PhenotypicFilter femaleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("female"), null, null, null);
         PhenotypicSubquery subquery = new PhenotypicSubquery(null, List.of(maleFilter, femaleFilter), Operator.AND);
-        Query query = new Query(List.of(), List.of(), subquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), subquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<String, Integer>> crossCounts = countProcessor.runCategoryCrossCounts(query);
 
@@ -218,7 +221,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicFilter requiredSex = new PhenotypicFilter(PhenotypicFilterType.REQUIRED, sexPath, null, null, null, null);
         PhenotypicFilter maleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("male"), null, null, null);
         PhenotypicSubquery subquery = new PhenotypicSubquery(null, List.of(requiredSex, maleFilter), Operator.AND);
-        Query query = new Query(List.of(), List.of(), subquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), subquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<String, Integer>> crossCounts = countProcessor.runCategoryCrossCounts(query);
 
@@ -240,7 +243,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicFilter requiredPopulation = new PhenotypicFilter(PhenotypicFilterType.REQUIRED, populationPath, null, null, null, null);
 
         PhenotypicSubquery subquery = new PhenotypicSubquery(null, List.of(maleFilter, requiredPopulation), Operator.OR);
-        Query query = new Query(List.of(), List.of(), subquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), subquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<String, Integer>> crossCounts = countProcessor.runCategoryCrossCounts(query);
 
@@ -258,7 +261,7 @@ public class CountV3ProcessorIntegrationTest {
     public void runCategoryCrossCounts_requiredContinuousConcept_isExcluded() {
         String agePath = "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\";
         PhenotypicFilter requiredAge = new PhenotypicFilter(PhenotypicFilterType.REQUIRED, agePath, null, null, null, null);
-        Query query = new Query(List.of(), List.of(), requiredAge, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), requiredAge, null, ResultType.COUNT, null, null);
 
         Map<String, Map<String, Integer>> crossCounts = countProcessor.runCategoryCrossCounts(query);
 
@@ -275,7 +278,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicFilter youngFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, agePath, null, 31.0, 35.0, null);
         PhenotypicFilter oldFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, agePath, null, 55.0, 62.0, null);
         PhenotypicSubquery subquery = new PhenotypicSubquery(null, List.of(youngFilter, oldFilter), Operator.OR);
-        Query query = new Query(List.of(), List.of(), subquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), subquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<Double, Integer>> crossCounts = countProcessor.runContinuousCrossCounts(query);
 
@@ -297,7 +300,7 @@ public class CountV3ProcessorIntegrationTest {
         PhenotypicFilter oldFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, agePath, null, 55.0, 62.0, null);
         PhenotypicFilter maleFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, sexPath, Set.of("male"), null, null, null);
         PhenotypicSubquery subquery = new PhenotypicSubquery(null, List.of(oldFilter, maleFilter), Operator.OR);
-        Query query = new Query(List.of(), List.of(), subquery, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), subquery, null, ResultType.COUNT, null, null);
 
         Map<String, Map<Double, Integer>> crossCounts = countProcessor.runContinuousCrossCounts(query);
 

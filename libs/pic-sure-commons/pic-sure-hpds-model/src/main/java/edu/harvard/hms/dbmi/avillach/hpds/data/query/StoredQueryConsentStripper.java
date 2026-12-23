@@ -18,7 +18,8 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.AuthorizationFilter;
  * rule below changed the object.
  *
  * <p>The consent concept paths are the ones in {@link AuthorizationFilter#CONSENT_CONCEPT_PATHS}. The rules are the same whatever format
- * the query was stored in: <ul> <li>{@code authorizationFilters}, when the query has the member, becomes an empty list.</li> <li>Every
+ * the query was stored in: <ul> <li>{@code authorizationFilters}, when the query has the member, becomes an empty list.</li>
+ * <li>{@code userConsents} is removed.</li> <li>Every
  * filter in {@code phenotypicClause} whose {@code conceptPath} is a consent concept path is removed, at any depth. A group that loses its
  * last clause this way is removed as well, and so is the group above it when that was its last clause. When nothing is left,
  * {@code phenotypicClause} becomes null. A group that was stored with no clauses is kept.</li> <li>Every entry of {@code categoryFilters}
@@ -34,6 +35,7 @@ public final class StoredQueryConsentStripper {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String QUERY = "query";
     private static final String AUTHORIZATION_FILTERS = "authorizationFilters";
+    private static final String USER_CONSENTS = "userConsents";
     private static final String PHENOTYPIC_CLAUSE = "phenotypicClause";
     private static final String PHENOTYPIC_CLAUSES = "phenotypicClauses";
     private static final String CONCEPT_PATH = "conceptPath";
@@ -81,6 +83,7 @@ public final class StoredQueryConsentStripper {
         if (query.has(AUTHORIZATION_FILTERS)) {
             query.putArray(AUTHORIZATION_FILTERS);
         }
+        query.remove(USER_CONSENTS);
         for (String filterMap : PRE_V3_FILTER_MAPS) {
             if (query.get(filterMap) instanceof ObjectNode filters) {
                 filters.remove(AuthorizationFilter.CONSENT_CONCEPT_PATHS);

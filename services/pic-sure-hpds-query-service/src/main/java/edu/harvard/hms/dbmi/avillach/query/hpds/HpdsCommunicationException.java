@@ -1,7 +1,8 @@
 package edu.harvard.hms.dbmi.avillach.query.hpds;
 
 /**
- * Thrown when the HPDS backend is unreachable, returns a non-2xx status, or answers a submit without accepting it. Mapped to 502.
+ * Thrown when the HPDS backend is unreachable, returns a non-2xx status, answers a submit without accepting it, or returns a response
+ * missing required data. Mapped to 502.
  *
  * <p>The message is returned to the caller, so it is a fixed sentence that names neither the address of the backend nor the text of the
  * underlying exception. The address of the failed call is kept apart in {@link #getUpstreamUrl()} for the server log.

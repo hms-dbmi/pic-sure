@@ -85,7 +85,7 @@ class OpenQueryClientTest {
 
         String body = client.querySync(
             new Query(
-                null, null, new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\phs1\\sex\\", Set.of("Female"), null, null, null), null,
+                null, null, null, new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\phs1\\sex\\", Set.of("Female"), null, null, null), null,
                 ResultType.COUNT, null, null
             ), caller
         );
@@ -100,7 +100,7 @@ class OpenQueryClientTest {
         names = {"COUNT", "CROSS_COUNT", "CATEGORICAL_CROSS_COUNT", "CONTINUOUS_CROSS_COUNT"}
     )
     void refusesEveryTypeOffTheAllowListWithoutSending(ResultType type) {
-        Query query = new Query(null, null, null, null, type, null, null);
+        Query query = new Query(null, null, null, null, null, type, null, null);
 
         assertThatThrownBy(() -> client.querySync(query, caller)).isInstanceOf(IllegalArgumentException.class);
         server.verify();
@@ -109,10 +109,10 @@ class OpenQueryClientTest {
     @Test
     void refusesAuthorizationFiltersAndIdsWithoutSending() {
         List<Query> queries = List.of(
-            new Query(null, List.of(new AuthorizationFilter("\\_consents\\", Set.of("phs1.c1"))), null, null, ResultType.COUNT, null, null),
-            new Query(null, null, null, null, ResultType.COUNT, UUID.randomUUID(), null),
-            new Query(null, null, null, null, ResultType.COUNT, null, UUID.randomUUID()),
-            new Query(null, null, null, null, null, null, null)
+            new Query(null, List.of(new AuthorizationFilter("\\_consents\\", Set.of("phs1.c1"))), null, null, null, ResultType.COUNT, null, null),
+            new Query(null, null, null, null, null, ResultType.COUNT, UUID.randomUUID(), null),
+            new Query(null, null, null, null, null, ResultType.COUNT, null, UUID.randomUUID()),
+            new Query(null, null, null, null, null, null, null, null)
         );
         for (Query query : queries) {
             assertThatThrownBy(() -> client.querySync(query, caller)).isInstanceOf(IllegalArgumentException.class);
