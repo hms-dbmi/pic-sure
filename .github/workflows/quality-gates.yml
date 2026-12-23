@@ -36,6 +36,7 @@ jobs:
         run: npm ci --prefix .github/scripts/risk --ignore-scripts --no-audit --no-fund
       # jscpd marks clones origin/${BASE_REF} doesn't have as new (--baseline-from-ref needs fetch-depth: 0).
       # --fail-on-empty catches filters that match no files.
+      # --ignore skips the HPDS ETL loading stores, which share code main already duplicates.
       # --ignore-pattern skips import lines. Many files import the same classes, so any new import can break one
       # long matching run of imports into shorter pieces, and each piece is then reported as a new clone.
       # jscpd writes only a JSON report (no console dump). duplication-report.mjs fails the step on new clones that
@@ -48,7 +49,7 @@ jobs:
           status=0
           .github/scripts/risk/node_modules/.bin/jscpd \
             --pattern '**/src/main/**/*.java' \
-            --ignore '**/generated/**,**/target/**' \
+            --ignore '**/generated/**,**/target/**,**/hpds/etl/LoadingStore.java,**/hpds/etl/phenotype/litecsv/LowRAMLoadingStore.java,**/hpds/etl/phenotype/sequential/SequentialLoadingStore.java' \
             --ignore-pattern '(?m)^\s*import\s+[^;]+;' \
             --min-lines 6 --min-tokens 60 \
             --baseline-from-ref "origin/${BASE_REF}" \

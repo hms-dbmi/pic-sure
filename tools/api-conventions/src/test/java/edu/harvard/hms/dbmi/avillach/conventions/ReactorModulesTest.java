@@ -59,7 +59,7 @@ class ReactorModulesTest {
         assertTrue(modules.containsKey("services/pic-sure-hpds/processing"), modules.keySet().toString());
         assertTrue(
             modules.get("services/pic-sure-hpds/processing").stream()
-                .anyMatch(type -> type.getSimpleName().equals("CountProcessorTest"))
+                .anyMatch(type -> type.getSimpleName().equals("CountV3ProcessorTest"))
         );
     }
 

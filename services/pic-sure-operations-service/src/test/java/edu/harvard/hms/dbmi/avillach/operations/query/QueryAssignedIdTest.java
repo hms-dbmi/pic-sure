@@ -3,7 +3,7 @@ package edu.harvard.hms.dbmi.avillach.operations.query;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -132,7 +132,7 @@ class QueryAssignedIdTest {
         UUID picsureId, UUID owner, String query, String resourceResultId, String status, String version, String trigger
     ) {
         return new SaveQueryRequest(
-            query, resourceResultId, status, version, null, picsureId, owner, Map.of(), trigger, UUID.randomUUID(), false, "COUNT"
+            query, resourceResultId, status, version, null, picsureId, owner, List.of(), trigger, UUID.randomUUID(), false, "COUNT"
         );
     }
 }

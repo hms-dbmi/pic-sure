@@ -28,10 +28,10 @@ public class CountV3Processor implements HpdsV3Processor {
 
     private final QueryExecutor queryExecutor;
 
-    private final PhenotypicObservationStore phenotypicObservationStore;
+    private final PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     @Autowired
-    public CountV3Processor(QueryExecutor queryExecutor, PhenotypicObservationStore phenotypicObservationStore) {
+    public CountV3Processor(QueryExecutor queryExecutor, PartitionedPhenotypicObservationStore phenotypicObservationStore) {
         this.queryExecutor = queryExecutor;
         this.phenotypicObservationStore = phenotypicObservationStore;
     }
@@ -67,7 +67,7 @@ public class CountV3Processor implements HpdsV3Processor {
         Set<Integer> baseQueryPatientSet = queryExecutor.getPatientSubsetForQuery(query);
         query.select().parallelStream().forEach((String concept) -> {
             try {
-                phenotypicObservationStore.getCube(concept).ifPresent(cube -> {
+                phenotypicObservationStore.getCube(concept, query.consentValues()).ifPresent(cube -> {
                     int observationCount = (int) Arrays.stream(cube.sortedByKey()).filter(keyAndValue -> {
                         return baseQueryPatientSet.contains(keyAndValue.getKey());
                     }).count();
@@ -89,33 +89,38 @@ public class CountV3Processor implements HpdsV3Processor {
      */
     public Map<String, Integer> runCrossCounts(Query query) {
         ConcurrentHashMap<String, Integer> counts = new ConcurrentHashMap<>();
+        if (query.select().isEmpty()) {
+            log.warn("Cross count requested with an empty select; returning no counts");
+        }
         Set<Integer> baseQueryPatientSet = queryExecutor.getPatientSubsetForQuery(query);
         query.select().parallelStream().forEach((String concept) -> {
             try {
                 Query safeCopy = new Query(
-                    List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, concept, null, null, null, null), List.of(),
-                    null, null, null
+                    List.of(), List.of(), query.userConsents(),
+                    new PhenotypicFilter(PhenotypicFilterType.REQUIRED, concept, null, null, null, null), List.of(), null, null, null
                 );
                 int matchingPatients = Sets.intersection(queryExecutor.getPatientSubsetForQuery(safeCopy), baseQueryPatientSet).size();
                 counts.put(concept, matchingPatients);
             } catch (Exception e) {
+                log.warn("Cross count failed for concept {}; reporting -1", concept, e);
                 counts.put(concept, -1);
             }
         });
+        log.info(
+            "Cross count: {} selected concepts, {} consents, base patient set {}", query.select().size(), query.userConsents().size(),
+            baseQueryPatientSet.size()
+        );
         return counts;
     }
 
     /**
-     * Returns a separate count for each field in the requiredFields and categoryFilters query.
-     * <p>
-     * The v3 query lets a user add multiple filters on the same variable (e.g. sex=male OR sex=female). Filters are grouped by concept path
-     * so each variable produces exactly one entry rather than later filters overwriting earlier ones.
-     * <p>
-     * A cross count reports each concept's distribution across the cohort. A category is included when it has members in the cohort, OR when
-     * it was explicitly named ("called out") by a value filter. This means a value filter never hides cohort members that arrived via an OR
-     * branch on another concept (sex=male OR age-required still shows females that have an age), while a value the user specifically asked
-     * for is always shown even when its cohort count is zero. Categories that are neither called out nor present in the cohort are omitted,
-     * so AND-narrowed concepts do not sprout empty bars.
+     * Returns a separate count for each field in the requiredFields and categoryFilters query. <p> The v3 query lets a user add multiple
+     * filters on the same variable (e.g. sex=male OR sex=female). Filters are grouped by concept path so each variable produces exactly one
+     * entry rather than later filters overwriting earlier ones. <p> A cross count reports each concept's distribution across the cohort. A
+     * category is included when it has members in the cohort, OR when it was explicitly named ("called out") by a value filter. This means
+     * a value filter never hides cohort members that arrived via an OR branch on another concept (sex=male OR age-required still shows
+     * females that have an age), while a value the user specifically asked for is always shown even when its cohort count is zero.
+     * Categories that are neither called out nor present in the cohort are omitted, so AND-narrowed concepts do not sprout empty bars.
      *
      * @param query
      * @return a map of categorical data and their counts
@@ -123,15 +128,15 @@ public class CountV3Processor implements HpdsV3Processor {
     public Map<String, Map<String, Integer>> runCategoryCrossCounts(Query query) {
         Set<Integer> baseQueryPatientSet = queryExecutor.getPatientSubsetForQuery(query);
 
-        Map<String, List<PhenotypicFilter>> filtersByConcept = query.allFilters().stream()
-            .filter(this::isCategoryCrossCountFilter).collect(Collectors.groupingBy(PhenotypicFilter::conceptPath));
+        Map<String, List<PhenotypicFilter>> filtersByConcept = query.allFilters().stream().filter(this::isCategoryCrossCountFilter)
+            .collect(Collectors.groupingBy(PhenotypicFilter::conceptPath));
 
         Map<String, Map<String, Integer>> categoryCounts = new TreeMap<>();
         for (Map.Entry<String, List<PhenotypicFilter>> entry : filtersByConcept.entrySet()) {
             String conceptPath = entry.getKey();
 
             TreeMap<String, TreeSet<Integer>> categoryMap = (TreeMap<String, TreeSet<Integer>>) phenotypicObservationStore
-                .getCube(conceptPath).map(PhenoCube::getCategoryMap).orElseGet(TreeMap::new);
+                .getCube(conceptPath, query.consentValues()).map(PhenoCube::getCategoryMap).orElseGet(TreeMap::new);
 
             Set<String> calledOutValues = entry.getValue().stream().filter(PhenotypicFilter::isCategoricalFilter)
                 .flatMap(filter -> filter.values().stream()).collect(Collectors.toSet());
@@ -165,12 +170,11 @@ public class CountV3Processor implements HpdsV3Processor {
     }
 
     /**
-     * Returns the distribution of observed values for each continuous concept in the query.
-     * <p>
-     * A continuous concept reports the distribution of every observed value across the cohort. Each filter's min/max only constrains the
-     * cohort (handled by the query executor); it does not limit which values are shown. So a range filter never hides cohort members that
-     * arrived via an OR branch on another concept (age&gt;50 OR sex=male still shows the younger ages of the OR'd males), and multiple range
-     * filters on the same concept collapse to one entry since every patient is counted once from the cube.
+     * Returns the distribution of observed values for each continuous concept in the query. <p> A continuous concept reports the
+     * distribution of every observed value across the cohort. Each filter's min/max only constrains the cohort (handled by the query
+     * executor); it does not limit which values are shown. So a range filter never hides cohort members that arrived via an OR branch on
+     * another concept (age&gt;50 OR sex=male still shows the younger ages of the OR'd males), and multiple range filters on the same
+     * concept collapse to one entry since every patient is counted once from the cube.
      *
      * @param query
      * @return a map of numerical data and their counts
@@ -178,12 +182,12 @@ public class CountV3Processor implements HpdsV3Processor {
     public Map<String, Map<Double, Integer>> runContinuousCrossCounts(Query query) {
         Set<Integer> baseQueryPatientSet = queryExecutor.getPatientSubsetForQuery(query);
 
-        Set<String> conceptPaths = query.allFilters().stream().filter(this::isContinuousCrossCountFilter)
-            .map(PhenotypicFilter::conceptPath).collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<String> conceptPaths = query.allFilters().stream().filter(this::isContinuousCrossCountFilter).map(PhenotypicFilter::conceptPath)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
 
         Map<String, Map<Double, Integer>> conceptMap = new TreeMap<>();
         for (String conceptPath : conceptPaths) {
-            KeyAndValue<Double>[] pairs = phenotypicObservationStore.getCube(conceptPath)
+            KeyAndValue<Double>[] pairs = phenotypicObservationStore.getCube(conceptPath, query.consentValues())
                 .map(phenoCube -> ((PhenoCube<Double>) phenoCube).getEntriesForValueRange(null, null))
                 .orElseGet(() -> new KeyAndValue[] {});
             Map<Double, Integer> countMap = new TreeMap<>();
@@ -198,8 +202,7 @@ public class CountV3Processor implements HpdsV3Processor {
     }
 
     private boolean isContinuousCrossCountFilter(PhenotypicFilter phenotypicFilter) {
-        return Optional.ofNullable(queryExecutor.getDictionary().get(phenotypicFilter.conceptPath()))
-            .map(meta -> !meta.isCategorical())
+        return Optional.ofNullable(queryExecutor.getDictionary().get(phenotypicFilter.conceptPath())).map(meta -> !meta.isCategorical())
             .orElse(false);
     }
 
@@ -231,18 +234,5 @@ public class CountV3Processor implements HpdsV3Processor {
             response.put("message", "No variant filters were supplied, so no query was run.");
         }
         return response;
-    }
-
-    public PatientAndConceptCount runPatientAndConceptCount(Query incomingQuery) {
-        log.info("Starting Patient and Concept Count query {}", incomingQuery.picsureId());
-        log.info("Calculating available concepts");
-        long concepts = incomingQuery.select().stream().map(phenotypicObservationStore::getCube).filter(Optional::isPresent).count();
-        log.info("Calculating patient counts");
-        int patients = runCounts(incomingQuery);
-        PatientAndConceptCount patientAndConceptCount = new PatientAndConceptCount();
-        patientAndConceptCount.setConceptCount(concepts);
-        patientAndConceptCount.setPatientCount(patients);
-        log.info("Completed Patient and Concept Count query {}", incomingQuery.picsureId());
-        return patientAndConceptCount;
     }
 }

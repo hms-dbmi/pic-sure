@@ -303,7 +303,7 @@ class NamedDatasetMapperTest {
         Query owned = new Query().setQuery(enveloped(v3QueryWithServerBuiltFilters(filter(SEX, "Male")))).setVersion("3");
         owned.setUuid(UUID.randomUUID());
         owned.setUserUuid(UUID.randomUUID());
-        owned.setConsents(Map.of(CONSENTS, List.of(STUDY_CONSENT)));
+        owned.setConsents(List.of(STUDY_CONSENT));
 
         NamedDatasetDto dto = mapper.toDto(new NamedDataset().setQuery(owned), List.of());
 

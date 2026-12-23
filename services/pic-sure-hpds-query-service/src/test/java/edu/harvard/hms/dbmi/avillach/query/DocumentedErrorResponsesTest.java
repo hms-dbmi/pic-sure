@@ -61,8 +61,8 @@ class DocumentedErrorResponsesTest {
     static final String CALLER_TOKEN = "Bearer caller-token";
     static final String QUERIES = "/operations/internal/queries";
     static final String CONSENTS = "/auth/user/me/consents";
-    static final String CONSENT_PATH = "\\_consents\\";
     static final String GRANTED_CONSENT = "phs000001.c1";
+    static final String UNGRANTED_CONSENT = "phs000002.c1";
     static final String QUERY_BODY = "{\"query\":{\"expectedResultType\":\"COUNT\"}}";
     static final int SLOWER_THAN_READ_TIMEOUT_MS = 1_500;
     static final String OWNER = "5f0c1f0e-6f0a-4a57-9d6e-0d1c6a3b9f11";
@@ -107,7 +107,7 @@ class DocumentedErrorResponsesTest {
     @BeforeEach
     void healthyDownstream() throws JsonProcessingException {
         downstream.resetAll();
-        grantConsents(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
+        grantConsents(GRANTED_CONSENT);
         downstream.stubFor(
             WireMock.get(urlPathEqualTo(QUERIES + "/" + storedId)).willReturn(okJson(storedQueryJson(storedId, List.of(GRANTED_CONSENT))))
         );
@@ -126,7 +126,7 @@ class DocumentedErrorResponsesTest {
         );
     }
 
-    /** Endpoints whose consent check returns 403 when the caller's current consents do not cover the query. */
+    /** Every endpoint that asks PSAMA for the caller's consents before doing its work. */
     static Stream<Arguments> consentChecked() {
         return Stream.of(
             endpoint("submit", id -> authorized(post("/hpds/auth/query")).content(QUERY_BODY)),
@@ -136,10 +136,40 @@ class DocumentedErrorResponsesTest {
         );
     }
 
+    /** Endpoints that scope an incoming query to the caller's consents. */
+    static Stream<Arguments> consentScoped() {
+        return Stream.of(
+            endpoint("submit", id -> authorized(post("/hpds/auth/query")).content(QUERY_BODY)),
+            endpoint("sync", id -> authorized(post("/hpds/auth/query/sync")).content(QUERY_BODY))
+        );
+    }
+
+    /** Endpoints that re-check the consents a stored query was scoped to before handing back its result. */
+    static Stream<Arguments> consentReChecked() {
+        return Stream.of(
+            endpoint("result", id -> authorized(get("/hpds/auth/query/{id}/result", id))),
+            endpoint("signed-url", id -> authorized(get("/hpds/auth/query/{id}/signed-url", id)))
+        );
+    }
+
+    /**
+     * A caller PSAMA reports consents for, none of which name a study, has nothing to scope a query to, and is denied with a 403 as a caller
+     * with an empty list is.
+     */
     @ParameterizedTest(name = "{0}")
-    @MethodSource("consentChecked")
-    void consentThatNoLongerCoversTheQueryIs403(String name, RequestFor request) throws Exception {
-        grantConsents(Map.of("\\_topmed_consents\\", List.of(GRANTED_CONSENT)));
+    @MethodSource("consentScoped")
+    void callerWithNoUsableConsentIs403(String name, RequestFor request) throws Exception {
+        grantConsents("   ");
+
+        mockMvc.perform(request.build(storedId)).andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.errorType").value("consent_denied"));
+    }
+
+    /** The saved result stays behind the consents it was produced under, so losing one closes the result off. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("consentReChecked")
+    void savedConsentTheCallerNoLongerHoldsIs403(String name, RequestFor request) throws Exception {
+        grantConsents(UNGRANTED_CONSENT);
 
         mockMvc.perform(request.build(storedId)).andExpect(status().isForbidden())
             .andExpect(jsonPath("$.errorType").value("consent_denied"));
@@ -156,8 +186,8 @@ class DocumentedErrorResponsesTest {
 
     @Test
     void metadataOfAnOwnedQueryAnswersAnotherUserWhoHoldsNoneOfItsConsents() throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
-        grantConsents(Map.of("\\_topmed_consents\\", List.of("phs000009.c9")));
+        storeOwnedQuery(List.of(GRANTED_CONSENT));
+        grantConsents("phs000009.c9");
 
         String body = mockMvc.perform(calledBy(get("/hpds/auth/query/{id}/metadata", ownedId), ANOTHER_USER)).andExpect(status().isOk())
             .andExpect(jsonPath("$.picsureResultId").value(ownedId.toString()))
@@ -171,14 +201,13 @@ class DocumentedErrorResponsesTest {
     }
 
     @Test
-    void metadataOfAQueryStoredWithoutAnOwnerComesBackWithoutItsAuthorizationFiltersWhileConsentLookupIsDown() throws Exception {
+    void metadataOfAQueryStoredWithoutAnOwnerComesBackWithoutItsConsentsWhileConsentLookupIsDown() throws Exception {
         downstream.stubFor(WireMock.get(urlPathEqualTo(CONSENTS)).willReturn(aResponse().withStatus(500)));
 
         String body = mockMvc.perform(identified(get("/hpds/auth/query/{id}/metadata", storedId))).andExpect(status().isOk())
             .andExpect(jsonPath("$.picsureResultId").value(storedId.toString()))
             .andExpect(jsonPath("$.resultMetadata.queryJson.query.expectedResultType").value("COUNT"))
-            .andExpect(jsonPath("$.resultMetadata.queryJson.query.authorizationFilters").isArray())
-            .andExpect(jsonPath("$.resultMetadata.queryJson.query.authorizationFilters").isEmpty()).andReturn().getResponse()
+            .andExpect(jsonPath("$.resultMetadata.queryJson.query.userConsents").doesNotExist()).andReturn().getResponse()
             .getContentAsString();
 
         assertThat(body).doesNotContain(GRANTED_CONSENT).doesNotContain("_consents");
@@ -261,7 +290,7 @@ class DocumentedErrorResponsesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("ownedReads")
     void ownedQueryReadByAnotherUserIs403BeforeAnyConsentLookupOrHpdsCall(String name, RequestFor request) throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
+        storeOwnedQuery(List.of(GRANTED_CONSENT));
 
         String body = mockMvc.perform(calledBy(request.build(ownedId), ANOTHER_USER)).andExpect(status().isForbidden())
             .andExpect(jsonPath("$.errorType").value("forbidden"))
@@ -278,8 +307,8 @@ class DocumentedErrorResponsesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("ownedReads")
     void ownedQueryReadByAnOwnerWithNoConsentsIs403(String name, RequestFor request) throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
-        grantConsents(Map.of());
+        storeOwnedQuery(List.of(GRANTED_CONSENT));
+        grantConsents();
 
         mockMvc.perform(calledBy(request.build(ownedId), OWNER)).andExpect(status().isForbidden())
             .andExpect(jsonPath("$.errorType").value("consent_denied"));
@@ -290,7 +319,7 @@ class DocumentedErrorResponsesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("ownedResultReads")
     void ownedResultRunAgainAfterAConsentChangeIs409AndServesNothing(String name, RequestFor request) throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT, "phs000002.c1")));
+        storeOwnedQuery(List.of(GRANTED_CONSENT, "phs000002.c1"));
         hpdsAcceptsTheSubmit();
 
         String body = mockMvc.perform(calledBy(request.build(ownedId), OWNER)).andExpect(status().isConflict())
@@ -302,7 +331,7 @@ class DocumentedErrorResponsesTest {
             1,
             WireMock.postRequestedFor(urlPathEqualTo("/PIC-SURE/v3/query"))
                 .withRequestBody(WireMock.matchingJsonPath("$.query.picsureId", WireMock.equalTo(ownedId.toString())))
-                .withRequestBody(WireMock.matchingJsonPath("$.query.authorizationFilters[0].values[0]", WireMock.equalTo(GRANTED_CONSENT)))
+                .withRequestBody(WireMock.matchingJsonPath("$.query.userConsents[0].value", WireMock.equalTo(GRANTED_CONSENT)))
         );
         downstream.verify(
             1,
@@ -317,7 +346,7 @@ class DocumentedErrorResponsesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("ownedResultReads")
     void ownedResultThatHpdsNoLongerHoldsIsRunAgainAndIs409(String name, RequestFor request) throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
+        storeOwnedQuery(List.of(GRANTED_CONSENT));
         hpdsAcceptsTheSubmit();
         downstream
             .stubFor(WireMock.post(urlPathEqualTo("/PIC-SURE/v3/query/" + ownedId + "/status")).willReturn(aResponse().withStatus(404)));
@@ -336,7 +365,7 @@ class DocumentedErrorResponsesTest {
 
     @Test
     void ownedStatusOfAResultHpdsNoLongerHoldsRunsItAgainAndReportsTheNewRun() throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
+        storeOwnedQuery(List.of(GRANTED_CONSENT));
         hpdsAcceptsTheSubmit();
         downstream
             .stubFor(WireMock.post(urlPathEqualTo("/PIC-SURE/v3/query/" + ownedId + "/status")).willReturn(aResponse().withStatus(404)));
@@ -368,7 +397,7 @@ class DocumentedErrorResponsesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("ownedResultReads")
     void ownedResultOfAQueryStoredAsFailedIs400AndRunsNothing(String name, RequestFor request) throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)), "ERROR");
+        storeOwnedQuery(List.of(GRANTED_CONSENT), "ERROR");
         hpdsAcceptsTheSubmit();
         hpdsHoldsNoJobForTheOwnedQuery();
 
@@ -382,7 +411,7 @@ class DocumentedErrorResponsesTest {
 
     @Test
     void ownedStatusOfAQueryStoredAsFailedReportsTheFailureAndRunsNothing() throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)), "ERROR");
+        storeOwnedQuery(List.of(GRANTED_CONSENT), "ERROR");
         hpdsAcceptsTheSubmit();
         hpdsHoldsNoJobForTheOwnedQuery();
 
@@ -397,7 +426,7 @@ class DocumentedErrorResponsesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("ownedResultReads")
     void ownedResultRunAgainThatHpdsAnswersAsFailedIs400(String name, RequestFor request) throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT, "phs000002.c1")));
+        storeOwnedQuery(List.of(GRANTED_CONSENT, "phs000002.c1"));
         downstream.stubFor(
             WireMock.post(urlPathEqualTo("/PIC-SURE/v3/query"))
                 .willReturn(okJson("{\"resourceResultId\":\"" + ownedId + "\",\"resourceStatus\":\"ERROR\",\"status\":\"ERROR\"}"))
@@ -419,7 +448,7 @@ class DocumentedErrorResponsesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("ownedReads")
     void ownedReadWhoseStatusRequestHpdsRefusesIs502AndRunsNothing(String name, RequestFor request) throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
+        storeOwnedQuery(List.of(GRANTED_CONSENT));
         hpdsAcceptsTheSubmit();
         downstream.stubFor(
             WireMock.post(urlPathEqualTo("/PIC-SURE/v3/query/" + ownedId + "/status"))
@@ -437,7 +466,7 @@ class DocumentedErrorResponsesTest {
 
     @Test
     void ownedStatusWriteRefusedForAnOlderRunIsStillA200() throws Exception {
-        storeOwnedQuery(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)));
+        storeOwnedQuery(List.of(GRANTED_CONSENT));
         downstream.stubFor(
             WireMock.post(urlPathEqualTo("/PIC-SURE/v3/query/" + ownedId + "/status"))
                 .willReturn(okJson("{\"resourceResultId\":\"" + ownedId + "\",\"status\":\"AVAILABLE\"}"))
@@ -607,6 +636,10 @@ class DocumentedErrorResponsesTest {
         return identified(request).header(HttpHeaders.AUTHORIZATION, CALLER_TOKEN).contentType(MediaType.APPLICATION_JSON);
     }
 
+    private static void grantConsents(String... consents) throws JsonProcessingException {
+        downstream.stubFor(WireMock.get(urlPathEqualTo(CONSENTS)).willReturn(okJson(consentsJson(List.of(consents)))));
+    }
+
     /** Sends the request as the given gateway user, with the caller's bearer token for the consent lookup. */
     static MockHttpServletRequestBuilder calledBy(MockHttpServletRequestBuilder request, String userId) {
         return request.header(GatewayUserResolver.HEADER_USER_ID, userId).header(HttpHeaders.AUTHORIZATION, CALLER_TOKEN);
@@ -616,12 +649,12 @@ class DocumentedErrorResponsesTest {
      * Stubs the operations-service row of a query {@link #OWNER} submitted, as an owned submit stores it: a body with no authorization
      * filters, the row id as the result id, the consents it ran under and a latest run.
      */
-    private void storeOwnedQuery(Map<String, List<String>> consents) throws JsonProcessingException {
+    private void storeOwnedQuery(List<String> consents) throws JsonProcessingException {
         storeOwnedQuery(consents, "AVAILABLE");
     }
 
-    /** Stubs the row of {@link #storeOwnedQuery(Map)} with the given stored status. */
-    private void storeOwnedQuery(Map<String, List<String>> consents, String status) throws JsonProcessingException {
+    /** Stubs the row of {@link #storeOwnedQuery(List)} with the given stored status. */
+    private void storeOwnedQuery(List<String> consents, String status) throws JsonProcessingException {
         Map<String, Object> request =
             Map.of("query", Map.of("expectedResultType", "DATAFRAME", "picsureId", ownedId.toString(), "authorizationFilters", List.of()));
         Map<String, Object> row = Map.of(
@@ -636,21 +669,15 @@ class DocumentedErrorResponsesTest {
         downstream.stubFor(WireMock.post(urlPathEqualTo("/PIC-SURE/v3/query")).willReturn(okJson("{\"status\":\"PENDING\"}")));
     }
 
-    private static void grantConsents(Map<String, List<String>> consents) throws JsonProcessingException {
-        downstream.stubFor(WireMock.get(urlPathEqualTo(CONSENTS)).willReturn(okJson(consentsJson(consents))));
-    }
-
-    /** PSAMA's {@code /user/me/consents} body granting {@code consents}, keyed by consent concept path. */
-    static String consentsJson(Map<String, List<String>> consents) throws JsonProcessingException {
+    /** PSAMA's {@code /user/me/consents} body granting {@code consents}. */
+    static String consentsJson(List<String> consents) throws JsonProcessingException {
         return MAPPER.writeValueAsString(Map.of("consents", consents));
     }
 
-    /**
-     * The operations-service row for a v3 query that was scoped to {@code consentValues} under {@code \_consents\} when it was submitted.
-     */
+    /** The operations-service row for a v3 query that was scoped to {@code consentValues} when it was submitted. */
     static String storedQueryJson(UUID id, List<String> consentValues) throws JsonProcessingException {
-        Map<String, Object> filter = Map.of("conceptPath", CONSENT_PATH, "values", consentValues);
-        Map<String, Object> request = Map.of("query", Map.of("expectedResultType", "COUNT", "authorizationFilters", List.of(filter)));
+        List<Map<String, String>> userConsents = consentValues.stream().map(value -> Map.of("value", value)).toList();
+        Map<String, Object> request = Map.of("query", Map.of("expectedResultType", "COUNT", "userConsents", userConsents));
         Map<String, Object> row = Map.of(
             "picsureId", id.toString(), "query", MAPPER.writeValueAsString(request), "resourceResultId", "rr-1", "status", "PENDING",
             "version", "3"

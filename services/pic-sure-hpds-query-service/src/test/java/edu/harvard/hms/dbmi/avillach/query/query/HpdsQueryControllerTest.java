@@ -27,7 +27,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -290,7 +289,7 @@ class HpdsQueryControllerTest {
         when(operationsClient.get(id)).thenReturn(
             new StoredQuery(
                 id, "{\"query\":{\"select\":[\"\\\\demographics\\\\AGE\\\\\"],\"expectedResultType\":\"DATAFRAME\"}}", id.toString(),
-                "AVAILABLE", "3", null, 1L, null, UUID.fromString(owner), Map.of("\\_consents\\", List.of(consent)), UUID.randomUUID()
+                "AVAILABLE", "3", null, 1L, null, UUID.fromString(owner), List.of(consent), UUID.randomUUID()
             )
         );
 
@@ -493,7 +492,7 @@ class HpdsQueryControllerTest {
         String caller = "0b6d6a0e-3c56-4c0b-9a38-0b1f5c1f3a77";
         UUID id = UUID.randomUUID();
         when(operationsClient.get(id)).thenReturn(
-            new StoredQuery(id, "{}", id.toString(), "AVAILABLE", "3", null, 1L, null, UUID.fromString(owner), Map.of(), UUID.randomUUID())
+            new StoredQuery(id, "{}", id.toString(), "AVAILABLE", "3", null, 1L, null, UUID.fromString(owner), List.of(), UUID.randomUUID())
         );
 
         String response = mockMvc
