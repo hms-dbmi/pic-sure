@@ -24,6 +24,8 @@ picsure:
     # Off (the default) registers no chat endpoint, so /ai/chat answers 404 even though the service is up. For an environment that must not offer the
     # assistant but still runs this container; the UI has its own switches (ENABLE_ASSISTED_SEARCH, ENABLE_ASSISTED_SEARCH_DISCOVER).
     enabled: ${AI_ENABLED:false}
+    # Off (the default) drops every DEBUG and TRACE line, whatever the log levels say. On, the log may hold patient data: local use only.
+    debug-logging: ${AI_DEBUG_LOGGING:false}
     # Hard cap on tool-call round-trips per turn. Hitting it
     # returns the best answer so far, prose only -- never an error.
     max-tool-iterations: ${AI_MAX_TOOL_ITERATIONS:8}

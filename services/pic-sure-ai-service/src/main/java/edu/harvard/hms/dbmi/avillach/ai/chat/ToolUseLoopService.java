@@ -546,6 +546,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             "Chat turn: outcome=error status={} errorType={} userId={} {} error={}", status.value(), errorType,
             LogSanitizer.clean(caller.userId()), LogSanitizer.clean(stats.summary()), LogSanitizer.clean(ErrorSummary.of(error))
         );
+        log.debug("Failed turn, full error", error);
     }
 
     private List<ToolDefinition> listTools(CallerContext caller) {
@@ -898,6 +899,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
                 "Tool call failed: name={} id={} error={}", LogSanitizer.clean(call.name()), LogSanitizer.clean(call.id()),
                 LogSanitizer.clean(ErrorSummary.of(e))
             );
+            log.debug("Failed tool call, full error", e);
             return ToolResult.failure("The " + call.name() + " lookup failed: " + e.getMessage());
         }
     }

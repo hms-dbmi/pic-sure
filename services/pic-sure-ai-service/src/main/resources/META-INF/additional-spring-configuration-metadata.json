@@ -7,6 +7,12 @@
       "defaultValue": false
     },
     {
+      "name": "picsure.ai.debug-logging",
+      "type": "java.lang.Boolean",
+      "description": "Whether debug lines may be logged. They can hold patient data, so this is for local use only. Off drops every DEBUG and TRACE line, libraries included, whatever the log levels say. On logs this service's own debug lines and warns at start. Maps from the AI_DEBUG_LOGGING environment variable.",
+      "defaultValue": false
+    },
+    {
       "name": "picsure.ai.max-tool-iterations",
       "type": "java.lang.Integer",
       "description": "Hard cap on tool-call round-trips per chat turn. Hitting it returns the best answer so far, prose only, never an error. Maps from the AI_MAX_TOOL_ITERATIONS environment variable.",
@@ -185,6 +191,12 @@
       "type": "java.time.Duration",
       "description": "Longest the result call may wait without receiving data. Maps from AI_WORKBENCH_LOAD_FETCH_TIMEOUT.",
       "defaultValue": "60s"
+    },
+    {
+      "name": "picsure.ai.workbench.paper.max-tool-iterations",
+      "type": "java.lang.Integer",
+      "description": "Hard cap on tool-call round-trips for a message sent with a paper; never less than picsure.ai.max-tool-iterations. Maps from the AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS environment variable.",
+      "defaultValue": 20
     }
   ]
 }

@@ -21,6 +21,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import edu.harvard.hms.dbmi.avillach.ai.error.ErrorSummary;
+
 /**
  * Keeps conversations in this instance's memory: lost on restart, and not shared between instances. A conversation is dropped once idle for
  * {@code idle-timeout}, which also bounds how stale a replayed lookup can be if the caller's access changes mid-conversation. Past
@@ -255,7 +257,7 @@ class InMemoryConversationStore implements ConversationStore {
                 try {
                     listener.accept(item);
                 } catch (RuntimeException e) {
-                    log.warn("Conversation-dropped listener failed", e);
+                    log.warn("Conversation-dropped listener failed: {}", ErrorSummary.of(e));
                 }
             }
         }
