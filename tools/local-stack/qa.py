@@ -77,7 +77,8 @@ Checks (each one is reported per partition or per case, as PASS, FAIL, INCONCLUS
   --genomic-only          with --genomic-dir of a release: the genomic checks only (the other layers are one `not run` row; --genomic-manifest and --require
                           are refused). The consents sent with every genomic query come from the --store, never from the group list: every study partition
                           and the global partition (as the release gate composes them), or for one unpartitioned dataset directory every value of its
-                          columnMeta.csv `\\_consents\\` concept. The source and the number of consents are in a `genomic.consents` row, the summary and the scenario
+                          columnMeta.csv `\\_consents\\` concept, or with no columnMeta.csv the categoryValues the HPDS under test returns for a search of that concept (POST
+                          /PIC-SURE/v3/search). The source and the number of consents are in a `genomic.consents` row, the summary and the scenario
   --consents-as-filter    with --genomic-only: the consents travel as authorizationFilters [{conceptPath: \\_consents\\, values}] and no userConsents (an HPDS
                           whose query model has no userConsents); the default body is unchanged
   --genomic-groups FILE   with --genomic-dir and no --genomic-expect: the consent groups to count in genomic.groups (one per line; blank lines and # comments ignored;
@@ -218,6 +219,22 @@ class Client(compare.Hpds):
             return set(json.loads(text)["results"]["phenotypes"])
         except (ValueError, KeyError, TypeError):
             return None
+
+    def category_values(self, concept):
+        """(values, None) or (None, why): the categoryValues of exactly this concept path in a search of the HPDS (POST /PIC-SURE/v3/search,
+        results.phenotypes[<path>]); other results that merely contain the term are ignored."""
+        code, text = self.post("/PIC-SURE/v3/search", {"query": concept})
+        try:
+            data = json.loads(text)["results"]["phenotypes"]
+        except (ValueError, KeyError, TypeError):
+            return None, f"the search for {concept} failed (HTTP {code}, no results.phenotypes)"
+        entry = data.get(concept) if isinstance(data, dict) else None
+        if not isinstance(entry, dict):
+            return None, f"the search for {concept} does not return the concept"
+        values = entry.get("categoryValues")
+        if entry.get("categorical") is not True or not isinstance(values, list) or not [v for v in values if isinstance(v, str) and v]:
+            return None, f"{concept} is not categorical or has no categoryValues in the search"
+        return sorted({v for v in values if isinstance(v, str) and v}), None
 
 
 def api_client(base, user_id):
@@ -1921,22 +1938,28 @@ def release_consents(all_parts, glob):
     return list(all_parts) + (list(glob) or [pheno.GLOBAL_PARTITION])
 
 
-def store_consents(store):
+def store_consents(store, hpds=None):
     """(consents, source, None) of the store's consents, or (None, None, why). A partitioned store: every study partition and the global partition.
-    One unpartitioned dataset directory (allObservationsStore.javabin next to columnMeta.csv): every value of the `\\_consents\\` concept in its
-    columnMeta.csv (categoryValues). The binary columnMeta.javabin is not read; a dataset directory with no columnMeta.csv has no readable consents."""
+    One unpartitioned dataset directory (allObservationsStore.javabin): every value of the `\\_consents\\` concept in its columnMeta.csv (categoryValues);
+    with no columnMeta.csv (only the binary columnMeta.javabin, which is not read) the values are asked of the HPDS being tested, a search for the
+    concept (`hpds`, a Client that is up)."""
     if not store or not os.path.isdir(store):
         return None, None, f"--store {store} is not a directory"
     if os.path.isfile(os.path.join(store, "allObservationsStore.javabin")):
         path = os.path.join(store, "columnMeta.csv")
         if not os.path.isfile(path):
-            return None, None, (f"{store} is one unpartitioned dataset with no columnMeta.csv: the values of {pheno.CONSENTS_PATH} cannot be read "
-                                "(only columnMeta.csv is read, not columnMeta.javabin)")
+            if hpds is None:
+                return None, None, f"{store} is one unpartitioned dataset with no columnMeta.csv: the values of {pheno.CONSENTS_PATH} cannot be read"
+            values, why = hpds.category_values(pheno.CONSENTS_PATH)
+            if values is None:
+                return None, None, (f"{store} is one unpartitioned dataset with no columnMeta.csv and the HPDS search does not give the values of "
+                                    f"{pheno.CONSENTS_PATH}: {why}")
+            return values, f"{len(values)} from HPDS search {pheno.CONSENTS_PATH} values", None
         concept = pheno.parse_column_meta(path).get(pheno.CONSENTS_PATH)
         values = sorted(set(concept["values"])) if concept else []
         if not values:
             return None, None, f"the columnMeta.csv of {store} has no values of {pheno.CONSENTS_PATH}: the consents that authorize the genomic queries are unknown"
-        return values, f"{len(values)} from store {pheno.CONSENTS_PATH} values", None
+        return values, f"{len(values)} from store columnMeta.csv {pheno.CONSENTS_PATH} values", None
     studies, glob = store_partitions(store)
     if not studies:
         return None, None, f"no study partitions under {store}: the consents that authorize the genomic queries are unknown"
@@ -1951,7 +1974,7 @@ def run_genomic_only(rep, args, hpds, expect, measured, groups, groups_unreadabl
     --genomic-groups, else the groups of the expectations, else the study partitions of a partitioned store; they only name the groups of the
     groups cross count."""
     rep.add("layers", "not run", SKIP, "not run: genomic only (phenotype, union, global, studies-consents, open, stigvar, api and dict checks)")
-    consents, source, why = store_consents(args.store)
+    consents, source, why = store_consents(args.store, hpds)
     if consents is None:
         rep.add("setup", "consents", INCONCLUSIVE, why)
         return rep, {"genomic_only": True, "setup": "no consents", "seconds": round(time.time() - t0, 1)}

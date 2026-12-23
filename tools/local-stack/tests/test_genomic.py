@@ -804,6 +804,11 @@ class FakeRelease(FakeGenomic):
     listing = None  # the INFO_COLUMN_LISTING answer, when set
     values: ClassVar[dict] = {"Variant_severity": ["HIGH", "LOW"], "Variant_class": ["SNV"], "Variant_frequency_as_text": ["Rare"]}
     asked: ClassVar[list] = []
+    searched: ClassVar[list] = []  # the terms of the concept searches
+    search_status = 200
+    search_answer: ClassVar[dict] = {"results": {"phenotypes": {
+        "\\_consents\\": {"categorical": True, "categoryValues": ["phs000000.c1", "phs999999.c1", "phs123456.c1"]},
+        "\\other\\_consents\\ copy": {"categorical": True, "categoryValues": ["not-a-consent"]}}, "info": {}}, "searchQuery": "\\_consents\\"}
 
     def reply(self, status, text, ctype="application/json"):
         try:
@@ -821,6 +826,11 @@ class FakeRelease(FakeGenomic):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.seen is not None:
             self.seen.append((self.path, dict(self.headers), body))
+        if self.path == "/PIC-SURE/v3/search":  # the concept search (not a query): the categoryValues of the consents concept
+            self.searched.append(body["query"])
+            if self.search_status != 200:
+                return self.reply(self.search_status, "")
+            return self.reply(200, json.dumps(self.search_answer))
         q = body["query"]
         if q.get("genomicFilters") and self.delay:
             time.sleep(self.delay)
@@ -894,6 +904,7 @@ class ReleaseQaTest(GenomicQaBase):
         with open(self.chromosomes, "w") as f:
             f.write("chromosome\tgene\n1\tGENE1\n2\tGENE3\n")
         FakeRelease.asked.clear()
+        FakeRelease.searched.clear()
 
     def write_expect(self, **over):
         body = {"version": 1, "release": "r", "chromosomes": ["1", "2"], "info_columns": ["Gene_with_variant", "Variant_severity"],
@@ -1424,7 +1435,7 @@ class ReleaseQaTest(GenomicQaBase):
             rep = self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=self.unpartitioned_store())
         self.assertEqual(self.consents_sent(seen), {("phs000000.c1", "phs000000.c2", "phs123456.c1", "phs999999.c1")})
         row = self.rows(rep, "genomic.consents")[0]
-        self.assertEqual((row["status"], row["detail"], row["got"]), (qa.PASS, "consents: 4 from store \\_consents\\ values", 4))
+        self.assertEqual((row["status"], row["detail"], row["got"]), (qa.PASS, "consents: 4 from store columnMeta.csv \\_consents\\ values", 4))
 
     def test_the_summary_and_the_scenario_name_the_source_and_the_number_of_consents(self):
         info = {}
@@ -1432,16 +1443,42 @@ class ReleaseQaTest(GenomicQaBase):
             args = qa.parse(["--hpds", hpds, "--store", self.unpartitioned_store(), "--genomic-only", "--genomic-dir", self.all, "--genomic-panel-presence", self.presence,
                              "--genomic-panel-chromosomes", self.chromosomes, "--report-dir", os.path.join(self.tmp.name, "report"), "--hpds-container", "picsure-local-hpds-dir"])
             _rep, info = qa.run(args, lambda n: None, lambda c: [f"JAVA_OPTS={JAVA_OPTS}"], lambda c: RELEASE_LOG, lambda c: {"running": True, "exit": 0})
-        self.assertEqual((info["consents"], info["consents_count"]), ("4 from store \\_consents\\ values", 4))
+        self.assertEqual((info["consents"], info["consents_count"]), ("4 from store columnMeta.csv \\_consents\\ values", 4))
 
-    def test_an_unpartitioned_store_whose_consents_cannot_be_read_is_inconclusive_and_asks_nothing(self):
+    def test_an_unpartitioned_store_with_a_columnmeta_csv_does_not_search_the_hpds(self):
+        with serve(variant(FakeRelease)) as hpds:
+            self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=self.unpartitioned_store())
+        self.assertEqual(FakeRelease.searched, [])
+
+    def test_an_unpartitioned_store_with_no_columnmeta_csv_takes_the_consents_from_the_hpds_search(self):
         seen = []
-        for kwargs in ({"meta": False}, {"consents": ()}):
-            with serve(variant(FakeRelease, seen=seen)) as hpds:
-                rep = self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=self.unpartitioned_store(**kwargs))
-            self.assertEqual([(r["check"], r["status"]) for r in rep.results if r["check"] == "setup"], [("setup", qa.INCONCLUSIVE)], kwargs)
-            self.assertEqual(rep.exit_code(), 2)
-        self.assertEqual(self.bodies(seen), [])
+        with serve(variant(FakeRelease, seen=seen)) as hpds:
+            rep = self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=self.unpartitioned_store(meta=False), extra=["--consents-as-filter"])
+        self.assertEqual(FakeRelease.searched, ["\\_consents\\"])  # asked once, for exactly the consents concept
+        self.assertEqual(rep.exit_code(), 0)
+        values = ["phs000000.c1", "phs123456.c1", "phs999999.c1"]  # the exact key only: the other result that contains the term is ignored
+        queries = [q for q in self.bodies(seen) if q.get("genomicFilters") is not None]
+        self.assertTrue(queries)
+        for q in queries:
+            self.assertEqual(q["authorizationFilters"], [{"conceptPath": "\\_consents\\", "values": values}])
+        row = self.rows(rep, "genomic.consents")[0]
+        self.assertEqual((row["status"], row["detail"], row["got"]), (qa.PASS, "consents: 3 from HPDS search \\_consents\\ values", 3))
+
+    def test_an_unpartitioned_store_whose_consents_cannot_be_read_is_inconclusive_and_asks_no_genomic_query(self):
+        phenotypes = {"results": {"phenotypes": {"\\other\\_consents\\ copy": {"categorical": True, "categoryValues": ["x"]}}, "info": {}}}
+        not_categorical = {"results": {"phenotypes": {"\\_consents\\": {"categorical": False, "categoryValues": ["x"]}}, "info": {}}}
+        no_values = {"results": {"phenotypes": {"\\_consents\\": {"categorical": True, "categoryValues": []}}, "info": {}}}
+        cases = {"no csv, search 500": ({"search_status": 500}, {"meta": False}), "key absent": ({"search_answer": phenotypes}, {"meta": False}),
+                 "not categorical": ({"search_answer": not_categorical}, {"meta": False}), "no values": ({"search_answer": no_values}, {"meta": False}),
+                 "csv with no consents values": ({}, {"consents": ()})}
+        for name, (fake, store) in cases.items():
+            FakeRelease.asked.clear()
+            with serve(variant(FakeRelease, **fake)) as hpds:
+                rep = self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=self.unpartitioned_store(**store))
+            self.assertEqual([(r["check"], r["status"]) for r in rep.results if r["check"] == "setup"], [("setup", qa.INCONCLUSIVE)], name)
+            self.assertEqual(rep.exit_code(), 2, name)
+            self.assertEqual(FakeRelease.asked, [], name)
+            self.assertFalse(self.rows(rep, "genomic.consents"), name)
 
     def test_genomic_only_takes_the_groups_of_a_partitioned_store_when_no_list_is_given(self):
         with serve(variant(FakeRelease)) as hpds:

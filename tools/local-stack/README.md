@@ -396,14 +396,16 @@ of a query (see below).
 `--genomic-only` (needs `--genomic-dir`; refuses `--genomic-manifest` and any `--require`): the genomic checks only. The phenotype, union, global,
 studies-consents, open, stigvar, api and dict checks are one SKIP row `layers` / `not run` (`not run: genomic only`), never a failure, and the `global.layout` rules
 do not apply. `--store` is required (it is refused without it, with the reason): a partitioned store, or one unpartitioned HPDS dataset directory (it holds
-`allObservationsStore.javabin` and `columnMeta.csv`).
+`allObservationsStore.javabin` and `columnMeta.csv` or only `columnMeta.javabin`).
 
 The consents that authorize every genomic query come from the store, never from the group list. A partitioned store: every study partition and the global
 partition (`_global` when the store has none), composed by the same code as the release gate. An unpartitioned dataset directory: every value of the `\_consents\`
-concept in its `columnMeta.csv` (`_global` is not added unless it is one of them); a dataset directory with no `columnMeta.csv`, or one with no `\_consents\` values, is
-an INCONCLUSIVE `setup` row and nothing is asked (`columnMeta.javabin` is not read). Why: the counts must match the release gate, which authorizes every partition plus
+concept in its `columnMeta.csv` (`_global` is not added unless it is one of them). With no `columnMeta.csv` (a dataset that has only `columnMeta.javabin`, which is not
+read) the values are asked of the HPDS under test, after its health check and before the first genomic query: `POST /PIC-SURE/v3/search` with the body `{"query": "\\_consents\\"}` (the path `\_consents\`, JSON-escaped),
+taking `results.phenotypes["\_consents\"].categoryValues` (that exact key only). A `columnMeta.csv` that is present is used and the search is not called. Consents that cannot be
+read either way (a search error, the key missing, not categorical or no values, or a `columnMeta.csv` with no `\_consents\` values) are an INCONCLUSIVE `setup` row and nothing is asked. Why: the counts must match the release gate, which authorizes every partition plus
 global; a consent list cut to the groups would count fewer patients. The source and the number are in a `genomic.consents` row, in `summary.consents` and at the end of
-`summary.scenario` (`consents: 812 from store \_consents\ values`, or `consents: 40 study partition(s) + global (global)`). The label is `QA PASS [genomic only, measured, not compared]` (`genomic only` with
+`summary.scenario` (`consents: 812 from store columnMeta.csv \_consents\ values`, `consents: 812 from HPDS search \_consents\ values`, or `consents: 40 study partition(s) + global (global)`). The label is `QA PASS [genomic only, measured, not compared]` (`genomic only` with
 `--genomic-expect`). `--consents-as-filter` (only with `--genomic-only`): send the consents as `authorizationFilters: [{"conceptPath": "\_consents\",
 "values": [...]}]` and no `userConsents`, for an HPDS whose query model has `authorizationFilters` and no `userConsents`; default off.
 
