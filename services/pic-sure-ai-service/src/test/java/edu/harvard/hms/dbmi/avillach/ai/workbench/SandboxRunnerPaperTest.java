@@ -206,6 +206,64 @@ class SandboxRunnerPaperTest {
         CompletableFuture.runAsync(() -> load("alice")).get(5, TimeUnit.SECONDS);
     }
 
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3};
+
+    private static String page(byte[] png) {
+        return "{\"ok\": true, \"png\": \"" + java.util.Base64.getEncoder().encodeToString(png) + "\"}\n";
+    }
+
+    @Test
+    void aPageIsDrawnByTheFixedScriptInTheOwnersSandbox() {
+        AtomicReference<byte[]> piped = new AtomicReference<>();
+        runtime.onExec = (args, stdin) -> {
+            piped.set(stdin);
+            return new RuntimeCommands.Result(0, page(PNG));
+        };
+
+        assertArrayEquals(PNG, runner.renderPaperPage("alice", PDF, 3, LIMITS));
+
+        assertArrayEquals(PDF, piped.get());
+        List<String> exec = runtime.commands.stream().filter(c -> c.getFirst().equals("exec")).findFirst().orElseThrow();
+        assertEquals(
+            List.of(
+                "exec", "-i", bridge.last().name, "/opt/venv/bin/python", "-I", "/opt/sandbox/render_page.py", "3", "1568", "30", "2000000"
+            ), exec
+        );
+    }
+
+    @Test
+    void aPageThatIsNotAPngWithinTheLimitIsRefusedAndTheSessionIsKept() {
+        load("alice");
+        byte[] big = java.util.Arrays.copyOf(PNG, 2_000_001);
+        List<String> broken = List.of(
+            "", "SECRET not json", "[]", "{\"ok\": true}", "{\"ok\": \"true\", \"png\": \"\"}",
+            page("<svg>SECRET".getBytes(StandardCharsets.UTF_8)), page(big), page(PNG) + page(PNG), "{\"ok\": false, \"error\": \"SECRET\"}"
+        );
+
+        for (String output : broken) {
+            scriptPrints(output);
+            WorkbenchException e = assertThrows(WorkbenchException.class, () -> runner.renderPaperPage("alice", PDF, 1, LIMITS));
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                assertFalse(String.valueOf(t.getMessage()).contains("SECRET"), "the sandbox's words are not repeated");
+            }
+        }
+        assertTheCohortIsStillLoaded("alice");
+        assertEquals(1, bridge.started.size());
+    }
+
+    @Test
+    void aPageThatIsSlowOrCannotBeDrawnIsAFailureThatKeepsTheSession() {
+        load("alice");
+
+        scriptPrints("{\"ok\": false, \"error\": \"timeout\"}\n");
+        WorkbenchException slow = assertThrows(WorkbenchException.class, () -> runner.renderPaperPage("alice", PDF, 1, LIMITS));
+        assertTrue(slow.getMessage().contains("too long"), slow.getMessage());
+
+        runtime.onExec = (args, stdin) -> new RuntimeCommands.Result(2, ""); // an older sandbox image has no such script
+        assertThrows(WorkbenchException.class, () -> runner.renderPaperPage("alice", PDF, 1, LIMITS));
+        assertTheCohortIsStillLoaded("alice");
+    }
+
     @Test
     void aPapersTextIsNotInItsStringForm() {
         assertFalse(new PaperText(List.of("CANARY")).toString().contains("CANARY"));

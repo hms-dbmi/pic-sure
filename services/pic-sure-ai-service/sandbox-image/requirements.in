@@ -9,6 +9,8 @@ scikit-learn
 matplotlib
 # reads attached papers (bridge/parse_pdf.py)
 pypdf
+# draws a page of an attached paper as an image (bridge/render_page.py)
+pypdfium2
 # kernel stack the bridge drives
 ipykernel
 jupyter_client

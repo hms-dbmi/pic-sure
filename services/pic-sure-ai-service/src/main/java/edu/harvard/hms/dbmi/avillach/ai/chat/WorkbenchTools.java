@@ -60,9 +60,20 @@ class WorkbenchTools {
     static final String SAVE_NOTEBOOK = "save_notebook";
     static final String RERUN_ALL = "rerun_all";
     static final String UPDATE_USER = "update_user";
-    static final Set<String> NAMES = Set.of(RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL, UPDATE_USER);
-    /** Tools whose result is what the sandbox printed or returned, which can hold a value from the data, so no log line may carry it. */
-    static final Set<String> SANDBOX_OUTPUT = Set.of(RUN_CODE, DESCRIBE_DATA);
+    static final Set<String> NAMES = Set.of(
+        RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL, UPDATE_USER, ImageTools.VIEW_CHART,
+        ImageTools.VIEW_PAPER_PAGE
+    );
+    /**
+     * Tools whose result is what the sandbox printed, returned or drew, which can hold a value from the data, or what a paper's page shows,
+     * so no log line may carry it.
+     */
+    static final Set<String> SANDBOX_OUTPUT = Set.of(RUN_CODE, DESCRIBE_DATA, ImageTools.VIEW_CHART, ImageTools.VIEW_PAPER_PAGE);
+    /**
+     * Besides run_code, the tools whose successful calls later turns see as they were: a load, so the model knows what is there, an update,
+     * so it knows what it has told the researcher, and a page of the paper, so it need not look at it again.
+     */
+    static final Set<String> KEPT_FOR_LATER_TURNS = Set.of(LOAD_COHORT, UPDATE_USER, ImageTools.VIEW_PAPER_PAGE);
     /** The tools that compute something or fetch the data for it. */
     static final Set<String> ANALYSIS_STEPS = Set.of(RUN_CODE, LOAD_COHORT, RERUN_ALL);
     /** The longest markdown item save_notebook accepts, so a notebook of the model's words stays a notebook and not a document dump. */
@@ -149,6 +160,8 @@ class WorkbenchTools {
     /** Null when no loader is configured, which keeps load_cohort from being offered. */
     private final CohortLoader cohortLoader;
     private final int maxLoadsPerTurn;
+    /** Null in tests that look at no pictures, which is the same as images being off. */
+    private final ImageTools images;
     /** Orders owner drops against workbench use without a clock: each drop and each use takes the next number. */
     private final AtomicLong sequence = new AtomicLong();
     /** The sequence number of each owner's latest use of the workbench, so a close queued before it is not run on the newer session. */
@@ -161,13 +174,13 @@ class WorkbenchTools {
         @Value("${picsure.ai.workbench.cell-timeout:30s}") Duration cellTimeout,
         @Value("${picsure.ai.conversation.max-conversations-per-owner}") int maxKernelsPerOwner, CohortLoader cohortLoader,
         @Value("${picsure.ai.workbench.load.max-loads-per-turn:2}") int maxLoadsPerTurn, CellLogStore logs,
-        @Value("${picsure.ai.workbench.replay.max-cells:" + DEFAULT_MAX_REPLAY_CELLS + "}") int maxReplayCells
+        @Value("${picsure.ai.workbench.replay.max-cells:" + DEFAULT_MAX_REPLAY_CELLS + "}") int maxReplayCells, ImageTools images
     ) {
         this(workbench, json, conversations, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Executors.newFixedThreadPool(2, runnable -> {
             Thread thread = new Thread(runnable, "workbench-close");
             thread.setDaemon(true);
             return thread;
-        }), cohortLoader, maxLoadsPerTurn, logs, maxReplayCells);
+        }), cohortLoader, maxLoadsPerTurn, logs, maxReplayCells, images);
     }
 
     /** @param closer runs the session closes a dropped owner triggers, off the conversation store's lock */
@@ -177,15 +190,19 @@ class WorkbenchTools {
     ) {
         this(
             workbench, json, conversations, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, closer, null, 2,
-            new CellLogStore(conversations, Duration.ofHours(1), 10_000), DEFAULT_MAX_REPLAY_CELLS
+            new CellLogStore(conversations, Duration.ofHours(1), 10_000), DEFAULT_MAX_REPLAY_CELLS, null
         );
     }
 
     WorkbenchTools(
         AnalysisWorkbench workbench, ObjectMapper json, ConversationStore conversations, int maxRunsPerTurn, Duration cellTimeout,
-        int maxKernelsPerOwner, Executor closer, CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells
+        int maxKernelsPerOwner, Executor closer, CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells,
+        ImageTools images
     ) {
-        this(workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, closer, cohortLoader, maxLoadsPerTurn, logs, maxReplayCells);
+        this(
+            workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, closer, cohortLoader, maxLoadsPerTurn, logs, maxReplayCells,
+            images
+        );
         // A dropped owner's session holds patient data on disk, so it goes with their conversations. The store calls this while holding
         // its lock, and a close is a call to the sandbox that may be slow, so it is handed off rather than made there.
         conversations.onOwnerDropped(this::closeLater);
@@ -207,7 +224,17 @@ class WorkbenchTools {
         AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, CellLogStore logs,
         int maxReplayCells
     ) {
-        this(workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, maxReplayCells);
+        this(workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, maxReplayCells, null);
+    }
+
+    /** For tests that look at pictures. */
+    WorkbenchTools(
+        AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, CellLogStore logs,
+        ImageTools images
+    ) {
+        this(
+            workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, DEFAULT_MAX_REPLAY_CELLS, images
+        );
     }
 
     /** For tests that load cohorts: no conversation store, and closes run on the calling thread. */
@@ -228,13 +255,13 @@ class WorkbenchTools {
     ) {
         this(
             workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, cohortLoader, maxLoadsPerTurn, logs,
-            DEFAULT_MAX_REPLAY_CELLS
+            DEFAULT_MAX_REPLAY_CELLS, null
         );
     }
 
     private WorkbenchTools(
         AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, Executor closer,
-        CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells
+        CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells, ImageTools images
     ) {
         if (maxReplayCells < 1) {
             throw new IllegalArgumentException("picsure.ai.workbench.replay.max-cells must be at least 1, was " + maxReplayCells);
@@ -263,6 +290,7 @@ class WorkbenchTools {
         this.maxReplayCells = maxReplayCells;
         this.cohortLoader = cohortLoader;
         this.maxLoadsPerTurn = maxLoadsPerTurn;
+        this.images = images;
     }
 
     /**
@@ -311,6 +339,11 @@ class WorkbenchTools {
         return workbench.readPaper(owner, pdf, limits);
     }
 
+    private byte[] drawPage(String owner, TurnState state, int page) {
+        lastUse.put(owner, sequence.incrementAndGet());
+        return workbench.renderPaperPage(owner, state.paper.pdf(), page, images.paperLimits());
+    }
+
     /** Restarts the conversation's kernel now. A failure is logged, not thrown: the turn that asked has already failed or been answered. */
     void resetKernel(String owner, String conversationId) {
         lastUse.put(owner, sequence.incrementAndGet());
@@ -344,8 +377,18 @@ class WorkbenchTools {
         ).toList();
     }
 
+    /** @return whether the model may ask about pictures */
+    boolean imagesOn() {
+        return images != null && images.enabled();
+    }
+
     /** @return the definitions advertised to the model on a workbench turn */
     java.util.List<ToolDefinition> definitions() {
+        return definitions(false);
+    }
+
+    /** @param withPaper whether the message was sent with a paper, which adds the tool that looks at its pages */
+    java.util.List<ToolDefinition> definitions(boolean withPaper) {
         java.util.List<ToolDefinition> definitions = new java.util.ArrayList<>();
         definitions.add(new ToolDefinition(RUN_CODE, RUN_CODE_DESCRIPTION, RUN_CODE_SCHEMA));
         definitions.add(new ToolDefinition(DESCRIBE_DATA, DESCRIBE_DATA_DESCRIPTION, DESCRIBE_DATA_SCHEMA));
@@ -355,6 +398,9 @@ class WorkbenchTools {
         definitions.add(new ToolDefinition(UPDATE_USER, UPDATE_USER_DESCRIPTION, UPDATE_USER_SCHEMA));
         if (cohortLoader != null) {
             definitions.add(new ToolDefinition(LOAD_COHORT, LOAD_COHORT_DESCRIPTION, LOAD_COHORT_SCHEMA));
+        }
+        if (imagesOn()) {
+            definitions.addAll(images.definitions(withPaper));
         }
         return definitions;
     }
@@ -374,6 +420,11 @@ class WorkbenchTools {
             case SAVE_NOTEBOOK -> saveNotebook(arguments, owner, state);
             case RERUN_ALL -> rerunAll(owner, state);
             case UPDATE_USER -> updateUser(arguments, state);
+            case ImageTools.VIEW_CHART -> imagesOn()
+                ? images.viewChart(arguments, owner, logs.forKey(new ConversationStore.Key(owner, state.conversationId)), state)
+                : ToolResult.failure("Unknown tool: " + tool);
+            case ImageTools.VIEW_PAPER_PAGE -> imagesOn() ? images.viewPaperPage(arguments, state, page -> drawPage(owner, state, page))
+                : ToolResult.failure("Unknown tool: " + tool);
             default -> describeData(owner);
         };
     }
@@ -564,7 +615,7 @@ class WorkbenchTools {
         int started = state.progress.cellStarted(code);
         try {
             CellResult result = workbench.run(owner, state.conversationId, code, cellTimeout, maxKernelsPerOwner);
-            cellLog.append(new LoggedCell(result.cellId(), code, result.outcome(), replaces, false, result.hashes()));
+            cellLog.append(new LoggedCell(result.cellId(), code, result.outcome(), replaces, false, result.hashes(), result.viewRef()));
             state.cellOutcome = result.outcome();
             CellEntry cell = new CellEntry(result.cellId(), "python", code, result.outcome(), result.viewRef());
             state.cells.add(cell);

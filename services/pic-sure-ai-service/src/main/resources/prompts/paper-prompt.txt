@@ -5,4 +5,3 @@ Propose the cohort's filters with propose_query, then call update_user before lo
 If the main outcome or main exposure has no usable stand-in, do not load anything: explain what is missing and ask the researcher how to go on.
 In your final reply, say how your analysis differs from the paper's: the data, the substitutions, and anything left out.
 Before saying a result agrees or disagrees with the paper, find what the paper's text says about that exact result, and report it as the paper states it, including when it found no difference.
-You have only the paper's text. You cannot see its figures, and its tables may have lost their layout, so say so rather than guess at them.

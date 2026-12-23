@@ -81,7 +81,7 @@ class WorkbenchDownloadControllerTest {
         }
 
         private static LoggedCell cell(String id, String code, CellOutcome outcome, String... replaces) {
-            return new LoggedCell(id, code, outcome, List.of(replaces), false, CANARY_HASHES);
+            return new LoggedCell(id, code, outcome, List.of(replaces), false, CANARY_HASHES, null);
         }
 
         @Test

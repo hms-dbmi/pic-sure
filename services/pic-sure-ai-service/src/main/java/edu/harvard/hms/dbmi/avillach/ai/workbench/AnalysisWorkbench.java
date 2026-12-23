@@ -144,6 +144,21 @@ public interface AnalysisWorkbench {
     }
 
     /**
+     * Draws one page of a PDF in the owner's sandbox, as {@link #readPaper} reads its text: nothing is written to the session folder, and a
+     * failure here never ends a session that is already running.
+     *
+     * @param owner the session's owner
+     * @param pdf the file's bytes, already accepted by {@link #readPaper}
+     * @param page which page, from 1
+     * @param limits how long drawing it may take
+     * @return the page as a PNG, checked to be one and within the gate's image size limit
+     * @throws WorkbenchException when it could not be drawn
+     */
+    default byte[] renderPaperPage(String owner, byte[] pdf, int page, PaperLimits limits) {
+        throw new WorkbenchException("This workbench cannot draw a paper's pages.");
+    }
+
+    /**
      * Ends every session and deletes everything they hold. Called when the service shuts down, which is how switching the workbench off (a
      * restart) closes the sessions. A no-op when there are none, and it must not throw.
      */

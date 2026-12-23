@@ -32,8 +32,8 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.ToolResultEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 
 /**
- * The default {@link ConverseModelClient}, and the only class in this service that imports a Bedrock- or Spring-AI-model-specific type
- * (enforced by {@code ArchitectureTest}). Delegates to whatever {@link ChatModel} bean the {@code spring-ai-starter-model-bedrock-converse}
+ * The default {@link ConverseModelClient}. Bedrock- and Spring-AI-model-specific types stay in this package (enforced by
+ * {@code ArchitectureTest}). Delegates to whatever {@link ChatModel} bean the {@code spring-ai-starter-model-bedrock-converse}
  * autoconfiguration provides -- real AWS Bedrock Converse over SigV4/IAM. Active unless {@code picsure.ai.model.provider=http}, in which
  * case {@link ConverseHttpModelClient} runs instead -- same wire shape, plain bearer-token HTTP, no AWS SDK.
  */
@@ -65,7 +65,10 @@ class ConverseSdkModelClient implements ConverseModelClient {
             throw new ModelUnavailableException("Bedrock Converse call failed", e);
         }
 
-        Set<String> knownTools = tools.stream().map(ToolDefinition::name).collect(Collectors.toSet());
+        return toResult(response, tools.stream().map(ToolDefinition::name).collect(Collectors.toSet()));
+    }
+
+    private static ModelTurnResult toResult(org.springframework.ai.chat.model.ChatResponse response, Set<String> knownTools) {
         Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
 
         // Spring AI emits one Generation per Converse content block, with tool calls in their own Generation -- often not the first
@@ -88,6 +91,11 @@ class ConverseSdkModelClient implements ConverseModelClient {
             toolCalls.isEmpty(), text.isEmpty() ? null : text.toString(), List.copyOf(toolCalls),
             tokenCount(usage == null ? null : usage.getPromptTokens()), tokenCount(usage == null ? null : usage.getCompletionTokens())
         );
+    }
+
+    /** Reads the reply to a request that offered no tools. */
+    static ModelTurnResult textOf(org.springframework.ai.chat.model.ChatResponse response) {
+        return toResult(response, Set.of());
     }
 
     /**
