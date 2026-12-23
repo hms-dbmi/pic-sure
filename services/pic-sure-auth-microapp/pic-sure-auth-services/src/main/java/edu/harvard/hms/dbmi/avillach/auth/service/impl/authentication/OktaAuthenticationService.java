@@ -65,7 +65,7 @@ public class OktaAuthenticationService {
             logger.error("handleCodeTokenExchange() failed to call OKTA token endpoint, {}", ex.getMessage());
         }
 
-        logger.debug("getFENCEAccessToken() finished: {}", response);
+        logger.debug("doOktaRequest() finished, response fields: {}", LoggableJson.fieldNames(response));
         return response;
     }
 
@@ -83,7 +83,7 @@ public class OktaAuthenticationService {
         }
         JsonNode accessTokenNode = userToken.get("access_token");
         if (accessTokenNode == null) {
-            logger.info("USER TOKEN DOES NOT HAVE ACCESS TOKEN ___ {}", userToken);
+            logger.info("USER TOKEN DOES NOT HAVE ACCESS TOKEN ___ RESPONSE FIELDS {}", LoggableJson.fieldNames(userToken));
             return null;
         }
 

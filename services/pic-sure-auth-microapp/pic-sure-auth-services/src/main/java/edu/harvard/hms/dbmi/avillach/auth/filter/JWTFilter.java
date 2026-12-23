@@ -167,8 +167,8 @@ public class JWTFilter extends OncePerRequestFilter {
 
                 if (!application.getToken().equals(token)) {
                     logger.error(
-                        "filter() incoming application token - {} - is not the same as record, might because the token has been refreshed. Subject: {}",
-                        token, userId
+                        "filter() incoming application token is not the same as record, might because the token has been refreshed. Subject: {}",
+                        userId
                     );
                     rejectApplicationToken(
                         request, response, "token_mismatch", "Application token does not match record",

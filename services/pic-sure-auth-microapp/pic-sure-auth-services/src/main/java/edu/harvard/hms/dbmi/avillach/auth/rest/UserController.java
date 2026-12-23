@@ -146,7 +146,7 @@ public class UserController {
             name = "hasToken", required = false
         ) Boolean hasToken
     ) {
-        logger.info("getCurrentUser() authorizationHeader: {}, hasToken {}", authorizationHeader, hasToken);
+        logger.info("getCurrentUser() hasToken {}", hasToken);
         UserProfileResponse currentUser = this.userService.getCurrentUser(authorizationHeader, hasToken);
 
         if (currentUser == null) {
