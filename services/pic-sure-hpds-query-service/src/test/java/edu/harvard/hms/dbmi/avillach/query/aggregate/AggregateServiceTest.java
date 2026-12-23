@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -64,11 +65,11 @@ class AggregateServiceTest {
     }
 
     private Query sync(String expectedResultType) {
-        return new Query(null, null, null, null, ResultType.valueOf(expectedResultType), null, null);
+        return new Query(null, null, null, null, null, ResultType.valueOf(expectedResultType), null, null);
     }
 
     private Query withoutResultType() {
-        return new Query(List.of("\\demographics\\SEX\\"), null, null, null, null, null, null);
+        return new Query(List.of("\\demographics\\SEX\\"), null, null, null, null, null, null, null);
     }
 
     @Test
@@ -238,7 +239,7 @@ class AggregateServiceTest {
     void crossCountUsesSelectField() {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         when(backend.search(any())).thenReturn(consentsSearch());
-        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{}"));
+        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{\"\\\\_studies_consents\\\\\":\"100\"}"));
         AggregateService svc = service(backend, new AggregateProperties());
 
         svc.querySync(sync("CROSS_COUNT"));
@@ -323,6 +324,18 @@ class AggregateServiceTest {
     }
 
     @Test
+    void continuousChartBelowTheMinimumCohortIsDroppedBeforeBinning() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        stubSearchWithRange(backend, "\\age\\");
+        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{\"\\\\age\\\\\":{\"30\":100},\"\\\\bmi\\\\\":{\"22\":30,\"31\":19}}"))
+            .thenReturn(ResponseEntity.ok("{\"\\\\_studies_consents\\\\\":\"500\"}"));
+        when(backend.binContinuous(any())).thenReturn("{\"bins\":{\"\\\\age\\\\\":{\"0-10\":100}}}");
+
+        service(backend, withVisualization()).querySync(sync("CONTINUOUS_CROSS_COUNT"));
+        verify(backend).binContinuous(argThat(r -> r.query().keySet().equals(Set.of("\\age\\"))));
+    }
+
+    @Test
     void continuousChartIsDisabledWhenNoVisualizationIsConfigured() {
         // Unbinned counts would be keyed by every observed value, so nothing is returned instead.
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
@@ -360,7 +373,7 @@ class AggregateServiceTest {
         AggregateService svc = service(backend, withVisualization());
 
         PhenotypicFilter ageFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\age\\", null, 18.0, 65.0, false);
-        svc.querySync(new Query(List.of("\\age\\"), null, ageFilter, null, ResultType.CONTINUOUS_CROSS_COUNT, null, null));
+        svc.querySync(new Query(List.of("\\age\\"), null, null, ageFilter, null, ResultType.CONTINUOUS_CROSS_COUNT, null, null));
 
         verify(backend).binContinuous(argThat(r -> r.ranges().equals(Map.of("\\age\\", new BinRange(0, 120)))));
     }

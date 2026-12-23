@@ -1,5 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing.v3;
 
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.*;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.PhenotypeMetaStore;
@@ -9,10 +10,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.TreeSet;
+import java.util.*;
 import java.util.concurrent.ExecutionException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,39 +21,47 @@ import static org.mockito.Mockito.*;
 class PhenotypicQueryExecutorTest {
 
     @Mock
-    private PhenotypeMetaStore phenotypeMetaStore;
-
-    @Mock
-    private PhenotypicObservationStore phenotypicObservationStore;
+    private PartitionedPhenotypicObservationStore phenotypicObservationStore;
 
     private PhenotypicQueryExecutor phenotypicQueryExecutor;
 
     @BeforeEach
     public void setup() {
-        phenotypicQueryExecutor = new PhenotypicQueryExecutor(phenotypeMetaStore, phenotypicObservationStore, 0);
+        phenotypicQueryExecutor = new PhenotypicQueryExecutor(phenotypicObservationStore, 500, 0);
     }
 
     @Test
     public void getPatientSet_noFilters_returnAllPatients() {
-        Query query = new Query(List.of(), List.of(), null, null, ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, null, ResultType.COUNT, null, null);
 
         Set<Integer> patientIds = Set.of(10, 100, 1000);
-        when(phenotypeMetaStore.getPatientIds()).thenReturn(new TreeSet<>(patientIds));
+        when(phenotypicObservationStore.getPatientIds(Set.of())).thenReturn(new TreeSet<>(patientIds));
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(patientIds, patientSet);
     }
 
     @Test
+    public void getPatientSet_carriesTheQuerysConsentsToTheStore() {
+        Set<UserConsent> userConsents = Set.of(new UserConsent("phs000001.c1"), new UserConsent("phs000002.c1"));
+        Query query = new Query(List.of(), List.of(), userConsents, null, null, ResultType.COUNT, null, null);
+
+        Set<Integer> patientIds = Set.of(7, 8);
+        when(phenotypicObservationStore.getPatientIds(Set.of("phs000001.c1", "phs000002.c1"))).thenReturn(new TreeSet<>(patientIds));
+
+        assertEquals(patientIds, phenotypicQueryExecutor.getPatientSet(query));
+    }
+
+    @Test
     public void getPatientSet_validNumericFilter_returnPatients() throws ExecutionException {
         String conceptPath = "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\";
         Query query = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, null, 35.0, 45.0, null), null,
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, null, 35.0, 45.0, null), null,
             ResultType.COUNT, null, null
         );
 
         Set<Integer> patientIds = Set.of(2, 3, 5);
-        when(phenotypicObservationStore.getKeysForRange(conceptPath, 35.0, 45.0)).thenReturn(patientIds);
+        when(phenotypicObservationStore.getKeysForRange(conceptPath, 35.0, 45.0, Set.of())).thenReturn(patientIds);
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(patientIds, patientSet);
@@ -65,12 +71,13 @@ class PhenotypicQueryExecutorTest {
     public void getPatientSet_validCategoricalFilter_returnPatients() throws ExecutionException {
         String conceptPath = "\\open_access-1000Genomes\\data\\POPULATION NAME\\";
         Query query = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of("Finnish"), null, null, null), null,
-            ResultType.COUNT, null, null
+            List.of(), List.of(), Set.of(),
+            new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of("Finnish"), null, null, null), null, ResultType.COUNT,
+            null, null
         );
 
         Set<Integer> patientIds = Set.of(2, 3, 5, 8, 13);
-        when(phenotypicObservationStore.getKeysForValues(conceptPath, Set.of("Finnish"))).thenReturn(patientIds);
+        when(phenotypicObservationStore.getKeysForValues(conceptPath, Set.of("Finnish"), Set.of())).thenReturn(patientIds);
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(patientIds, patientSet);
@@ -80,11 +87,12 @@ class PhenotypicQueryExecutorTest {
     public void getPatientSet_nonExistentCategoricalFilter_returnNoPatients() {
         String conceptPath = "\\open_access-1000Genomes\\data\\NOT_A_CONCEPT_PATH\\";
         Query query = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of("Finnish"), null, null, null), null,
-            ResultType.COUNT, null, null
+            List.of(), List.of(), Set.of(),
+            new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of("Finnish"), null, null, null), null, ResultType.COUNT,
+            null, null
         );
 
-        when(phenotypicObservationStore.getKeysForValues(conceptPath, Set.of("Finnish"))).thenReturn(Set.of());
+        when(phenotypicObservationStore.getKeysForValues(conceptPath, Set.of("Finnish"), Set.of())).thenReturn(Set.of());
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(Set.of(), patientSet);
@@ -94,11 +102,11 @@ class PhenotypicQueryExecutorTest {
     public void getPatientSet_nonExistentNumericFilter_returnNoPatients() {
         String conceptPath = "\\open_access-1000Genomes\\data\\NOT_A_CONCEPT_PATH\\";
         Query query = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, null, 42.0, null, null), null,
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, null, 42.0, null, null), null,
             ResultType.COUNT, null, null
         );
 
-        when(phenotypicObservationStore.getKeysForRange(conceptPath, 42.0, null)).thenReturn(Set.of());
+        when(phenotypicObservationStore.getKeysForRange(conceptPath, 42.0, null, Set.of())).thenReturn(Set.of());
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(Set.of(), patientSet);
@@ -122,7 +130,7 @@ class PhenotypicQueryExecutorTest {
         PhenotypicClause phenotypicSubquery2 = new PhenotypicSubquery(null, List.of(categoricalFilter2, numericFilter2), Operator.AND);
         PhenotypicClause topSubquery = new PhenotypicSubquery(null, List.of(phenotypicSubquery1, phenotypicSubquery2), Operator.OR);
 
-        Query query = new Query(List.of(), List.of(), topSubquery, List.of(), ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), topSubquery, List.of(), ResultType.COUNT, null, null);
 
         Set<Integer> catFilter1Ids = Set.of(3, 5, 8, 13, 21);
         Set<Integer> numFilter1Ids = Set.of(2, 3, 5, 8, 13);
@@ -131,10 +139,10 @@ class PhenotypicQueryExecutorTest {
         // (catFilter1Ids AND numFilter1Ids) OR (catFilter2Ids AND numFilter2Ids)
         Set<Integer> expectedPatients = Set.of(3, 5, 8, 13, 1000);
 
-        when(phenotypicObservationStore.getKeysForValues(categoricalConcept1, Set.of("Finnish"))).thenReturn(catFilter1Ids);
-        when(phenotypicObservationStore.getKeysForValues(categoricalConcept2, Set.of("female"))).thenReturn(catFilter2Ids);
-        when(phenotypicObservationStore.getKeysForRange(numericConcept1, 42.0, null)).thenReturn(numFilter1Ids);
-        when(phenotypicObservationStore.getKeysForRange(numericConcept2, null, 175.5)).thenReturn(numFilter2Ids);
+        when(phenotypicObservationStore.getKeysForValues(categoricalConcept1, Set.of("Finnish"), Set.of())).thenReturn(catFilter1Ids);
+        when(phenotypicObservationStore.getKeysForValues(categoricalConcept2, Set.of("female"), Set.of())).thenReturn(catFilter2Ids);
+        when(phenotypicObservationStore.getKeysForRange(numericConcept1, 42.0, null, Set.of())).thenReturn(numFilter1Ids);
+        when(phenotypicObservationStore.getKeysForRange(numericConcept2, null, 175.5, Set.of())).thenReturn(numFilter2Ids);
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(expectedPatients, patientSet);
@@ -144,36 +152,38 @@ class PhenotypicQueryExecutorTest {
     public void getPatientSet_validCategoricalFilterMultipleValues_returnPatients() throws ExecutionException {
         String conceptPath = "\\open_access-1000Genomes\\data\\POPULATION NAME\\";
         Query query = new Query(
-            List.of(), List.of(),
+            List.of(), List.of(), Set.of(),
             new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of("Finnish", "Zapotec"), null, null, null), null,
             ResultType.COUNT, null, null
         );
 
         Set<Integer> patientIds = Set.of(8, 13, 21);
-        when(phenotypicObservationStore.getKeysForValues(conceptPath, Set.of("Finnish", "Zapotec"))).thenReturn(patientIds);
+        when(phenotypicObservationStore.getKeysForValues(conceptPath, Set.of("Finnish", "Zapotec"), Set.of())).thenReturn(patientIds);
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(patientIds, patientSet);
     }
 
     @Test
-    public void getPatientSet_validAnyRecordOfFilter_returnPatients() throws ExecutionException {
+    public void getPatientSet_validAnyRecordOfFilter_returnPatients() {
         String categoricalConceptPath = "\\open_access-1000Genomes\\data\\POPULATION NAME\\";
         String numericConceptPath = "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\";
         String nonMatchingConceptPath = "\\synthea\\data\\SYNTHETIC_AGE\\";
         Query query = new Query(
-            List.of(), List.of(),
+            List.of(), List.of(), Set.of(),
             new PhenotypicFilter(PhenotypicFilterType.ANY_RECORD_OF, "\\open_access-1000Genomes\\", null, null, null, null), null,
             ResultType.COUNT, null, null
         );
 
-        when(phenotypeMetaStore.getChildConceptPaths("\\open_access-1000Genomes\\"))
-            .thenReturn(Set.of(categoricalConceptPath, numericConceptPath));
-        List<Integer> numericPatientIds = List.of(2, 3, 5);
-        List<Integer> categoricalPatientIds = List.of(10, 100, 1000, 100000);
+        Map<String, SummaryColumnMeta> metaMap =
+            Map.of(categoricalConceptPath, new SummaryColumnMeta(), numericConceptPath, new SummaryColumnMeta());
+        when(phenotypicObservationStore.getMetaStore()).thenReturn(metaMap);
 
-        when(phenotypicObservationStore.getAllKeys(categoricalConceptPath)).thenReturn(categoricalPatientIds);
-        when(phenotypicObservationStore.getAllKeys(numericConceptPath)).thenReturn(numericPatientIds);
+        Set<Integer> numericPatientIds = Set.of(2, 3, 5);
+        Set<Integer> categoricalPatientIds = Set.of(10, 100, 1000, 100000);
+
+        when(phenotypicObservationStore.getAllKeys(categoricalConceptPath, Set.of())).thenReturn(categoricalPatientIds);
+        when(phenotypicObservationStore.getAllKeys(numericConceptPath, Set.of())).thenReturn(numericPatientIds);
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         Set<Integer> expectedPatients = new HashSet<>();
@@ -181,19 +191,24 @@ class PhenotypicQueryExecutorTest {
         expectedPatients.addAll(numericPatientIds);
         assertEquals(expectedPatients, patientSet);
 
-        verify(phenotypicObservationStore, times(0)).getAllKeys(nonMatchingConceptPath);
+        verify(phenotypicObservationStore, times(0)).getAllKeys(nonMatchingConceptPath, Set.of());
     }
 
     @Test
     public void getPatientSet_anyRecordOfFilterNoMatches_returnNoPatients() {
         String nonMatchingConceptPath = "\\synthea\\data\\SYNTHETIC_AGE\\";
         Query query = new Query(
-            List.of(), List.of(),
+            List.of(), List.of(), Set.of(),
             new PhenotypicFilter(PhenotypicFilterType.ANY_RECORD_OF, "\\open_access-1000Genomes\\", null, null, null, null), null,
             ResultType.COUNT, null, null
         );
 
-        when(phenotypeMetaStore.getChildConceptPaths("\\open_access-1000Genomes\\")).thenReturn(Set.of());
+        Map<String, SummaryColumnMeta> metaMap = Map.of(
+            "\\open_access-1000Genomes\\data\\POPULATION NAME\\", new SummaryColumnMeta(), "\\open_access-1000Genomes\\data\\SEX\\",
+            new SummaryColumnMeta(), "\\open_access-1000Genomes\\data\\SYNTHETIC_AGE\\", new SummaryColumnMeta(),
+            "\\open_access-1000Genomes\\data\\SYNTHETIC_HEIGHT\\", new SummaryColumnMeta()
+        );
+        when(phenotypicObservationStore.getMetaStore()).thenReturn(metaMap);
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(Set.of(), patientSet);
@@ -204,60 +219,96 @@ class PhenotypicQueryExecutorTest {
     public void getPatientSet_validRequiredFilter_returnPatients() throws ExecutionException {
         String conceptPath = "\\open_access-1000Genomes\\data\\POPULATION NAME\\";
         Query query = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath, null, null, null, null), null,
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath, null, null, null, null), null,
             ResultType.COUNT, null, null
         );
 
-        List<Integer> keyList = List.of(2, 3, 5, 8, 13, 13, 8, 5);
-        when(phenotypicObservationStore.getAllKeys(conceptPath)).thenReturn(keyList);
+        Set<Integer> keys = Set.of(2, 3, 5, 8, 13);
+        when(phenotypicObservationStore.getAllKeys(conceptPath, Set.of())).thenReturn(keys);
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
-        assertEquals(new HashSet<>(keyList), patientSet);
+        assertEquals(keys, patientSet);
     }
 
     @Test
     public void getPatientSet_notFoundRequiredFilter_returnNoPatients() {
         String conceptPath = "\\open_access-1000Genomes\\data\\POPULATION NAME\\";
         Query query = new Query(
-            List.of(), List.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath, null, null, null, null), null,
+            List.of(), List.of(), Set.of(), new PhenotypicFilter(PhenotypicFilterType.REQUIRED, conceptPath, null, null, null, null), null,
             ResultType.COUNT, null, null
         );
 
-        when(phenotypicObservationStore.getAllKeys(conceptPath)).thenReturn(List.of());
+        when(phenotypicObservationStore.getAllKeys(conceptPath, Set.of())).thenReturn(Set.of());
 
         Set<Integer> patientSet = phenotypicQueryExecutor.getPatientSet(query);
         assertEquals(Set.of(), patientSet);
     }
 
+
+    private void mockMetaStore() {
+        Map<String, SummaryColumnMeta> metaStore = new TreeMap<>();
+        metaStore.put("\\study1\\demographics\\age\\", new SummaryColumnMeta().setName("age"));
+        metaStore.put("\\study1\\demographics\\sex\\", new SummaryColumnMeta().setName("sex"));
+        metaStore.put("\\study2\\demographics\\age\\", new SummaryColumnMeta().setName("age"));
+        metaStore.put("\\study2\\demographics\\sex\\", new SummaryColumnMeta().setName("sex"));
+        when(phenotypicObservationStore.getMetaStore()).thenReturn(metaStore);
+    }
+
+    @Test
+    public void loadChildConceptPaths_matchingConcepts_shouldReturnConcepts() {
+        mockMetaStore();
+
+        Set<String> childConceptPaths = phenotypicQueryExecutor.loadChildConceptPaths("\\study1\\demographics\\");
+        assertEquals(Set.of("\\study1\\demographics\\age\\", "\\study1\\demographics\\sex\\"), childConceptPaths);
+    }
+
+    @Test
+    public void loadChildConceptPaths_noMatchingConcepts_shouldReturnNoConcepts() {
+        mockMetaStore();
+
+        Set<String> childConceptPaths = phenotypicQueryExecutor.loadChildConceptPaths("\\study3\\demographics\\");
+        assertEquals(Set.of(), childConceptPaths);
+    }
+
+    @Test
+    public void getChildConceptPaths_multipleCalls_shouldCacheResults() {
+        mockMetaStore();
+
+        for (int k = 0; k < 5; k++) {
+            Set<String> childConceptPaths = phenotypicQueryExecutor.getChildConceptPaths("\\study1\\demographics\\");
+            assertEquals(Set.of("\\study1\\demographics\\age\\", "\\study1\\demographics\\sex\\"), childConceptPaths);
+        }
+        verify(phenotypicObservationStore, times(1)).getMetaStore();
+    }
+
     private static final String SEX = "\\demographics\\SEX\\";
     private static final String AGE = "\\demographics\\AGE\\";
     private static final String DIAGNOSIS = "\\diagnosis\\D\\";
-    private static final String CONSENTS = "\\_consents\\";
 
     private PhenotypicQueryExecutor withMinimumClauseSize(int minimum) {
-        return new PhenotypicQueryExecutor(phenotypeMetaStore, phenotypicObservationStore, minimum);
+        return new PhenotypicQueryExecutor(phenotypicObservationStore, 500, minimum);
     }
 
     private static PhenotypicFilter valueFilter(String conceptPath, String value) {
         return new PhenotypicFilter(PhenotypicFilterType.FILTER, conceptPath, Set.of(value), null, null, null);
     }
 
-    private static Query query(List<AuthorizationFilter> authorizationFilters, PhenotypicClause clause) {
-        return new Query(List.of(), authorizationFilters, clause, List.of(), ResultType.COUNT, null, null);
+    private static Query query(Set<UserConsent> userConsents, PhenotypicClause clause) {
+        return new Query(List.of(), List.of(), userConsents, clause, List.of(), ResultType.COUNT, null, null);
     }
 
     @Test
     public void getPatientSet_minimumClauseSize_filterBelowMinimumMatchesNobody() {
-        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"))).thenReturn(Set.of(1, 2));
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2));
 
-        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(List.of(), valueFilter(SEX, "female"))));
+        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(Set.of(), valueFilter(SEX, "female"))));
     }
 
     @Test
     public void getPatientSet_minimumClauseSize_filterAtMinimumIsKept() {
-        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"))).thenReturn(Set.of(1, 2, 3));
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2, 3));
 
-        assertEquals(Set.of(1, 2, 3), withMinimumClauseSize(3).getPatientSet(query(List.of(), valueFilter(SEX, "female"))));
+        assertEquals(Set.of(1, 2, 3), withMinimumClauseSize(3).getPatientSet(query(Set.of(), valueFilter(SEX, "female"))));
     }
 
     @Test
@@ -266,54 +317,46 @@ class PhenotypicQueryExecutorTest {
         PhenotypicClause isolating =
             new PhenotypicSubquery(null, List.of(valueFilter(AGE, "47"), valueFilter(DIAGNOSIS, "yes")), Operator.AND);
         PhenotypicClause clause = new PhenotypicSubquery(null, List.of(valueFilter(SEX, "female"), isolating), Operator.OR);
-        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"))).thenReturn(Set.of(1, 2, 3, 4));
-        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"))).thenReturn(Set.of(5, 6, 7));
-        when(phenotypicObservationStore.getKeysForValues(DIAGNOSIS, Set.of("yes"))).thenReturn(Set.of(5, 20, 21));
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2, 3, 4));
+        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"), Set.of())).thenReturn(Set.of(5, 6, 7));
+        when(phenotypicObservationStore.getKeysForValues(DIAGNOSIS, Set.of("yes"), Set.of())).thenReturn(Set.of(5, 20, 21));
 
-        assertEquals(Set.of(1, 2, 3, 4), withMinimumClauseSize(3).getPatientSet(query(List.of(), clause)));
-        assertEquals(Set.of(1, 2, 3, 4, 5), withMinimumClauseSize(0).getPatientSet(query(List.of(), clause)));
+        assertEquals(Set.of(1, 2, 3, 4), withMinimumClauseSize(3).getPatientSet(query(Set.of(), clause)));
+        assertEquals(Set.of(1, 2, 3, 4, 5), withMinimumClauseSize(0).getPatientSet(query(Set.of(), clause)));
     }
 
     @Test
     public void getPatientSet_minimumClauseSize_smallLeafIsDroppedEvenWhenItsParentIsLarge() {
         PhenotypicClause clause = new PhenotypicSubquery(null, List.of(valueFilter(SEX, "female"), valueFilter(AGE, "47")), Operator.OR);
-        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"))).thenReturn(Set.of(1, 2));
-        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"))).thenReturn(Set.of(3, 4, 5));
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2));
+        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"), Set.of())).thenReturn(Set.of(3, 4, 5));
 
-        assertEquals(Set.of(3, 4, 5), withMinimumClauseSize(3).getPatientSet(query(List.of(), clause)));
+        assertEquals(Set.of(3, 4, 5), withMinimumClauseSize(3).getPatientSet(query(Set.of(), clause)));
     }
 
     @Test
     public void getPatientSet_minimumClauseSize_wholeQueryBelowMinimumMatchesNobody() {
         PhenotypicClause clause = new PhenotypicSubquery(null, List.of(valueFilter(SEX, "female"), valueFilter(AGE, "47")), Operator.AND);
-        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"))).thenReturn(Set.of(1, 2, 3, 4));
-        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"))).thenReturn(Set.of(3, 4, 5));
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of())).thenReturn(Set.of(1, 2, 3, 4));
+        when(phenotypicObservationStore.getKeysForValues(AGE, Set.of("47"), Set.of())).thenReturn(Set.of(3, 4, 5));
 
-        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(List.of(), clause)));
+        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(Set.of(), clause)));
     }
 
     @Test
-    public void getPatientSet_minimumClauseSize_clausesAreMeasuredWithinAuthorizedPatients() {
-        // The filter matches 5 patients overall but only 2 the caller is authorized for
-        when(phenotypicObservationStore.getKeysForValues(CONSENTS, Set.of("phs1"))).thenReturn(Set.of(1, 2, 9, 10));
-        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"))).thenReturn(Set.of(1, 2, 3, 4, 5));
+    public void getPatientSet_minimumClauseSize_clausesAreMeasuredWithinConsentedPatients() {
+        // The store reads only the caller's consent partitions, so the filter matches just the 2 consented patients
+        Set<UserConsent> consents = Set.of(new UserConsent("phs1.c1"));
+        when(phenotypicObservationStore.getKeysForValues(SEX, Set.of("female"), Set.of("phs1.c1"))).thenReturn(Set.of(1, 2));
 
-        Query query = query(List.of(new AuthorizationFilter(CONSENTS, Set.of("phs1"))), valueFilter(SEX, "female"));
-        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query));
-        assertEquals(Set.of(1, 2), withMinimumClauseSize(0).getPatientSet(query));
+        assertEquals(Set.of(), withMinimumClauseSize(3).getPatientSet(query(consents, valueFilter(SEX, "female"))));
+        assertEquals(Set.of(1, 2), withMinimumClauseSize(0).getPatientSet(query(consents, valueFilter(SEX, "female"))));
     }
 
     @Test
-    public void getPatientSet_minimumClauseSize_authorizationFiltersAreNotSubjectToIt() {
-        when(phenotypicObservationStore.getKeysForValues(CONSENTS, Set.of("phs1"))).thenReturn(Set.of(1, 2));
+    public void getPatientSet_minimumClauseSize_noClauseReturnsAllConsentedPatients() {
+        when(phenotypicObservationStore.getPatientIds(Set.of("phs1.c1"))).thenReturn(new TreeSet<>(Set.of(1, 2)));
 
-        assertEquals(Set.of(1, 2), withMinimumClauseSize(3).getPatientSet(query(List.of(new AuthorizationFilter(CONSENTS, Set.of("phs1"))), null)));
-    }
-
-    @Test
-    public void getPatientSet_minimumClauseSize_noFiltersReturnsAllPatients() {
-        when(phenotypeMetaStore.getPatientIds()).thenReturn(new TreeSet<>(Set.of(1, 2)));
-
-        assertEquals(Set.of(1, 2), withMinimumClauseSize(3).getPatientSet(query(List.of(), null)));
+        assertEquals(Set.of(1, 2), withMinimumClauseSize(3).getPatientSet(query(Set.of(new UserConsent("phs1.c1")), null)));
     }
 }

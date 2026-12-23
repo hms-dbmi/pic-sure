@@ -2,7 +2,6 @@ package edu.harvard.hms.dbmi.avillach.operations.query;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -45,7 +44,7 @@ public class QueryRun implements Persistable<UUID> {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "consents", updatable = false)
-    private Map<String, List<String>> consents;
+    private List<String> consents;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "`trigger`", length = 32, nullable = false, updatable = false)
@@ -73,7 +72,7 @@ public class QueryRun implements Persistable<UUID> {
      * @param trigger why the query was submitted
      * @param submittedAt when the query was submitted
      */
-    public QueryRun(UUID runId, UUID queryUuid, Map<String, List<String>> consents, RunTrigger trigger, Instant submittedAt) {
+    public QueryRun(UUID runId, UUID queryUuid, List<String> consents, RunTrigger trigger, Instant submittedAt) {
         this.runId = runId;
         this.queryUuid = queryUuid;
         this.consents = consents;
@@ -107,7 +106,7 @@ public class QueryRun implements Persistable<UUID> {
         return queryUuid;
     }
 
-    public Map<String, List<String>> getConsents() {
+    public List<String> getConsents() {
         return consents;
     }
 

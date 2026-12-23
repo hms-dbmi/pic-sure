@@ -4,12 +4,13 @@ import java.io.*;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.CsvWriter;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.io.ResultWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
 
 public class ResultStoreStream extends InputStream {
 
@@ -59,10 +60,10 @@ public class ResultStoreStream extends InputStream {
 
     private List<String[]> writeResultsToTempFile(ResultStore results, int batchSize, List<String[]> entries) {
 
-        List<ColumnMeta> columns = results.getColumns();
+        List<OutputColumn> columns = results.getColumns();
         int[] columnWidths = new int[columns.size()];
         for (int x = 0; x < columns.size(); x++) {
-            columnWidths[x] = columns.get(x).getWidthInBytes();
+            columnWidths[x] = columns.get(x).columnMeta().getWidthInBytes();
         }
 
         for (int x = 0; x < (results.getNumRows()); x += batchSize) {
