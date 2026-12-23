@@ -108,6 +108,9 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
     }
 
     private static final String WORKBENCH_PROMPT = loadPrompt("/prompts/workbench-prompt.txt");
+    /** Added to the workbench prompt when the model may ask about pictures. */
+    private static final String CHART_IMAGES_PROMPT = loadPrompt("/prompts/chart-images-prompt.txt");
+    private static final String CHART_TEXT_ONLY_PROMPT = loadPrompt("/prompts/chart-text-only-prompt.txt");
 
     private static final String AUTHORIZED_COUNT_PARTICIPANTS = "authorized_count_participants";
 
@@ -368,11 +371,12 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         tools.add(proposeQueryTool.definition());
         if (workbench) {
             stats.cellLogCheckpoint = workbenchTools.checkpoint(owner, request.conversationId());
-            tools.addAll(workbenchTools.definitions());
-            systemPrompt = systemPrompt + " " + WORKBENCH_PROMPT;
+            tools.addAll(workbenchTools.definitions(paper != null));
+            systemPrompt =
+                systemPrompt + " " + WORKBENCH_PROMPT + " " + (workbenchTools.imagesOn() ? CHART_IMAGES_PROMPT : CHART_TEXT_ONLY_PROMPT);
         }
         if (paper != null) {
-            systemPrompt = systemPrompt + " " + PaperPrompt.RULES;
+            systemPrompt = systemPrompt + " " + PaperPrompt.rules(workbenchTools.imagesOn());
         }
         Optional<ConversationStore.Eviction> evicted = earlier.isEmpty() ? conversations.evictionOf(conversation) : Optional.empty();
         List<ConversationEntry> history = new ArrayList<>(EarlierTurns.entries(earlier, paper));
@@ -729,7 +733,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
                 state.toolOutputs.add(
                     new ConversationTurn.ToolOutput(
                         call.name(), call.argumentsJson(),
-                        state.cellOutcome.name().toLowerCase(Locale.ROOT) + " (cell_id: " + state.cells.getLast().cellId() + ")"
+                        state.cellOutcome.name().toLowerCase(Locale.ROOT) + " (cell_id: " + state.cells.getLast().cellId() + ")", call.id()
                     )
                 );
             }
@@ -740,12 +744,13 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
                 }
                 // A cohort load is kept like a cell: only what the model was told (counts, column names, file name), so a later turn
                 // replays that the load happened instead of a bare reply that reads as if it were done in words. An update is kept so the
-                // model knows what it has already told the researcher.
+                // model knows what it has already told the researcher, and what a paper's page shows so it need not look again. What a
+                // chart shows is not: that is derived from patient data.
                 if (
-                    WorkbenchTools.LOAD_COHORT.equals(call.name()) || WorkbenchTools.UPDATE_USER.equals(call.name())
+                    WorkbenchTools.KEPT_FOR_LATER_TURNS.contains(call.name())
                         || !ProposeQueryTool.NAME.equals(call.name()) && !WorkbenchTools.NAMES.contains(call.name())
                 ) {
-                    state.toolOutputs.add(new ConversationTurn.ToolOutput(call.name(), call.argumentsJson(), result.content()));
+                    state.toolOutputs.add(new ConversationTurn.ToolOutput(call.name(), call.argumentsJson(), result.content(), call.id()));
                 }
                 if (SEARCH_CONCEPTS.equals(call.name())) {
                     state.searches.learn(arguments, readJson(result.content()));
@@ -780,7 +785,9 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             return result;
         }
         int failures = state.failureCounts.merge(call.name() + "\n" + result.content(), 1, Integer::sum);
-        if (failures >= MAX_REPEATED_FAILURES) {
+        // Asking about pictures has a limit of its own, and an analysis goes on without them, so a model that takes none must not lose its
+        // other tools for asking.
+        if (failures >= MAX_REPEATED_FAILURES && !ImageTools.NAMES.contains(call.name())) {
             state.toolsStopped = true;
             log.warn("Tool {} failed the same way {} times; stopping tool use for this turn", LogSanitizer.clean(call.name()), failures);
             return ToolResult.failure(REPEATED_FAILURE_STOP_RESULT);

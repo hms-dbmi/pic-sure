@@ -1,7 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
 import java.text.Normalizer;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -22,10 +21,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * <p>The rules, each of which fails closed (the thing is withheld and the model is told so): <ul> <li>A table keeps its shape, dtypes and
  * column names, and its cells when within the row limit. Over it, only the first and last rows and the dropped count. A table with the
  * patient-id column, or one that is not the expected shape, is withheld whole.</li> <li>An error passes through unfiltered but
- * length-limited, as type, message and line.</li> <li>A figure is its PNG as {@code image}, if images are allowed and it is valid, plus the
- * title and axis labels the figure object reported. When the PNG is not sent, {@code image} is absent and {@code image_note} says why.</li>
- * <li>Output text (stdout, stderr and text results) is a line count and a truncated excerpt. No other byte of it is kept.</li> <li>Anything
- * else, a message type or a result type, is withheld.</li> </ul>
+ * length-limited, as type, message and line.</li> <li>A figure is the title and axis labels the figure object reported, never its image.
+ * {@code image_note} says how to ask what it shows, or why that is not possible.</li> <li>Output text (stdout, stderr and text results) is
+ * a line count and a truncated excerpt. No other byte of it is kept.</li> <li>Anything else, a message type or a result type, is
+ * withheld.</li> </ul>
  *
  * <p>The result holds the gated content only. The {@code untrusted_sandbox_output} envelope is applied by the tool layer.
  */
@@ -44,7 +43,6 @@ public final class ModelViewGate {
     private static final Pattern CELL_LINE = Pattern.compile("Cell In\\[\\d+\\], line (\\d+)");
     private static final Pattern STRIPPED_FOR_COMPARISON = Pattern.compile("[^\\p{L}\\p{N}]|\\p{Lm}");
     private static final Pattern ANY_LINE = Pattern.compile("line (\\d+)");
-    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
 
     /**
      * @param tableRowLimit the most rows of a table shown whole; a table over it is cut to its first and last rows
@@ -55,9 +53,8 @@ public final class ModelViewGate {
      * @param maxOutputChars the longest excerpt kept of output text
      * @param maxErrorChars the longest error message kept
      * @param maxResults the most results of one run shown; the rest are counted
-     * @param maxImageBytes the largest PNG sent; a larger one is withheld
-     * @param includeImages whether the PNG goes to the model. Off for a model that does not take images in tool results, where a figure is
-     *        its title and axis labels only
+     * @param maxImageBytes the largest PNG the model may ask about; a larger one is withheld
+     * @param includeImages whether the model may ask what a figure shows, in a request of its own. Off for a model that takes text only
      */
     public record Limits(
         int tableRowLimit, int tableEdgeRows, int maxColumns, int maxCellChars, int maxOutputChars, int maxErrorChars, int maxResults,
@@ -83,7 +80,7 @@ public final class ModelViewGate {
 
         /** @return the defaults, to be tuned once real runs show what the model needs */
         public static Limits defaults() {
-            return new Limits(25, 5, 100, 100, 8_000, 4_000, 10, 2_000_000, true);
+            return new Limits(25, 5, 100, 100, 8_000, 4_000, 10, 2_000_000, false);
         }
 
         private static void require(int value, String name) {
@@ -296,12 +293,8 @@ public final class ModelViewGate {
             out.put("image_note", "not sent: the model does not take images");
             return out;
         }
-        byte[] png = decodePng(body);
-        if (png == null) {
-            out.put("image_note", "withheld: not a valid PNG within the size limit");
-            return out;
-        }
-        out.putObject("image").put("mime", PNG_MIME).put("base64", Base64.getEncoder().encodeToString(png));
+        boolean usable = ChartImages.decode(body, limits.maxImageBytes()) != null;
+        out.put("image_note", usable ? "call view_chart to ask what it shows" : "withheld: not a valid PNG within the size limit");
         return out;
     }
 
@@ -309,27 +302,6 @@ public final class ModelViewGate {
         if (label != null && label.isTextual() && !label.textValue().isBlank()) {
             into.put(field, cut(label.textValue()));
         }
-    }
-
-    private byte[] decodePng(JsonNode body) {
-        if (body == null || !body.isTextual() || body.textValue().length() > (long) limits.maxImageBytes() * 4 / 3 + 8) {
-            return null;
-        }
-        byte[] bytes;
-        try {
-            bytes = Base64.getDecoder().decode(body.textValue());
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-        if (bytes.length > limits.maxImageBytes() || bytes.length < PNG_SIGNATURE.length) {
-            return null;
-        }
-        for (int i = 0; i < PNG_SIGNATURE.length; i++) {
-            if (bytes[i] != PNG_SIGNATURE[i]) {
-                return null;
-            }
-        }
-        return bytes;
     }
 
     // ---- errors ----

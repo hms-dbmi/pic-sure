@@ -1,5 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.ai.chat;
 
+import java.util.Arrays;
 import java.util.List;
 
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry;
@@ -247,5 +248,32 @@ class EarlierTurnsTest {
 
         assertTrue(shown.contains("SECOND"));
         assertFalse(shown.contains("FIRST"));
+    }
+
+    private static List<String> replayedCallIds(String... modelIds) {
+        List<ConversationTurn.ToolOutput> cells = Arrays.stream(modelIds)
+            .map(id -> new ConversationTurn.ToolOutput(WorkbenchTools.RUN_CODE, "{\"code\":\"1\"}", "succeeded (cell_id: c1)", id))
+            .toList();
+        List<ConversationTurn> turns = cells.stream().map(cell -> new ConversationTurn("run it", "Done.", List.of(cell), null)).toList();
+        List<ConversationEntry> entries = EarlierTurns.entries(turns, null);
+        List<String> calls = entries.stream().filter(ConversationEntry.AssistantToolCallEntry.class::isInstance)
+            .flatMap(entry -> ((ConversationEntry.AssistantToolCallEntry) entry).toolCalls().stream()).map(RequestedToolCall::id).toList();
+        List<String> results = entries.stream().filter(ConversationEntry.ToolResultEntry.class::isInstance)
+            .map(entry -> ((ConversationEntry.ToolResultEntry) entry).toolCallId()).toList();
+        assertEquals(calls, results, "each result answers its call");
+        return calls;
+    }
+
+    @Test
+    void aModelThatNumbersItsCallsByFunctionSeesItsEarlierCallsNumberedTheSameWay() {
+        // Kimi restarts at 0 each turn, so its own ids would repeat. Any other style is copied by the model, and Bedrock drops the call.
+        assertEquals(
+            List.of("functions.run_code:0", "functions.run_code:1"), replayedCallIds("functions.run_code:0", "functions.run_code:0")
+        );
+    }
+
+    @Test
+    void anyOtherModelSeesPlainIdsThatEveryModelAccepts() {
+        assertEquals(List.of("earlier-1", "earlier-2", "earlier-3"), replayedCallIds("tooluse_abc", null, "functions.other tool:0"));
     }
 }

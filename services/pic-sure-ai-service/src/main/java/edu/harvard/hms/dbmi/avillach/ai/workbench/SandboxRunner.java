@@ -46,6 +46,8 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
     /** The kernel that reads the loaded file's columns. A conversation cannot use this id, so no conversation can share the kernel. */
     static final String SCHEMA_KERNEL = "_sbx_schema";
 
+    /** As large as the models take an image without scaling it down themselves. */
+    private static final int PAGE_LONGEST_SIDE_PX = 1_568;
     private static final Logger LOG = LoggerFactory.getLogger(SandboxRunner.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -252,43 +254,67 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
         return true;
     }
 
-    /**
-     * The parse is a process of its own in the container, not a cell, so it is not run through {@link #guarded}: when it fails, the session
-     * and any cohort in it are as they were.
-     */
     @Override
     public PaperText readPaper(String owner, byte[] pdf, PaperLimits limits) {
+        return PaperText.fromScript(
+            runPaperScript(
+                owner, pdf, "parse_pdf.py",
+                List.of(
+                    Integer.toString(limits.maxPages()), Integer.toString(limits.maxTextChars()), Integer.toString(limits.minTextChars()),
+                    Long.toString(limits.parseTimeout().toSeconds())
+                ), "The paper could not be read."
+            ), limits
+        );
+    }
+
+    @Override
+    public byte[] renderPaperPage(String owner, byte[] pdf, int page, PaperLimits limits) {
+        int maxBytes = config.gateLimits().maxImageBytes();
+        return PaperPage.fromScript(
+            runPaperScript(
+                owner, pdf, "render_page.py",
+                List.of(
+                    Integer.toString(page), Integer.toString(PAGE_LONGEST_SIDE_PX), Long.toString(limits.parseTimeout().toSeconds()),
+                    Integer.toString(maxBytes)
+                ), "This page of the paper could not be drawn."
+            ), maxBytes
+        );
+    }
+
+    /**
+     * Runs one of the image's paper scripts, with the PDF on its stdin. It is a process of its own in the container, not a cell, so it is
+     * not run through {@link #guarded}: when it fails, the session and any cohort in it are as they were.
+     *
+     * @return what it printed
+     */
+    private String runPaperScript(String owner, byte[] pdf, String script, List<String> scriptArgs, String failure) {
         OwnerState state = usableState(owner);
         try {
             createSession(owner, state);
             ensureRunning(owner, state);
-            RuntimeCommands.Result result = paperRuntime.run(parseArgs(state.sessionId, limits), new ByteArrayInputStream(pdf));
+            List<String> args = new ArrayList<>(
+                List.of("exec", "-i", SandboxSpec.containerName(state.sessionId), "/opt/venv/bin/python", "-I", "/opt/sandbox/" + script)
+            );
+            args.addAll(scriptArgs);
+            RuntimeCommands.Result result = paperRuntime.run(args, new ByteArrayInputStream(pdf));
             state.lastUsed = clock.instant();
             if (state.closed) {
                 throw new WorkbenchException("The analysis session was closed.");
             }
             if (result.exitCode() != 0) {
-                LOG.warn("Sandbox session {}: the parse script exited with {}", state.sessionId, result.exitCode());
-                throw new WorkbenchException("The paper could not be read.");
+                LOG.warn("Sandbox session {}: {} exited with {}", state.sessionId, script, result.exitCode());
+                throw new WorkbenchException(failure);
             }
-            return PaperText.fromScript(result.stdout(), limits);
+            return result.stdout();
         } catch (IOException e) {
-            LOG.warn("Sandbox session {}: the parse script could not be run: {}", state.sessionId, e.getMessage());
-            throw new WorkbenchException("The paper could not be read.", e);
+            LOG.warn("Sandbox session {}: {} could not be run: {}", state.sessionId, script, e.getMessage());
+            throw new WorkbenchException(failure, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new WorkbenchException("Reading the paper was interrupted.", e);
         } finally {
             state.lock.unlock();
         }
-    }
-
-    private static List<String> parseArgs(String sessionId, PaperLimits limits) {
-        return List.of(
-            "exec", "-i", SandboxSpec.containerName(sessionId), "/opt/venv/bin/python", "-I", "/opt/sandbox/parse_pdf.py",
-            Integer.toString(limits.maxPages()), Integer.toString(limits.maxTextChars()), Integer.toString(limits.minTextChars()),
-            Long.toString(limits.parseTimeout().toSeconds())
-        );
     }
 
     @Override

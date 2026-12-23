@@ -26,7 +26,7 @@ class NotebookBuilderTest {
     private static final OutputHashes CANARY_HASHES = new OutputHashes("CANARY-strict-hash", "CANARY-figure-hash");
 
     private static LoggedCell cell(String id, String code, CellOutcome outcome, String... replaces) {
-        return new LoggedCell(id, code, outcome, List.of(replaces), false, CANARY_HASHES);
+        return new LoggedCell(id, code, outcome, List.of(replaces), false, CANARY_HASHES, null);
     }
 
     private static Map<String, LoggedCell> byId(LoggedCell... cells) {

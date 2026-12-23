@@ -116,7 +116,7 @@ workbench turn makes at most three times that many model calls, plus one. A mess
 `AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS` rounds instead, and an update never leaves it fewer than it had. The limits on code runs and loads never start again.
 
 `POST /ai/workbench/paper?conversationId=...` attaches a research paper to a conversation. The body is the PDF itself
-(`Content-Type: application/pdf`), and the answer is `{"paperId", "pages"}`. The PDF is read in the caller's sandbox, never in this service.
+(`Content-Type: application/pdf`), and the answer is `{"paperId", "pages", "figuresReadable"}`. The PDF is read in the caller's sandbox, never in this service.
 A refusal carries a message for the researcher and one of these `errorType`s: `paper_too_large` (413), `paper_not_pdf` (415, or 422 when the
 content is not a PDF), `paper_damaged`, `paper_locked`, `paper_no_text`, `paper_too_many_pages`, `paper_too_much_text`, `paper_timeout` or
 `paper_already_attached` (422), or `paper_unavailable` (503, worth another try). A conversation takes one paper. A chat message names it in
@@ -124,6 +124,14 @@ content is not a PDF), `paper_damaged`, `paper_locked`, `paper_no_text`, `paper_
 sees the paper's text. The text is held in memory only, for as long as the conversation, and is never logged. A message naming a paper the
 service no longer holds, such as after a restart, gets a 410 `paper_gone`. Before the turn's first load with a paper, the model must send an
 update saying what it is about to load.
+
+**Looking at pictures.** With `AI_WORKBENCH_GATE_INCLUDE_IMAGES` on, the model has two more tools. `view_chart` asks what the charts of a cell
+show, and `view_paper_page`, on a message sent with a paper, asks what one of its pages shows. Each is a model call of its own, to the same
+model: the picture goes there with the question, and only the answer, as text, joins the conversation. A chart is derived from patient data, so
+its picture goes to the model provider, and its description is not kept for later messages. The description of a page is kept. To draw pages the
+service also holds the PDF itself, in memory, for as long as the conversation. All the PDFs together may take 200 MB; past that the oldest goes,
+and that paper's pages can no longer be shown. `figuresReadable` in the upload's answer says whether pages can be looked at. This needs a
+sandbox image that has `render_page.py`; with an older one, looking at a page fails and the turn goes on.
 
 `GET /ai/workbench/view/{viewRef}` returns what one cell produced, for the reference a reply's `cells[].viewRef` / `views[]` carries:
 `{"items": [...]}` in the order produced. Each item is one of `text` (`stream?`, `text`), `table` (`columns[{name,dtype}]`, `rows`,
@@ -234,7 +242,8 @@ rootless Podman). The classes are in `ai.workbench`; the settings are in the tab
 | `AI_WORKBENCH_VIEW_MAX_IMAGE_PIXELS` | no, default `25000000` | Most pixels (width × height) a PNG may declare; a larger one is withheld. |
 | `AI_WORKBENCH_VIEW_MAX_TABLE_ROWS` | no, default `10000` | Most table rows served; the rest are cut and the table says so. |
 | `AI_WORKBENCH_VIEW_MAX_TEXT_CHARS` | no, default `1000000` | Most characters of one text item or one traceback served. |
-| `AI_WORKBENCH_GATE_*` | no | What the model may see of a run: `TABLE_ROW_LIMIT` 25, `TABLE_EDGE_ROWS` 5, `MAX_COLUMNS` 100, `MAX_CELL_CHARS` 100, `MAX_OUTPUT_CHARS` 8000, `MAX_ERROR_CHARS` 4000, `MAX_RESULTS` 10, `MAX_IMAGE_BYTES` 2000000, `INCLUDE_IMAGES` true. |
+| `AI_WORKBENCH_GATE_*` | no | What the model may see of a run: `TABLE_ROW_LIMIT` 25, `TABLE_EDGE_ROWS` 5, `MAX_COLUMNS` 100, `MAX_CELL_CHARS` 100, `MAX_OUTPUT_CHARS` 8000, `MAX_ERROR_CHARS` 4000, `MAX_RESULTS` 10, `MAX_IMAGE_BYTES` 2000000. |
+| `AI_WORKBENCH_GATE_INCLUDE_IMAGES` | no, default `false` | Whether the model may ask what a chart or a page of an attached paper shows ("Looking at pictures" above). Switch it on only with a model that takes images: see [docs/MODEL.md](docs/MODEL.md#images). Off, no picture leaves this service. |
 | `AI_MCP_MODE` | no, default `gateway` | `gateway` (a real MCP client against `pic-sure-mcp`). |
 | `AI_SERVICE_TOKEN` | yes, if `AI_ENABLED=true` and `AI_MCP_MODE=gateway` | Shared secret sent as `X-PIC-SURE-AI-TOKEN` on every `/mcp` call, so the gateway admits the assistant by `ASSISTED_SEARCH` and not `PIC_SURE_MCP`. Must equal the gateway's `AI_SERVICE_TOKEN`. |
 | `PICSURE_GATEWAY_URL` | yes, if `AI_ENABLED=true` and `AI_MCP_MODE=gateway` | Base URL of the gateway's `/mcp` route. Same gateway URL `pic-sure-mcp` itself binds via `picsure.mcp.gateway-url` — one gateway URL, shared across both services' deploy config. |

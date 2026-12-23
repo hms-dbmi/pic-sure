@@ -22,6 +22,7 @@ import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConverseModelClient;
+import edu.harvard.hms.dbmi.avillach.ai.model.ImageDescriber;
 import edu.harvard.hms.dbmi.avillach.ai.model.ModelTurnResult;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.gateway.CohortLoader;
 import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
@@ -29,6 +30,8 @@ import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ModelView;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperLimits;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewSink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,7 +57,7 @@ class WorkbenchWiringTest {
         .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
         .withUserConfiguration(
             InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CellLogStore.class, PaperStore.class,
-            CohortLoader.class, Fakes.class
+            CohortLoader.class, ImageTools.class, Fakes.class
         ).withPropertyValues(
             "picsure.ai.conversation.idle-timeout=60m", "picsure.ai.conversation.max-turns=50",
             "picsure.ai.conversation.max-total-chars=1000000", "picsure.ai.conversation.max-conversations-per-owner=2",
@@ -97,6 +100,14 @@ class WorkbenchWiringTest {
             conversations.open(new ConversationStore.Key(CALLER.owner(), "conv-3"));
             assertTrue(papers.find(key).isEmpty());
         });
+    }
+
+    @Test
+    void theImageToolsFollowTheirSettingAndAreOffWithoutIt() {
+        ApplicationContextRunner on = runner.withPropertyValues("picsure.ai.enabled=true", "picsure.ai.workbench.enabled=true");
+        on.run(context -> assertFalse(context.getBean(WorkbenchTools.class).imagesOn()));
+        on.withPropertyValues("picsure.ai.workbench.gate.include-images=true")
+            .run(context -> assertTrue(context.getBean(WorkbenchTools.class).imagesOn()));
     }
 
     @Test
@@ -146,6 +157,21 @@ class WorkbenchWiringTest {
         @Bean
         AnalysisWorkbench workbench() {
             return Mockito.mock(AnalysisWorkbench.class);
+        }
+
+        @Bean
+        ViewSink views() {
+            return Mockito.mock(ViewSink.class);
+        }
+
+        @Bean
+        PaperLimits paperLimits() {
+            return new PaperLimits(1, 1, 1, 1, Duration.ofSeconds(1));
+        }
+
+        @Bean
+        ImageDescriber describer() {
+            return Mockito.mock(ImageDescriber.class);
         }
 
         @Bean

@@ -1968,6 +1968,7 @@ class ToolUseLoopServiceTest {
         assertEquals("hi", turns.get(0).message());
         assertEquals(corrected, turns.get(0).reply());
         assertEquals(List.of("search_concepts"), turns.get(0).toolResults().stream().map(ConversationTurn.ToolOutput::toolName).toList());
+        assertEquals("call-search_concepts", turns.get(0).toolResults().get(0).callId());
     }
 
     @Test

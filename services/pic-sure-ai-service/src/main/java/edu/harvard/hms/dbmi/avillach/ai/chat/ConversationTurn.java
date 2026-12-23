@@ -45,15 +45,21 @@ public record ConversationTurn(
      * @param content its result, after the service's own additions (such as the empty {@code list_facets} note). For {@code run_code} only
      *        {@code succeeded}, {@code errored} or {@code timed_out}, as the workbench reported, and the cell's id: the cell is kept, not
      *        what it printed
+     * @param callId the id the model gave the call, or null if the service made the call itself
      */
-    public record ToolOutput(String toolName, String argumentsJson, String content) {
+    public record ToolOutput(String toolName, String argumentsJson, String content, String callId) {
+
+        /** A call the model did not make. */
+        public ToolOutput(String toolName, String argumentsJson, String content) {
+            this(toolName, argumentsJson, content, null);
+        }
     }
 
     /** @return roughly how much memory the turn holds, in characters */
     int size() {
         int size = length(message) + length(reply) + length(paperId) + (sentQuery == null ? 0 : sentQuery.toString().length());
         for (ToolOutput output : toolResults) {
-            size += length(output.toolName()) + length(output.argumentsJson()) + length(output.content());
+            size += length(output.toolName()) + length(output.argumentsJson()) + length(output.content()) + length(output.callId());
         }
         return size;
     }
