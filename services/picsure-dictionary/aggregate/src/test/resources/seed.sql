@@ -308,7 +308,6 @@ CREATE TABLE IF NOT EXISTS public.update_info (
 CREATE TABLE IF NOT EXISTS public.remote_dictionary (
     REMOTE_DICTIONARY_ID SERIAL PRIMARY KEY,
     NAME CHARACTER VARYING(512) NOT NULL,
-    UUID UUID NOT NULL,
     LAST_UPDATED TIMESTAMP
 );
 
@@ -1100,10 +1099,10 @@ CREATE TABLE IF NOT EXISTS public.concept_node__remote_dictionary (
     CONSTRAINT fk_concept_node FOREIGN KEY (CONCEPT_NODE_ID) REFERENCES public.concept_node(CONCEPT_NODE_ID)
 );
 
-INSERT INTO public.remote_dictionary (REMOTE_DICTIONARY_ID, NAME, UUID, LAST_UPDATED) VALUES
-    (1, 'bch', '3c13f873-1ff1-42f7-8382-75ac82c49ffc', '2024-01-01'),
-    (2, 'foo', '498226bf-e18e-4f0f-81f5-dd242914df95', '1800-01-01'),
-    (3, 'bar', '498226bf-e18e-4f0f-81f5-dd242914df96', '2000-01-01');
+INSERT INTO public.remote_dictionary (REMOTE_DICTIONARY_ID, NAME, LAST_UPDATED) VALUES
+    (1, 'bch', '2024-01-01'),
+    (2, 'foo', '1800-01-01'),
+    (3, 'bar', '2000-01-01');
 
 INSERT INTO public.concept_node__remote_dictionary (CONCEPT_NODE_ID, REMOTE_DICTIONARY_ID) VALUES
     (261, 1),
