@@ -13,7 +13,7 @@ import java.util.UUID;
  * {@code passport}, {@code token}, {@code acceptedTOS}, {@code matched} and {@code auth0metadata} are not members.
  *
  * @param uuid the UUID of the user to update
- * @param email the new email
+ * @param email the new email; when present, it must not be blank
  * @param active the new active flag
  * @param generalMetadata the new JSON object of profile metadata
  * @param connection the existing connection the user should sign in through
@@ -28,8 +28,9 @@ public record UserUpdateRequest(
         description = "UUID of the user to update.", example = "8694e3d4-5cb4-410f-8431-993445e6d3f6",
         requiredMode = Schema.RequiredMode.REQUIRED
     ) @NotNull UUID uuid,
-    @Schema(description = "New email address of the user.", example = "researcher@example.org") @PlainText String email,
-    @Schema(description = "Whether the user may sign in.") Boolean active,
+    @Schema(
+        description = "New email address of the user. When present, it must not be blank.", example = "researcher@example.org"
+    ) @PlainText String email, @Schema(description = "Whether the user may sign in.") Boolean active,
     @Schema(
         description = "New profile metadata of the user. The value is one string holding a JSON object.",
         example = "{\"email\":\"researcher@example.org\"}"
