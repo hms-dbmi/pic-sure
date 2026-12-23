@@ -55,6 +55,10 @@
             <groupId>edu.harvard.dbmi.avillach</groupId>
             <artifactId>pic-sure-logging-client</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.googlecode.owasp-java-html-sanitizer</groupId>
+            <artifactId>owasp-java-html-sanitizer</artifactId>
+        </dependency>
         <!-- Shared DTO/domain types (e.g. PicSureStatus) for the config/dataset/query surfaces (later tasks). -->
         <dependency>
             <groupId>edu.harvard.hms.dbmi.avillach</groupId>

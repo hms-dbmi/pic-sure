@@ -5,6 +5,9 @@ import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
+import edu.harvard.hms.dbmi.avillach.commons.html.HtmlPolicy;
+import edu.harvard.hms.dbmi.avillach.commons.html.SanitizedHtml;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -15,9 +18,11 @@ import jakarta.validation.constraints.Size;
 )
 public record PublishBannerRequest(
     @Schema(
-        description = "The banner body as HTML, at most 5000 characters.",
+        description = "The banner body as HTML, at most 5000 characters once sanitized. Only p, br, strong, b, em, i, u, s, strike, ol, ul,"
+            + " li and a are kept, links keep an https or mailto href, a title and a _blank target, and every other tag, attribute and"
+            + " style is removed.",
         example = "<p>PIC-SURE will be unavailable on Saturday from 8 PM to 10 PM ET.</p>", requiredMode = Schema.RequiredMode.REQUIRED
-    ) @NotNull @Size(max = 5_000) String htmlContent,
+    ) @NotNull @Size(max = 5_000) @SanitizedHtml(HtmlPolicy.BANNER) String htmlContent,
     @Schema(
         description = "The banner title, at most 120 characters. Surrounding whitespace is removed and a blank title is stored as none.",
         example = "Scheduled maintenance"

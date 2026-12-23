@@ -222,6 +222,16 @@ class BannerControllerTest {
     }
 
     @Test
+    void publishStoresTheBannerHtmlSanitized() throws Exception {
+        String posted = "<p onclick=\"alert(1)\" style=\"position: fixed\">Hi <a href=\"javascript:alert(1)\">there</a></p>"
+            + "<script>alert(1)</script><img src=\"x\" onerror=\"alert(1)\">";
+
+        mockMvc.perform(adminPost(publishRequest(posted, null))).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.htmlContent").value("<p>Hi there</p>"));
+        mockMvc.perform(get("/banners/active")).andExpect(status().isOk()).andExpect(jsonPath("$[0].htmlContent").value("<p>Hi there</p>"));
+    }
+
+    @Test
     void reorderIgnoresPersistedDeparturesAppendsArrivalsAndCompactsTheCanonicalQueue() throws Exception {
         BannerOccurrence first = repository.save(banner(8, BannerStatus.PUBLISHED, NOW.minusSeconds(60), null, "First"));
         BannerOccurrence second = repository.save(banner(21, BannerStatus.PUBLISHED, NOW.plusSeconds(60), null, "Second"));

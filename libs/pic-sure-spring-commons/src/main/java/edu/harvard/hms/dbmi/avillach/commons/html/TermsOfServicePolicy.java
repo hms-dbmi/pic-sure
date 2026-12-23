@@ -1,4 +1,4 @@
-package edu.harvard.hms.dbmi.avillach.auth.utils;
+package edu.harvard.hms.dbmi.avillach.commons.html;
 
 import org.owasp.html.CssSchema;
 import org.owasp.html.HtmlPolicyBuilder;
@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  * allowlists match the frontend's {@code sanitizeHTML}, and the only inline style kept is a theme colour, so a stored document keeps what
  * the editor produces and loses scripts, event handlers, scriptable URLs and every other style.
  */
-public final class TermsOfServiceSanitizer {
+final class TermsOfServicePolicy {
 
     private static final List<String> COLOR_PROPERTIES = List.of("color", "background-color", "background");
 
@@ -37,17 +37,17 @@ public final class TermsOfServiceSanitizer {
         .onElements("a").allowAttributes("src", "alt", "title", "width", "height").onElements("img").allowAttributes("colspan", "rowspan")
         .onElements("td", "th").allowAttributes("scope").onElements("th").allowUrlProtocols("http", "https", "mailto").toFactory();
 
-    private TermsOfServiceSanitizer() {}
+    private TermsOfServicePolicy() {}
 
     /**
      * Sanitizes terms of service HTML.
      *
-     * @param html the submitted HTML, possibly null
-     * @return the HTML with every element, attribute, scheme and style outside the allowlist removed, or null when {@code html} is null.
-     *         The underlying policy pads a kept colour variable with spaces, which the frontend would then reject, so they are removed.
+     * @param html the submitted HTML, not null
+     * @return the HTML with every element, attribute, scheme and style outside the allowlist removed. The underlying policy pads a kept
+     *         colour variable with spaces, which the frontend would then reject, so they are removed.
      */
-    public static String sanitize(String html) {
-        return html == null ? null : PADDED_VARIABLE.matcher(POLICY.sanitize(html)).replaceAll("var($1)");
+    static String sanitize(String html) {
+        return PADDED_VARIABLE.matcher(POLICY.sanitize(html)).replaceAll("var($1)");
     }
 
     /**

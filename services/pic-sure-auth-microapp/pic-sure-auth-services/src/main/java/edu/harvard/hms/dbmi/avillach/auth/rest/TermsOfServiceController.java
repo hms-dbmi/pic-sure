@@ -10,6 +10,8 @@ import edu.harvard.hms.dbmi.avillach.auth.model.response.TermsOfServiceResponse;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.TOSService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.UserService;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.html.HtmlPolicy;
+import edu.harvard.hms.dbmi.avillach.commons.html.SanitizedHtml;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -78,7 +80,9 @@ public class TermsOfServiceController {
     @AuditEvent(type = "ADMIN", action = "tos.update")
     @PreAuthorize("hasAnyAuthority('ADMIN', 'SUPER_ADMIN')")
     @PostMapping(path = "/update", consumes = "text/html", produces = "application/json")
-    public ResponseEntity<TermsOfServiceResponse> updateTermsOfService(@RequestBody String html, HttpServletRequest request) {
+    public ResponseEntity<TermsOfServiceResponse> updateTermsOfService(
+        @RequestBody @SanitizedHtml(HtmlPolicy.TERMS_OF_SERVICE) String html, HttpServletRequest request
+    ) {
         SecurityContext context = SecurityContextHolder.getContext();
         CustomUserDetails customUserDetails = (CustomUserDetails) context.getAuthentication().getPrincipal();
         String userSubject = customUserDetails.getUser().getSubject();

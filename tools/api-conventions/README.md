@@ -35,6 +35,7 @@ Run `make build` again after you edit a class. The rules read compiled classes, 
 | **Request and response types** | | |
 | [`typed-handler-signatures`](#typed-handler-signatures) | Bodies and returns are concrete types | Documented |
 | [`schema-documented-models`](#schema-documented-models) | Models have `@Schema` descriptions and examples | Documented, shared models |
+| [`html-members-are-sanitized`](#html-members-are-sanitized) | A request member that takes HTML has `@SanitizedHtml` | Documented, shared models |
 | [`no-entity-parameters`](#no-entity-parameters) | No handler binds an `@Entity` | Every module |
 | **Request mappings** | | |
 | [`no-trailing-slash`](#no-trailing-slash) | Mapping paths do not end in `/` | Documented |
@@ -172,7 +173,24 @@ Every model a handler binds or returns has a `@Schema` description on the type a
 - Skipped: `@JsonIgnore` and `@Schema(hidden = true)` fields.
 - Take example values from the [`@Schema` convention](../../libs/pic-sure-openapi/README.md#the-schema-convention).
 
-Rule code: [`SchemaRules.documentedModels`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SchemaRules.java#L64)
+Rule code: [`SchemaRules.documentedModels`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SchemaRules.java#L80)
+
+### `html-members-are-sanitized`
+
+A request field or body that takes HTML has `@SanitizedHtml`, which cleans the value as the request is read. Without it the HTML is stored as posted, and a script in it can run for everyone who opens a page that shows it.
+
+```diff
+ public record PublishBannerRequest(
+-    @Schema(description = "The banner body as HTML.") String htmlContent
++    @Schema(description = "The banner body as HTML.") @SanitizedHtml(HtmlPolicy.BANNER) String htmlContent
+ ) {}
+```
+
+- A String field counts as HTML when its name contains `html` or its `@Schema` description says HTML. The rule misses an HTML field that does neither, so describe it as HTML.
+- A `@RequestBody String` counts when the handler consumes `text/html` or the parameter's description says HTML. Annotate the parameter, and add `@Import(SanitizedHtmlRequestBodyAdvice.class)` to a class in the module.
+- Pick the policy that matches what the frontend renders. If none fits, add one to [`HtmlPolicy`](../../libs/pic-sure-spring-commons/src/main/java/edu/harvard/hms/dbmi/avillach/commons/html/HtmlPolicy.java).
+
+Rule code: [`SchemaRules.htmlMembersAreSanitized`](src/main/java/edu/harvard/hms/dbmi/avillach/conventions/SchemaRules.java#L243)
 
 ### `no-entity-parameters`
 
