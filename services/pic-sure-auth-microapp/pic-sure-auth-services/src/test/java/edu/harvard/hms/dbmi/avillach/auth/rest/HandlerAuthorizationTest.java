@@ -40,11 +40,12 @@ import jakarta.annotation.security.RolesAllowed;
 /**
  * Pins the authorities every guarded PSAMA handler requires. Each handler is called through its method-security proxy with a single
  * authority in the security context: every listed authority must get past method security, and every other one must be denied, so
- * {@code SUPER_ADMIN} never stands in for {@code ADMIN}. The table is the record of what each endpoint requires. A guarded handler missing
- * from it, or a listed handler that lost its guard, fails the build. Every other PSAMA handler is in a second table with the
- * {@link PublicEndpoint} level it declares, so each handler's access is recorded in exactly one place here. The full application context
- * runs on the same in-memory H2 settings as {@code OpenApiDocumentTest}, so the two share one cached context. Both switch on the cache
- * inspection controller, which exists only when {@code app.cache.inspect.enabled} is true, so its handlers are in the table.
+ * {@code SUPER_ADMIN} never stands in for {@code ADMIN}, no admin reaches the leaked-token endpoints, and {@code LEAKED_TOKEN_REVOKER}
+ * opens nothing else. The table is the record of what each endpoint requires. A guarded handler missing from it, or a listed handler that
+ * lost its guard, fails the build. Every other PSAMA handler is in a second table with the {@link PublicEndpoint} level it declares, so
+ * each handler's access is recorded in exactly one place here. The full application context runs on the same in-memory H2 settings as
+ * {@code OpenApiDocumentTest}, so the two share one cached context. Both switch on the cache inspection controller, which exists only when
+ * {@code app.cache.inspect.enabled} is true, so its handlers are in the table.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
@@ -59,7 +60,8 @@ class HandlerAuthorizationTest {
 
     private static final String ADMIN = "ADMIN";
     private static final String SUPER_ADMIN = "SUPER_ADMIN";
-    private static final List<String> CANDIDATES = List.of(ADMIN, SUPER_ADMIN, "PRIV_NOT_AN_ADMIN");
+    private static final String LEAKED_TOKEN_REVOKER = "LEAKED_TOKEN_REVOKER";
+    private static final List<String> CANDIDATES = List.of(ADMIN, SUPER_ADMIN, LEAKED_TOKEN_REVOKER, "PRIV_NOT_AN_ADMIN");
 
     private static final Map<String, Set<String>> REQUIRED = new TreeMap<>(
         Map.ofEntries(
@@ -84,6 +86,8 @@ class HandlerAuthorizationTest {
             Map.entry("ConnectionWebController#addConnection", Set.of(SUPER_ADMIN)),
             Map.entry("ConnectionWebController#updateConnection", Set.of(SUPER_ADMIN)),
             Map.entry("ConnectionWebController#removeById", Set.of(SUPER_ADMIN)),
+            Map.entry("LeakedTokenController#lookup", Set.of(LEAKED_TOKEN_REVOKER)),
+            Map.entry("LeakedTokenController#revoke", Set.of(LEAKED_TOKEN_REVOKER)),
             Map.entry("PrivilegeController#getPrivilegeById", Set.of(ADMIN, SUPER_ADMIN)),
             Map.entry("PrivilegeController#getPrivilegeAll", Set.of(ADMIN, SUPER_ADMIN)),
             Map.entry("PrivilegeController#addPrivilege", Set.of(SUPER_ADMIN)),

@@ -59,8 +59,8 @@ public class TokenController {
 
     /**
      * Introspects a user's token for the registered application calling this endpoint. The real gate is "application token only":
-     * {@code JWTFilter} admits an application token here and the service rejects any other caller. No authority names that today, since an
-     * application's granted authorities are empty, so the handler is marked {@link Access#AUTHENTICATED} rather than guarded.
+     * {@code JWTFilter} admits an application token here and the service rejects any other caller. No authority names that today, since the
+     * gateway's application is granted none, so the handler is marked {@link Access#AUTHENTICATED} rather than guarded.
      *
      * @param inputMap the token to introspect and the request it wants to make
      * @param request the current request, used for audit attributes

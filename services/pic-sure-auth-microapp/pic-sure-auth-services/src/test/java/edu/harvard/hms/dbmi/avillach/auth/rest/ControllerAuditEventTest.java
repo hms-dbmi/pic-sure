@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.AuthenticationRequest;
+import edu.harvard.hms.dbmi.avillach.auth.model.request.LeakedTokenRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.OpenAccessValidationRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenIdentityRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenInspectionRequest;
@@ -175,6 +176,14 @@ class ControllerAuditEventTest {
             "api_key.platform.create"
         );
         assertAuditEvent(c, "revokeKey", new Class[] {String.class, HttpServletRequest.class}, "ADMIN", "api_key.revoke");
+    }
+
+    @Test
+    void leakedTokenController() throws Exception {
+        Class<?> c = LeakedTokenController.class;
+        Class<?>[] params = {String.class, LeakedTokenRequest.class, HttpServletRequest.class};
+        assertAuditEvent(c, "lookup", params, "OTHER", "leaked_token.lookup");
+        assertAuditEvent(c, "revoke", params, "ADMIN", "leaked_token.revoke");
     }
 
     @Test
