@@ -197,6 +197,17 @@ class WorkbenchToolsLoopTest {
         assertTrue(lastToolResult(harness.model, 4).error());
         assertTrue(lastToolResult(harness.model, 4).content().contains("limit"), lastToolResult(harness.model, 4).content());
         assertEquals("Here is what I have.", response.response());
+        assertEquals(Boolean.TRUE, response.unfinished(), "a run was refused, so there is more to carry on with");
+    }
+
+    @Test
+    void usingEveryAllowedRunWithoutWantingAnotherIsAFinishedReply() {
+        Harness harness = new Harness(2, toolCallTurn("run_code", RUN), toolCallTurn("run_code", RUN), doneTurn("All done."));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(2, harness.workbench.runs.size());
+        assertNull(response.unfinished());
     }
 
     @Test
@@ -585,6 +596,7 @@ class WorkbenchToolsLoopTest {
         assertFalse(json.contains("viewRef"), json);
         assertTrue(json.contains("\"outcome\":\"TIMED_OUT\""), json);
         assertNull(JSON.readTree(JSON.writeValueAsString(ChatResponse.textOnly("hi"))).get("cells"));
+        assertNull(JSON.readTree(JSON.writeValueAsString(ChatResponse.textOnly("hi").withUnfinished(false))).get("unfinished"));
     }
 
     @Test
@@ -656,6 +668,7 @@ class WorkbenchToolsLoopTest {
         ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
 
         assertEquals(ToolUseLoopService.UNFINISHED_ANALYSIS_TEXT, response.response());
+        assertEquals(Boolean.TRUE, response.unfinished());
         assertEquals(8, harness.model.histories.size(), "the model is not asked to wrap up");
         assertEquals(7, response.cells().size(), "what did run is still shown");
     }
@@ -679,6 +692,7 @@ class WorkbenchToolsLoopTest {
         ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
 
         assertEquals("The mean age is 54.", response.response());
+        assertNull(response.unfinished());
     }
 
     @Test

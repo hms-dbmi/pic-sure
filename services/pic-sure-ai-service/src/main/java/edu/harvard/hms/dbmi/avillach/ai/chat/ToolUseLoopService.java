@@ -494,7 +494,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             proposed.add("search");
         }
         boolean fallback = FALLBACK_TEXT.equals(response.response());
-        boolean unfinished = unfinishedAnalysis || CONTINUE_TEXT.equals(response.response());
+        boolean unfinished = !fallback && (unfinishedAnalysis || state.runRefusedAtLimit || CONTINUE_TEXT.equals(response.response()));
+        ChatResponse answer = response.withUnfinished(unfinished);
         // A fallback is no answer to replay: the model would read it as its own earlier reply.
         if (fallback) {
             resetKernelAfterFailedTurn(owner, request.conversationId(), stats);
@@ -513,7 +514,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             LogSanitizer.clean(String.join(", ", proposed)), earlier.size(), LogSanitizer.clean(caller.userId()),
             LogSanitizer.clean(stats.summary())
         );
-        return evicted.map(why -> response.withNotice(noticeFor(why))).orElse(response);
+        return evicted.map(why -> answer.withNotice(noticeFor(why))).orElse(answer);
     }
 
     /**
