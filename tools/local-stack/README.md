@@ -361,14 +361,39 @@ release needs with `HPDS_JAVA_OPTS` (for example `-Xmx24g`).
 make up DATASET=dir HPDS_DIR=... KEY_FILE=... GENOMIC=dir GENOMIC_DIR=/data/genomic/releases/<release> HPDS_JAVA_OPTS=-Xmx24g
 make qa DATASET=dir HPDS_DIR=... KEY_FILE=... GENOMIC=dir GENOMIC_DIR=/data/genomic/releases/<release> GENOMIC_EXPECT=/data/genomic-expected.json \
      [GENOMIC_PANEL_PRESENCE=<tsv> GENOMIC_PANEL_CHROMOSOMES=<tsv> GENOMIC_MIN_GROUP=50 GENOMIC_FULL_SCAN=1 GENOMIC_BUDGET=300 GENOMIC_GRAIN_BUDGET=120 GENOMIC_SCAN_BUDGET=1800]
+# a release with no expectations file, genomic checks only (measured, nothing compared):
+make qa DATASET=dir HPDS_DIR=<one dataset or the partition root> KEY_FILE=... GENOMIC=dir GENOMIC_DIR=/data/genomic/releases/<release> GENOMIC_ONLY=1 GENOMIC_GROUPS=/data/groups.txt \
+     [CONSENTS_AS_FILTER=1]
 ```
 
-`GENOMIC=dir` needs `DATASET=dir` and `GENOMIC_DIR`; `make qa` with it stops at once (make's exit 2, before any recipe is listed or run, `make -n` included) without
-`GENOMIC_EXPECT`; `GENOMIC_DIR`, `GENOMIC_EXPECT` and the panel paths must hold no blank and no quote. The folder not being writable by the user who runs
+`GENOMIC=dir` needs `DATASET=dir` and `GENOMIC_DIR`. `GENOMIC_EXPECT` is optional: `make qa` passes `--genomic-expect` only when it is set, and the panel and
+budget flags and `GENOMIC_FULL_SCAN` go through whether or not it is. `GENOMIC_GROUPS=<file>`, `GENOMIC_ONLY=1` and `CONSENTS_AS_FILTER=1` become `--genomic-groups`,
+`--genomic-only` and `--consents-as-filter` and are allowed only with `GENOMIC=dir`. `GENOMIC_DIR`, `GENOMIC_EXPECT`, `GENOMIC_GROUPS` and the panel paths must hold no blank and no quote. The folder not being writable by the user who runs
 make is only a warning (HPDS runs as root in its container); a load that cannot write its cache shows in the log. `qa.py` takes `--genomic-dir <dir>` and `--genomic-expect <json>`, optionally
 `--genomic-panel-presence <tsv>`, `--genomic-panel-chromosomes <tsv>` (default `fixtures/genomic-panel-*.tsv`), `--genomic-min-group N` (default 50),
 `--genomic-full-scan`, `--genomic-budget S` (gating queries, 300 s), `--genomic-grain-budget S` (each other query, 120 s) and `--genomic-scan-budget S` (all
-the other queries together, 1800 s); the budgets must be above 0. The same flags work on the fixtures. `--genomic-expect` without `--genomic-dir`, or a panel or full-scan flag without `--genomic-expect`, is refused.
+the other queries together, 1800 s); the budgets must be above 0. The same flags work on the fixtures. `--genomic-expect` without `--genomic-dir`, or a panel or full-scan flag without `--genomic-dir` of a release (or with the fixture's `--genomic-manifest`), is refused.
+
+**Measure-only.** `--genomic-dir <release>` without `--genomic-expect` and without `--genomic-manifest` (the fixture path, unchanged) measures the release: every
+genomic query and grain runs and the same five `genomic-<grain>.csv` files are written, with the expected columns blank. Each comparison that needs
+expectations is a SKIP row with the reason `no expectations file` (never FAIL or INCONCLUSIVE, and SKIP never changes the exit code): the loaded count against
+`patients_sum` and the duplicates against the index (the loaded and duplicate counts stay in `genomic-release.csv`), the `info_columns` diff (the number of columns
+returned is reported), the group bounds, the batch's expected patients, objects and bytes, and the chromosome-folder set. The gates that need no expectations keep
+their rules: `genomic.presence` must count patients above 0, and the log must have the patient-count line. Panels, `--genomic-min-group`, `--genomic-full-scan`
+and the budgets are allowed. The result line says `QA PASS [phenotype + genomic, genomic measured, not compared]`, and `summary.scenario` starts with the same label.
+
+`--genomic-groups <file>` (no `--genomic-expect`): the consent groups to count, one per line (`phs123456.c1`; blank lines and `#` comments are ignored).
+`genomic.groups` counts each (the `\_consents\` cross count under the presence filter) and writes `genomic-group.csv` rows with `visible_patients` and blank
+expected cells; a group that is not a value of `\_consents\` is a SKIP row. Without it the study partitions of a partitioned `--store` are the groups; with neither,
+`genomic.groups` is SKIP `no group list`. With `--genomic-expect` the groups come from the expectations (`--genomic-groups` is refused with it).
+
+`--genomic-only` (needs `--genomic-dir`; refuses `--genomic-manifest` and any `--require`): the genomic checks only. The phenotype, union, global,
+studies-consents, open, stigvar, api and dict checks are one SKIP row `layers` / `not run` (`not run: genomic only`), never a failure, and the `global.layout` and `setup`
+store rules do not apply: `--store` may be a partitioned store, one unpartitioned HPDS dataset directory (it holds `allObservationsStore.javabin` itself), or omitted.
+The consents sent with the genomic queries are the `--genomic-groups` list (else the groups of the expectations, else the study partitions of a partitioned
+store) plus the global partition (the store's, else `_global`). The label is `QA PASS [genomic only, measured, not compared]` (`genomic only` with
+`--genomic-expect`). `--consents-as-filter` (only with `--genomic-only`): send the consents as `authorizationFilters: [{"conceptPath": "\_consents\",
+"values": [...]}]` and no `userConsents`, for an HPDS whose query model has `authorizationFilters` and no `userConsents`; default off.
 
 `genomic-expected.json` (version 1, counts only; a file that does not have this shape gives one INCONCLUSIVE `genomic.expect` row naming what is wrong): `{"version": 1, "release": str, "chromosomes": ["1", ..., "22", "X"], "info_columns": [str],
 "batches": {"batchN": {"groups": [group], "patients": int, "objects": int|null, "bytes": int|null}}, "groups": {"<study>.<cN>": {"batch": str,
@@ -468,7 +493,7 @@ python3 qa.py --help
 | `dict.study_paths` | the study's dictionary concept paths are a subset of the union of its partitions' columnMeta paths. A release's `partitions/` has no `columnMeta.csv`: give `QA_COLUMNMETA_ROOT=<dir>/<partition>/columnMeta.csv` (for example a local copy of the pheno-load flow prefix), else this and the study rows of `dict.global_paths` are INCONCLUSIVE (the dataset rows of `dict.global_paths` are, when a global path is not found) |
 | `dict.global_paths` | global / harmonized dictionary paths (a dataset that is not a study), reported on their own. A study holds only its share of a harmonized dataset (for example the DCC harmonized data set) while the dictionary returns all of it for the consents of every study that has some, so the study row (case = study) is always a PASS: expected = the global paths returned for its consents, got = how many its partitions hold (`holds N of M global paths`, also `holds 0 of M`). One row per global dataset (case = the dataset id, `unknown dataset` when the concept has none) checks every path returned for any tested study against the columnMeta of all partitions of the release, the global partition included and whatever `--max-partitions` samples: FAIL listing the paths found in no partition (first 3, with the count; expected 0, got that count), INCONCLUSIVE when some path is not found and some partitions have no `columnMeta.csv` (they are named), PASS when all are found. Its detail says `from K of S studies`, names the studies that hold none of the dataset's paths (`studies holding none`), and carries the truncation note when `--dict-max-pages` cut a fetch; the console summary gets one line `harmonized coverage (<dataset>): <studies> studies, <paths> paths; <n> hold none: <studies>` |
 | `dict.unknown` | a consent with no partition returns no concepts |
-| `genomic.*` | with `--genomic-dir` (the HPDS runs the BDC genomic settings): `preflight`, `startup`, `config`, `patients`, `variant_spec`, `info`, `combined`, `consent` (see QA scenarios); with `--genomic-expect` also `load`, `columns`, `presence`, `groups`, `open` (gating), `batch`, `chromosome`, `annotation`, `fullscan`, `release` (see QA of a genomic release) |
+| `genomic.*` | with `--genomic-dir` (the HPDS runs the BDC genomic settings): `preflight`, `startup`, `config`, `patients`, `variant_spec`, `info`, `combined`, `consent` (see QA scenarios); with `--genomic-expect` (or measured only, see QA of a genomic release) also `load`, `columns`, `presence`, `groups`, `open` (gating), `batch`, `chromosome`, `annotation`, `fullscan`, `release` (see QA of a genomic release) |
 
 A consent filter in the dictionary works on the study (dataset), not on the consent group: `phs000000.c1` returns every concept of `phs000000`,
 and the harmonized datasets linked to it. Exit status of `qa.py`: 0 = every check PASS (a check with no target is SKIP), 1 = any FAIL, 2 = no FAIL but a

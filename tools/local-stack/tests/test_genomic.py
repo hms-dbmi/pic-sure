@@ -394,6 +394,13 @@ class FakeGenomic(Fake):
     scope_leak = False  # answers for every fixture patient whatever the consents
     skew = 0  # added to every genomic count
 
+    @staticmethod
+    def consents_of(q):
+        """The consents of a query: userConsents, or the values of its authorizationFilters (the query model of an older HPDS has no userConsents)."""
+        if q.get("authorizationFilters"):
+            return [v for f in q["authorizationFilters"] for v in f["values"]]
+        return [c["value"] for c in q.get("userConsents") or []]
+
     def carriers(self, key, values):
         zyg = set(values or ("0/1", "1/1"))
         pick = [v for v in self.variants if v["spec"] == key or ",".join(v["spec"].split(",")[:4]) == key]
@@ -406,8 +413,7 @@ class FakeGenomic(Fake):
         filters = q.get("genomicFilters")
         if filters is None:
             return super().answer(body)
-        consents = [c["value"] for c in q.get("userConsents") or []]
-        parts = self.partitions(consents)
+        parts = self.partitions(self.consents_of(q))
         if parts is None:
             return self.reply(*self.none_reply, "text/plain")
         granted = set().union(set(), *(MEMBERS[p] for p in parts))
@@ -622,9 +628,15 @@ class GenomicQaTest(GenomicQaBase):
 
     def test_the_final_line_reports_the_scenario(self):
         out = subprocess.run([sys.executable, os.path.join(STACK, "qa.py"), "--hpds", "http://127.0.0.1:9", "--store", self.store, "--genomic-dir", self.all,
-                              "--report-dir", os.path.join(self.tmp.name, "rr")], capture_output=True, text=True, check=False)
+                              "--genomic-manifest", self.manifest, "--report-dir", os.path.join(self.tmp.name, "rr")], capture_output=True, text=True, check=False)
         self.assertRegex(out.stdout, r"(?m)^scenario: phenotype \+ genomic \(")
         self.assertRegex(out.stdout, re.compile(r"^QA \w+ \[phenotype \+ genomic\]:", re.MULTILINE))
+
+    def test_a_genomic_directory_with_no_expectations_and_no_fixture_manifest_is_labelled_measured(self):
+        out = subprocess.run([sys.executable, os.path.join(STACK, "qa.py"), "--hpds", "http://127.0.0.1:9", "--genomic-only", "--genomic-dir", self.all,
+                              "--report-dir", os.path.join(self.tmp.name, "rr")], capture_output=True, text=True, check=False)
+        self.assertRegex(out.stdout, r"(?m)^scenario: genomic only, measured, not compared \(")
+        self.assertRegex(out.stdout, re.compile(r"^QA \w+ \[genomic only, measured, not compared\]:", re.MULTILINE))
 
     def test_there_is_no_pheno_split_option(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -836,8 +848,7 @@ class FakeRelease(FakeGenomic):
         return str(len(self.granted_for(q)))
 
     def granted_for(self, q):
-        consents = [c["value"] for c in q.get("userConsents") or []]
-        parts = self.partitions(consents) or []
+        parts = self.partitions(self.consents_of(q)) or []
         granted = set().union(set(), *(MEMBERS[p] for p in parts))
         info = {f["key"]: f["values"] for f in q["genomicFilters"] if f["key"] in ("Gene_with_variant", "Variant_severity")}
         match = [v for v in self.variants if all(v["info"].get(k) in vals for k, vals in info.items())]
@@ -950,7 +961,7 @@ class ReleaseQaTest(GenomicQaBase):
         self.assertEqual((batch["batch1"]["chromosome_folders"], batch["batch2"]["chromosome_folders"], batch["batch2"]["status"]), ("2", "1", "PASS"))
         self.assertIn("no folder for 1 chromosome", batch["batch2"]["note"])
 
-    def test_without_expect_no_csv_is_written(self):
+    def test_the_fixture_path_with_a_manifest_and_no_expect_writes_no_csv(self):
         with serve(variant(FakeGenomic)) as hpds:
             rep = self.run_qa(hpds)
         self.written(rep)
@@ -1276,12 +1287,175 @@ class ReleaseQaTest(GenomicQaBase):
         self.assertEqual(self.gate(rep, "genomic.expect"), {qa.INCONCLUSIVE})
         self.assertEqual(rep.exit_code(), 2)
 
+    # measure-only: a real release with no expectations file
+    def run_measure(self, hpds, only=False, groups=None, store="default", logs=lambda c: RELEASE_LOG, extra=(), presence=None):
+        """qa.run as `qa.py --genomic-dir <release>` with no --genomic-expect and no --genomic-manifest."""
+        argv = ["--hpds", hpds, "--report-dir", os.path.join(self.tmp.name, "report"), "--sample", "2", "--genomic-dir", self.all, "--hpds-container", "picsure-local-hpds-dir",
+                "--genomic-panel-presence", presence or self.presence, "--genomic-panel-chromosomes", self.chromosomes]
+        if only:
+            argv.append("--genomic-only")
+        else:
+            argv += ["--manifest", self.parts_manifest]
+        if store == "default" and not only:
+            argv += ["--store", self.store]
+        elif store not in (None, "default"):
+            argv += ["--store", store]
+        if groups is not None:
+            self.groups = os.path.join(self.tmp.name, "groups.txt")
+            with open(self.groups, "w") as f:
+                f.write(groups)
+            argv += ["--genomic-groups", self.groups]
+        rep, _ = qa.run(qa.parse(argv + list(extra)), lambda n: None, lambda c: [f"JAVA_OPTS={JAVA_OPTS}"], logs, lambda c: {"running": True, "exit": 0})
+        return rep
+
+    def unpartitioned_store(self):
+        d = os.path.join(self.tmp.name, "one-dataset")
+        os.makedirs(d)
+        open(os.path.join(d, "allObservationsStore.javabin"), "w").close()
+        return d
+
+    def test_measure_only_asks_everything_writes_the_five_csvs_and_compares_nothing(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_measure(hpds)
+        self.assertEqual(self.failing(rep), [])
+        self.assertEqual([r for r in rep.results if r["status"] == qa.INCONCLUSIVE], [])
+        self.written(rep)
+        out = os.listdir(os.path.join(self.tmp.name, "report"))
+        for grain in ("release", "batch", "group", "chromosome", "annotation"):
+            self.assertIn(f"genomic-{grain}.csv", out)
+        release = {r["metric"]: r for r in self.csv("release")}
+        self.assertEqual((release["genomic_patients_loaded"]["value"], release["genomic_duplicates_logged"]["value"], release["patients_with_presence_panel_variant"]["value"]),
+                         ("16", "1", "6"))
+        self.assertEqual(release["info_columns_returned"]["value"], "2")
+        for metric in ("patients_sum_expected", "cross_partition_patients_index_expected", "batches_expected", "info_columns_expected"):
+            self.assertEqual((release[metric]["value"], release[metric]["note"]), ("", qa.NO_EXPECT), metric)
+        groups = {r["group"]: r for r in self.csv("group")}  # the study partitions of the store are the groups
+        self.assertEqual({g: r["visible_patients"] for g, r in groups.items()}, {"phs000000.c1": "3", "phs000000.c2": "2", "phs999999.c1": "3"})
+        for r in groups.values():
+            self.assertEqual((r["batch"], r["index_samples"], r["index_patients"], r["left_out_samples"], r["status"]), ("", "", "", "", "PASS"))
+        batch = {r["batch"]: r for r in self.csv("batch")}
+        self.assertEqual((batch["batch1"]["patients_expected"], batch["batch1"]["objects_expected"], batch["batch1"]["bytes_expected"], batch["batch1"]["chromosome_folders"],
+                          batch["batch1"]["status"]), ("", "", "", "2", "PASS"))
+        self.assertTrue(self.csv("chromosome") and self.csv("annotation"))
+        for check, case in (("genomic.load", genomic.CASE_LOADED), ("genomic.load", genomic.CASE_DUPLICATES), ("genomic.columns", "info_columns diff"),
+                            ("genomic.groups", "group bounds"), ("genomic.batch", "expected patients, objects and bytes"), ("genomic.batch", "chromosome-folder set")):
+            rows = [r for r in rep.results if r["check"] == check and r["case"] == case]
+            self.assertEqual([(r["status"], r["detail"]) for r in rows], [(qa.SKIP, qa.NO_EXPECT)], (check, case))
+        for check in ("genomic.load", "genomic.columns", "genomic.presence", "genomic.groups"):
+            self.assertIn(qa.PASS, self.gate(rep, check), check)
+        for check in ("genomic.patients", "genomic.variant_spec", "genomic.info", "genomic.combined", "genomic.consent"):
+            self.assertEqual(self.gate(rep, check), {qa.SKIP}, check)
+        self.assertEqual(qa.result_label(qa.parse(["--hpds", "h", "--store", "s", "--genomic-dir", "d"])), "phenotype + genomic, genomic measured, not compared")
+
+    def test_measure_only_keeps_the_gates_that_need_no_expectations(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=None, logs=lambda c: "no load line")
+            self.assertEqual({(r["check"], r["status"]) for r in rep.results if r["check"] == "genomic.load"}, {("genomic.load", qa.FAIL)})
+            gene = os.path.join(self.tmp.name, "nogene.tsv")
+            with open(gene, "w") as f:
+                f.write("gene\nNOGENE\n")
+            rep = self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=None, presence=gene)
+        self.assertEqual(self.gate(rep, "genomic.presence"), {qa.FAIL})
+        self.assertEqual(rep.exit_code(), 1)
+
+    def test_a_group_list_file_gives_the_groups_comments_and_blank_lines_ignored(self):
+        text = "# the groups of the release\nphs000000.c1\n\nphs123456.c1  # not a value of the consents\n  phs999999.c1\n"
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_measure(hpds, only=True, groups=text, store=self.unpartitioned_store())
+        self.written(rep)
+        self.assertEqual(rep.exit_code(), 0)
+        groups = {r["group"]: r for r in self.csv("group")}
+        self.assertEqual(sorted(groups), ["phs000000.c1", "phs123456.c1", "phs999999.c1"])
+        self.assertEqual((groups["phs000000.c1"]["visible_patients"], groups["phs999999.c1"]["visible_patients"], groups["phs123456.c1"]["visible_patients"]), ("3", "3", ""))
+        self.assertEqual(groups["phs123456.c1"]["status"], qa.SKIP)
+        self.assertIn("not a value", groups["phs123456.c1"]["note"])
+
+    def test_genomic_only_with_an_unpartitioned_store_runs_no_other_layer(self):
+        with serve(variant(FakeRelease)) as hpds, serve(FakeOpenGenomic) as opn:
+            rep = self.run_measure(hpds, only=True, groups="phs000000.c1\nphs000000.c2\n", store=self.unpartitioned_store(), extra=["--open", opn])
+        self.assertEqual(rep.exit_code(), 0)
+        self.assertEqual(self.failing(rep), [])
+        notes = [r for r in rep.results if not r["check"].startswith("genomic.")]
+        self.assertEqual([(r["check"], r["case"], r["status"]) for r in notes], [("layers", "not run", qa.SKIP)])
+        self.assertIn("not run: genomic only", notes[0]["detail"])
+        self.assertEqual({r["status"] for r in self.rows(rep, "genomic.open")}, {qa.SKIP})
+        self.assertFalse([r for r in rep.results if r["check"].startswith(("partition.", "open", "api", "dict", "stigvar", "global."))])
+        self.assertNotIn("setup", {r["check"] for r in rep.results})
+
+    def test_genomic_only_needs_no_store_and_without_a_group_list_the_groups_are_a_skip(self):
+        for store in (None, self.unpartitioned_store()):
+            with serve(variant(FakeRelease, partitions=lambda self, c: list(self.data) if "_global" in c else FakeRelease.partitions(self, c))) as hpds:  # the global consent sees everyone
+                rep = self.run_measure(hpds, only=True, store=store)
+            self.assertEqual(rep.exit_code(), 0)
+            self.assertEqual([(r["status"], r["detail"].split(" (")[0]) for r in self.rows(rep, "genomic.groups")], [(qa.SKIP, "no group list")])
+
+    def test_genomic_only_takes_the_groups_of_a_partitioned_store_when_no_list_is_given(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_measure(hpds, only=True, store=self.store)
+        self.assertEqual({r["case"] for r in self.rows(rep, "genomic.groups") if r["status"] == qa.PASS}, {"phs000000.c1", "phs000000.c2", "phs999999.c1"})
+
+    def test_an_unreadable_group_list_is_inconclusive(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_measure(hpds, only=True, store=None, extra=["--genomic-groups", os.path.join(self.tmp.name, "missing.txt")])
+        self.assertEqual({r["status"] for r in self.rows(rep, "genomic.groups") if "missing.txt" in r["case"]}, {qa.INCONCLUSIVE})
+
+    def test_with_expectations_the_groups_still_come_from_them_in_genomic_only(self):
+        with serve(variant(FakeRelease)) as hpds:
+            rep = self.run_measure(hpds, only=True, store=None, extra=["--genomic-expect", self.expect])
+        self.assertEqual(self.failing(rep), [])
+        self.assertEqual(self.gate(rep, "genomic.groups"), {qa.PASS})
+        self.assertFalse([r for r in rep.results if r["check"] == "genomic.groups" and r["case"] == "group bounds"])
+
+    def test_consents_as_filter_sends_an_authorization_filter_and_no_user_consents(self):
+        seen = []
+        with serve(variant(FakeRelease, seen=seen)) as hpds:
+            rep = self.run_measure(hpds, only=True, groups="phs000000.c1\nphs999999.c1\n", store=None, extra=["--consents-as-filter"])
+        self.assertEqual(rep.exit_code(), 0)
+        queries = [b["query"] for _p, _h, b in seen if "query" in b and isinstance(b["query"], dict)]
+        self.assertTrue(queries)
+        for q in queries:
+            self.assertNotIn("userConsents", q)
+            self.assertEqual(q["authorizationFilters"], [{"conceptPath": "\\_consents\\", "values": ["phs000000.c1", "phs999999.c1", "_global"]}])
+        self.written(rep)
+        self.assertEqual({r["group"]: r["visible_patients"] for r in self.csv("group")}, {"phs000000.c1": "3", "phs999999.c1": "3"})
+
+    def test_without_the_flag_the_body_carries_user_consents_as_before(self):
+        seen = []
+        with serve(variant(FakeRelease, seen=seen)) as hpds:
+            self.run_measure(hpds, only=True, groups="phs000000.c1\n", store=None)
+        queries = [b["query"] for _p, _h, b in seen if "query" in b and isinstance(b["query"], dict)]
+        self.assertTrue(queries)
+        for q in queries:
+            self.assertNotIn("authorizationFilters", q)
+            self.assertEqual(q["userConsents"], [{"value": "phs000000.c1"}, {"value": "_global"}])
+
     def test_the_options_belong_together(self):
-        for argv in (["--genomic-expect", "e"], ["--genomic-dir", "d", "--genomic-full-scan"], ["--genomic-dir", "d", "--genomic-panel-presence", "p"]):
+        for argv in (["--genomic-expect", "e"], ["--genomic-full-scan"], ["--genomic-panel-presence", "p"], ["--genomic-groups", "g"],
+                     ["--genomic-dir", "d", "--genomic-manifest", "m", "--genomic-full-scan"], ["--genomic-dir", "d", "--genomic-expect", "e", "--genomic-groups", "g"],
+                     ["--genomic-dir", "d", "--genomic-manifest", "m", "--genomic-groups", "g"], ["--genomic-only"], ["--genomic-only", "--genomic-dir", "d", "--genomic-manifest", "m"],
+                     ["--genomic-only", "--genomic-dir", "d", "--require", "dict"], ["--consents-as-filter"], ["--consents-as-filter", "--genomic-dir", "d"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 qa.parse(["--hpds", "h", "--store", "s", *argv])
-        args = qa.parse(["--hpds", "h", "--store", "s", "--genomic-dir", "d", "--genomic-expect", "e", "--genomic-full-scan"])
-        self.assertTrue(args.genomic_full_scan)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):  # no --store without --genomic-only
+            qa.parse(["--hpds", "h"])
+        for argv in (["--genomic-dir", "d", "--genomic-expect", "e", "--genomic-full-scan"], ["--genomic-dir", "d", "--genomic-full-scan"],
+                     ["--genomic-dir", "d", "--genomic-panel-presence", "p", "--genomic-groups", "g"], ["--genomic-only", "--genomic-dir", "d", "--consents-as-filter"]):
+            args = qa.parse(["--hpds", "h", "--store", "s", *argv])
+        self.assertTrue(args.consents_as_filter)
+        self.assertTrue(qa.parse(["--hpds", "h", "--genomic-dir", "d", "--genomic-only"]).genomic_only)
+
+    def test_genomic_only_refuses_every_require_with_a_message_naming_it(self):
+        err = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
+            qa.parse(["--hpds", "h", "--genomic-only", "--genomic-dir", "d", "--require", "open,dict"])
+        self.assertIn("--require dict,open", err.getvalue())
+        self.assertIn("--genomic-only", err.getvalue())
+
+    def test_the_consents_as_filter_without_genomic_only_is_refused_with_a_message(self):
+        err = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
+            qa.parse(["--hpds", "h", "--store", "s", "--genomic-dir", "d", "--consents-as-filter"])
+        self.assertIn("--consents-as-filter is allowed only with --genomic-only", err.getvalue())
 
     def test_no_row_and_no_csv_names_a_patient(self):
         with serve(variant(FakeRelease)) as hpds:
@@ -1372,13 +1546,28 @@ class ReleaseWiringTest(WiringBase):
         out = self.dry("qa", "GENOMIC=dir", "GENOMIC_DIR=/nonexistent", "GENOMIC_EXPECT=/e.json", ok=False)
         self.assertIn("needs DATASET=dir", out)
 
-    def test_make_qa_refuses_dir_mode_without_the_expectations_before_anything_runs(self):
-        for args in (["-n"], []):
-            r = subprocess.run(["make", "-C", self.stack, "--no-print-directory", *args, "qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", "GENOMIC=dir", "GENOMIC_DIR=/data/g"],
-                               capture_output=True, text=True, check=False)
-            self.assertEqual(r.returncode, 2, args)
-            self.assertIn("GENOMIC_EXPECT", r.stderr)
-            self.assertNotIn("qa.py", r.stdout, args)  # refused at parse time: the recipe is not even listed
+    def test_make_qa_in_dir_mode_without_the_expectations_passes_no_genomic_expect(self):
+        out = self.dry("qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", "GENOMIC=dir", "GENOMIC_DIR=/data/g", "GENOMIC_FULL_SCAN=1", "GENOMIC_BUDGET=30")
+        self.assertIn('--genomic-dir "/data/g"', out)
+        self.assertNotIn("--genomic-expect", out)
+        for want in ("--genomic-panel-presence", "--genomic-panel-chromosomes", "--genomic-full-scan", '--genomic-budget "30"'):
+            self.assertIn(want, out)
+        for absent in ("--genomic-groups", "--genomic-only", "--consents-as-filter"):
+            self.assertNotIn(absent, out)
+
+    def test_make_qa_passes_the_group_list_genomic_only_and_the_consent_filter_when_set(self):
+        out = self.dry("qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", "GENOMIC=dir", "GENOMIC_DIR=/data/g", "GENOMIC_GROUPS=/data/groups.txt", "GENOMIC_ONLY=1",
+                       "CONSENTS_AS_FILTER=1")
+        for want in ('--genomic-groups "/data/groups.txt"', "--genomic-only", "--consents-as-filter"):
+            self.assertIn(want, out)
+        self.assertNotIn("--genomic-expect", out)
+
+    def test_the_group_list_and_the_genomic_only_flags_need_the_dir_mode(self):
+        for var in ("GENOMIC_GROUPS=/g.txt", "GENOMIC_ONLY=1", "CONSENTS_AS_FILTER=1"):
+            out = self.dry("qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", var, ok=False)
+            self.assertIn("are for GENOMIC=dir", out)
+
+    def test_make_qa_with_the_expectations_still_passes_them(self):
         out = self.dry("qa", "DATASET=dir", "HPDS_DIR=/a", "KEY_FILE=/k", "GENOMIC=dir", "GENOMIC_DIR=/data/g", "GENOMIC_EXPECT=/data/e.json", "GENOMIC_BUDGET=30",
                        "GENOMIC_GRAIN_BUDGET=20", "GENOMIC_SCAN_BUDGET=600")
         for want in ('--genomic-dir "/data/g"', '--genomic-expect "/data/e.json"', "--genomic-panel-presence", "--genomic-panel-chromosomes", '--genomic-budget "30"',
