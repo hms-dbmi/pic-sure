@@ -30,8 +30,11 @@
 # Genomic data of the authorized HPDS (DATASET=dir): GENOMIC=fixture (default: a small genomic store built from public VCFs, laid out
 # all/<group>/<chromosome>/), empty (the genomic directory with no dataset folder: HPDS cannot start, QA must FAIL) or off (phenotype only, no genomic
 # processor), dir (GENOMIC_DIR=<folder with batchN/<chromosome>/>: an existing genomic copy, served read-write: HPDS writes cache files into it; QA reads
-# GENOMIC_EXPECT=<genomic-expected.json> and the optional GENOMIC_PANEL_PRESENCE, GENOMIC_PANEL_CHROMOSOMES, GENOMIC_MIN_GROUP, GENOMIC_FULL_SCAN=1,
-# GENOMIC_BUDGET, GENOMIC_GRAIN_BUDGET, GENOMIC_SCAN_BUDGET; make clean leaves that folder alone), release and release-gap (the fixture shaped like a release, for
+# GENOMIC_EXPECT=<genomic-expected.json> when set (without it the run measures and compares nothing, which is not a gate result: the release gate always
+# sets GENOMIC_EXPECT; GENOMIC_ONLY takes its consents from the store, HPDS_DIR, so a store is always needed) and the optional GENOMIC_GROUPS=<file of consent groups>,
+# GENOMIC_ONLY=1 (the genomic checks only), CONSENTS_AS_FILTER=1 (with GENOMIC_ONLY: consents as authorizationFilters), GENOMIC_PANEL_PRESENCE,
+# GENOMIC_PANEL_CHROMOSOMES, GENOMIC_MIN_GROUP, GENOMIC_FULL_SCAN=1, GENOMIC_BUDGET, GENOMIC_GRAIN_BUDGET, GENOMIC_SCAN_BUDGET; make clean leaves that
+# folder alone), release and release-gap (the fixture shaped like a release, for
 # qa-genomic). GENOMIC_SPLIT_DIR (a directory of <partition>-allConcepts.csv) maps the fixture's samples to patients of the phenotype data;
 # GENOMIC_PREFLIGHT=off starts HPDS on a genomic directory that fails the pre-flight (it then dies at start, which qa reports). SCENARIO_DATASET
 # (combined) is the dataset of qa-scenarios (a well-formed one with patients in two consents; mini has a deliberately malformed partition).
@@ -119,6 +122,9 @@ $(error GENOMIC=$(GENOMIC): one of fixture, empty, off, dir, release, release-ga
 endif
 GENOMIC_DIR ?=
 GENOMIC_EXPECT ?=
+GENOMIC_GROUPS ?=
+GENOMIC_ONLY ?=
+CONSENTS_AS_FILTER ?=
 GENOMIC_PANEL_PRESENCE ?= $(CURDIR)/fixtures/genomic-panel-presence.tsv
 GENOMIC_PANEL_CHROMOSOMES ?= $(CURDIR)/fixtures/genomic-panel-chromosomes.tsv
 GENOMIC_FULL_SCAN ?=
@@ -134,13 +140,10 @@ endif
 ifeq ($(GENOMIC_DIR),)
 $(error GENOMIC=dir needs GENOMIC_DIR=<folder with the batchN/<chromosome>/ folders of the genomic release>)
 endif
-$(foreach v,GENOMIC_DIR GENOMIC_EXPECT GENOMIC_PANEL_PRESENCE GENOMIC_PANEL_CHROMOSOMES,$(if $(or $(findstring ",$($(v))),$(findstring ',$($(v))),$(word 2,$($(v)))),$(error $(v) must not contain a blank or a quote: "$($(v))")))
-# make qa stops here, before anything is asked, without the expectations (make -n shows the same refusal)
-ifneq ($(filter qa,$(MAKECMDGOALS)),)
-ifeq ($(GENOMIC_EXPECT),)
-$(error GENOMIC=dir needs GENOMIC_EXPECT=<genomic-expected.json> for make qa (the exact expectations of the release))
-endif
-endif
+$(foreach v,GENOMIC_DIR GENOMIC_EXPECT GENOMIC_GROUPS GENOMIC_PANEL_PRESENCE GENOMIC_PANEL_CHROMOSOMES,$(if $(or $(findstring ",$($(v))),$(findstring ',$($(v))),$(word 2,$($(v)))),$(error $(v) must not contain a blank or a quote: "$($(v))")))
+# without GENOMIC_EXPECT make qa measures the release and compares nothing (qa.py --genomic-dir alone)
+else
+$(if $(strip $(GENOMIC_GROUPS)$(GENOMIC_ONLY)$(CONSENTS_AS_FILTER)),$(error GENOMIC_GROUPS, GENOMIC_ONLY and CONSENTS_AS_FILTER are for GENOMIC=dir (GENOMIC is "$(GENOMIC)")))
 endif
 GENOMIC_ON := $(if $(filter dir,$(DATASET)),$(filter fixture empty dir release release-gap,$(GENOMIC)))
 GENOMIC_WORK := $(CURDIR)/work/genomic/$(GENOMIC)
@@ -151,6 +154,8 @@ GENOMIC_SHAPED := $(filter release release-gap,$(GENOMIC_ON))
 GENOMIC_EXPECT_FILE := $(if $(filter dir,$(GENOMIC_ON)),$(GENOMIC_EXPECT),$(if $(GENOMIC_SHAPED),$(GENOMIC_WORK)/genomic-expected.json))
 GENOMIC_PRESENCE_FILE := $(if $(GENOMIC_SHAPED),$(GENOMIC_WORK)/genomic-panel-presence.tsv,$(GENOMIC_PANEL_PRESENCE))
 GENOMIC_CHROMOSOMES_FILE := $(if $(GENOMIC_SHAPED),$(GENOMIC_WORK)/genomic-panel-chromosomes.tsv,$(GENOMIC_PANEL_CHROMOSOMES))
+# a real release (dir): the panels, budgets and full scan are passed whether or not there are expectations
+GENOMIC_RELEASE := $(or $(GENOMIC_EXPECT_FILE),$(filter dir,$(GENOMIC_ON)))
 GENOMIC_MIN := $(or $(GENOMIC_MIN_GROUP),$(if $(GENOMIC_SHAPED),1))
 # the genomic mount is read-write (HPDS writes its variant index caches into it) only when it holds genomic data
 GENOMIC_ACCESS := $(if $(GENOMIC_ON),rw,ro)
@@ -508,12 +513,16 @@ qa:
 	  $$(docker ps --format '{{.Names}}' | grep -qx picsure-local-dict-api && echo --dict http://$(API_HOST):$(DICT_API_PORT)) \
 	  $(if $(filter fixture empty release release-gap,$(GENOMIC_ON)),--genomic-dir "$(GENOMIC_ROOT)" --genomic-manifest "$(GENOMIC_WORK)/genomic.json") \
 	  $(if $(filter dir,$(GENOMIC_ON)),--genomic-dir "$(GENOMIC_ROOT)") \
-	  $(if $(GENOMIC_EXPECT_FILE),--genomic-expect "$(GENOMIC_EXPECT_FILE)" --genomic-panel-presence "$(GENOMIC_PRESENCE_FILE)" --genomic-panel-chromosomes "$(GENOMIC_CHROMOSOMES_FILE)") \
+	  $(if $(GENOMIC_EXPECT_FILE),--genomic-expect "$(GENOMIC_EXPECT_FILE)") \
+	  $(if $(GENOMIC_RELEASE),--genomic-panel-presence "$(GENOMIC_PRESENCE_FILE)" --genomic-panel-chromosomes "$(GENOMIC_CHROMOSOMES_FILE)") \
+	  $(if $(and $(filter dir,$(GENOMIC_ON)),$(GENOMIC_GROUPS)),--genomic-groups "$(GENOMIC_GROUPS)") \
+	  $(if $(and $(filter dir,$(GENOMIC_ON)),$(GENOMIC_ONLY)),--genomic-only) \
+	  $(if $(and $(filter dir,$(GENOMIC_ON)),$(CONSENTS_AS_FILTER)),--consents-as-filter) \
 	  $(if $(and $(GENOMIC_ON),$(GENOMIC_MIN)),--genomic-min-group "$(GENOMIC_MIN)") \
-	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_FULL_SCAN)),--genomic-full-scan) \
-	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_BUDGET)),--genomic-budget "$(GENOMIC_BUDGET)") \
-	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_GRAIN_BUDGET)),--genomic-grain-budget "$(GENOMIC_GRAIN_BUDGET)") \
-	  $(if $(and $(GENOMIC_EXPECT_FILE),$(GENOMIC_SCAN_BUDGET)),--genomic-scan-budget "$(GENOMIC_SCAN_BUDGET)") \
+	  $(if $(and $(GENOMIC_RELEASE),$(GENOMIC_FULL_SCAN)),--genomic-full-scan) \
+	  $(if $(and $(GENOMIC_RELEASE),$(GENOMIC_BUDGET)),--genomic-budget "$(GENOMIC_BUDGET)") \
+	  $(if $(and $(GENOMIC_RELEASE),$(GENOMIC_GRAIN_BUDGET)),--genomic-grain-budget "$(GENOMIC_GRAIN_BUDGET)") \
+	  $(if $(and $(GENOMIC_RELEASE),$(GENOMIC_SCAN_BUDGET)),--genomic-scan-budget "$(GENOMIC_SCAN_BUDGET)") \
 	  --report-dir "$(QA_REPORT)" $(QA_ARGS)
 
 # The three scenarios on a small phenotype dataset (SCENARIO_DATASET, loaded by the CSVLoader of the ref), each started and checked on its own:
