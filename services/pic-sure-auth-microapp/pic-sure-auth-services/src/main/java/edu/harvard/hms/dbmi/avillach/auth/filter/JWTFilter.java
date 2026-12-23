@@ -219,6 +219,14 @@ public class JWTFilter extends OncePerRequestFilter {
     }
 
     /**
+     * Whether the request reads the latest terms of service. A user has to be able to read the terms before accepting them. The whole path
+     * is compared, so no other route that happens to end the same way skips the terms check.
+     */
+    private static boolean isLatestTermsRead(HttpServletRequest request) {
+        return "GET".equals(request.getMethod()) && request.getRequestURI().equals(request.getContextPath() + "/tos/latest");
+    }
+
+    /**
      * Returns the claims of {@code token} if it is a PSAMA application token whose signature checks out but whose expiration has passed.
      * JJWT verifies the signature before it checks the expiration, so these claims are trustworthy enough to name the application.
      *
@@ -322,7 +330,8 @@ public class JWTFilter extends OncePerRequestFilter {
         logger.debug("Checking if user has accepted the latest terms of service.");
 
         if (
-            !request.getRequestURI().endsWith("/tos/accept") && !tosService.hasUserAcceptedLatest(authenticatedUser.getUser().getSubject())
+            !request.getRequestURI().endsWith("/tos/accept") && !isLatestTermsRead(request)
+                && !tosService.hasUserAcceptedLatest(authenticatedUser.getUser().getSubject())
         ) {
             logger.info("User with ID: {} has not accepted the latest terms of service.", authenticatedUser.getUser().getUuid());
             sendAuthFailure(request, "tos_not_accepted", "User must accept terms of service");

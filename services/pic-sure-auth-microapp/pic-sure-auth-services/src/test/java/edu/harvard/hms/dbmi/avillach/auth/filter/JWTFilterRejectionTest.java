@@ -18,6 +18,8 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -131,6 +133,34 @@ class JWTFilterRejectionTest {
     }
 
     @Test
+    void userWhoHasNotAcceptedTermsOfServiceCanReadTheLatestTerms() throws Exception {
+        stubUserWhoHasNotAcceptedTerms();
+        MockHttpServletRequest request = userRequest("GET", "/auth/tos/latest");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, filterChain);
+
+        assertEquals(200, response.getStatus());
+        verify(filterChain).doFilter(request, response);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        {"GET, /auth/tos", "POST, /auth/tos/update", "POST, /auth/tos/latest", "GET, /auth/tos/latest/x", "GET, /auth/user/tos/latest",
+            "GET, /auth/user/me", "GET, /auth/role"}
+    )
+    void userWhoHasNotAcceptedTermsOfServiceIsStoppedOnEveryOtherRoute(String method, String uri) throws Exception {
+        stubUserWhoHasNotAcceptedTerms();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(userRequest(method, uri), response, filterChain);
+
+        assertEquals(403, response.getStatus());
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        verify(filterChain, never()).doFilter(any(), any());
+    }
+
+    @Test
     void userWithoutRolesOrPrivilegesIsStopped() throws Exception {
         stubToken("user-token", "researcher-subject", "researcher-subject");
         stubCurrentSession("researcher-subject");
@@ -146,6 +176,20 @@ class JWTFilterRejectionTest {
         assertEquals(401, response.getStatus());
         assertNull(SecurityContextHolder.getContext().getAuthentication());
         verify(filterChain, never()).doFilter(any(), any());
+    }
+
+    private void stubUserWhoHasNotAcceptedTerms() {
+        stubToken("user-token", "researcher-subject", "researcher-subject");
+        stubCurrentSession("researcher-subject");
+        stubUser("researcher-subject", "QUERY");
+        when(tosService.hasUserAcceptedLatest("researcher-subject")).thenReturn(false);
+    }
+
+    private MockHttpServletRequest userRequest(String method, String uri) {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
+        request.setContextPath("/auth");
+        request.addHeader("Authorization", "Bearer user-token");
+        return request;
     }
 
     private MockHttpServletResponse callWithAppToken(String uri) throws Exception {
