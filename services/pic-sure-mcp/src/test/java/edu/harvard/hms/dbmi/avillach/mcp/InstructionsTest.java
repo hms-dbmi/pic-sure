@@ -21,7 +21,7 @@ import org.springframework.web.client.RestClient;
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {"PICSURE_GATEWAY_URL=http://gateway.test:8080", "MCP_SERVICE_TOKEN=test-mcp-token",
+    properties = {"PICSURE_GATEWAY_URL=http://gateway.test:8080", "MCP_ENABLED=true", "MCP_SERVICE_TOKEN=test-mcp-token",
         "MCP_ADAPTER_BASE_URL=https://picsure.test"}
 )
 class InstructionsTest {
