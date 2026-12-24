@@ -1,7 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.mcp.config;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -13,8 +13,9 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Binds {@code picsure.mcp.*}. Startup fails when the gateway URL, the service token, or the adapter base URL is blank, when the gateway
- * URL is not a bare origin (see {@link #requireGatewayUrl}), or when the adapter base URL is not a bare site URL (see
+ * Binds {@code picsure.mcp.*}. While the service is switched on, startup fails when the gateway URL, the service token, or the adapter base
+ * URL is blank. Switched off, any of the three may be blank, because nothing uses them. On or off, startup fails when a gateway URL that is
+ * set is not a bare origin (see {@link #requireGatewayUrl}), or an adapter base URL that is set is not a bare site URL (see
  * {@link Adapter#requireSiteUrl}). A rejected URL is named in the startup error with its user info replaced by {@value #REDACTED}.
  *
  * @param enabled whether {@code /mcp} is served, from {@code MCP_ENABLED}; {@code false} when unset, so an install that never turned it on
@@ -25,7 +26,7 @@ import java.util.Set;
  */
 @Validated
 @ConfigurationProperties("picsure.mcp")
-public record McpProperties(boolean enabled, @NotBlank String gatewayUrl, @NotBlank String serviceToken, @Valid @NotNull Adapter adapter) {
+public record McpProperties(boolean enabled, String gatewayUrl, String serviceToken, @Valid @NotNull Adapter adapter) {
 
     /** What a rejected URL's user info is replaced with in a startup error. */
     public static final String REDACTED = "<redacted>";
@@ -35,7 +36,7 @@ public record McpProperties(boolean enabled, @NotBlank String gatewayUrl, @NotBl
     private static final String BASE_URL_PROPERTY = "picsure.mcp.adapter.base-url";
 
     /**
-     * Checks the gateway URL. A blank one is left to {@code @NotBlank}.
+     * Checks the gateway URL. A blank one is left to {@link #isGatewayUrlSetWhenEnabled}.
      *
      * @throws IllegalArgumentException if a non-blank gateway URL is not a bare origin, which fails startup
      */
@@ -43,6 +44,28 @@ public record McpProperties(boolean enabled, @NotBlank String gatewayUrl, @NotBl
         if (gatewayUrl != null && !gatewayUrl.isBlank()) {
             requireGatewayUrl(gatewayUrl);
         }
+    }
+
+    /** @return false, which fails startup, when the service is on with no gateway URL */
+    @AssertTrue(message = "picsure.mcp.gateway-url is required when picsure.mcp.enabled=true")
+    public boolean isGatewayUrlSetWhenEnabled() {
+        return !enabled || isSet(gatewayUrl);
+    }
+
+    /** @return false, which fails startup, when the service is on with no service token */
+    @AssertTrue(message = "picsure.mcp.service-token is required when picsure.mcp.enabled=true")
+    public boolean isServiceTokenSetWhenEnabled() {
+        return !enabled || isSet(serviceToken);
+    }
+
+    /** @return false, which fails startup, when the service is on with no adapter base URL */
+    @AssertTrue(message = "picsure.mcp.adapter.base-url is required when picsure.mcp.enabled=true")
+    public boolean isAdapterBaseUrlSetWhenEnabled() {
+        return !enabled || adapter == null || isSet(adapter.baseUrl());
+    }
+
+    private static boolean isSet(String value) {
+        return value != null && !value.isBlank();
     }
 
     /**
@@ -159,8 +182,8 @@ public record McpProperties(boolean enabled, @NotBlank String gatewayUrl, @NotBl
      * @param rTag the R adapter release tag generated R code installs, from {@code MCP_ADAPTER_R_TAG}, default {@code v3.0.0}
      */
     public record Adapter(
-        @NotBlank String baseUrl, boolean includeConsents, boolean supportsGenomic,
-        @Pattern(regexp = "[0-9][0-9A-Za-z.]*") String pythonMinVersion, @Pattern(regexp = "[0-9A-Za-z._-]*") String rTag
+        String baseUrl, boolean includeConsents, boolean supportsGenomic, @Pattern(regexp = "[0-9][0-9A-Za-z.]*") String pythonMinVersion,
+        @Pattern(regexp = "[0-9A-Za-z._-]*") String rTag
     ) {
 
         /** The Python adapter release generated code supports when none is configured: the current {@code picsure} release. */
@@ -175,7 +198,7 @@ public record McpProperties(boolean enabled, @NotBlank String gatewayUrl, @NotBl
         /**
          * Checks the base URL, stores it with its scheme lowercased, and fills in the defaults: {@link #DEFAULT_PYTHON_MIN_VERSION} for a
          * missing or blank Python version, and {@link #DEFAULT_R_TAG} for a missing or blank R tag. A blank base URL is left to
-         * {@code @NotBlank}.
+         * {@link McpProperties#isAdapterBaseUrlSetWhenEnabled}.
          *
          * @throws IllegalArgumentException if a non-blank base URL is not a bare site URL, which fails startup
          */

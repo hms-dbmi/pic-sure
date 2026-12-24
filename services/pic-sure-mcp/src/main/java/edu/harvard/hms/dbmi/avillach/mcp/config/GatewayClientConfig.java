@@ -13,7 +13,8 @@ import org.springframework.web.client.RestClient;
  * Builds the two outbound HTTP clients this service has, both {@link RestClient}s bound to {@code picsure.mcp.gateway-url}: the gateway
  * client, and one built the same way that waits longer for an answer, for authorized cross counts. Every tool reaches PIC-SURE data through
  * one of them. A caller's headers go on each call through {@link edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders#applyTo}, and
- * {@link GatewayRequestInterceptor} adds the MCP credential and refuses any target other than the gateway.
+ * {@link GatewayRequestInterceptor} adds the MCP credential and refuses any target other than the gateway. While the service is switched
+ * off the gateway settings may be blank, so both clients refuse every call.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(McpProperties.class)
@@ -72,6 +73,11 @@ public class GatewayClientConfig {
     private static RestClient gatewayClient(
         RestClient.Builder builder, McpProperties properties, ClientHttpRequestFactorySettings settings
     ) {
+        if (!properties.enabled()) {
+            return builder.requestInterceptor((request, body, execution) -> {
+                throw new IllegalStateException("Refusing to send a request: pic-sure-mcp is switched off (picsure.mcp.enabled=false)");
+            }).build();
+        }
         return builder.baseUrl(properties.gatewayUrl()).requestFactory(ClientHttpRequestFactoryBuilder.detect().build(settings))
             .requestInterceptor(new GatewayRequestInterceptor(properties.gatewayUrl(), properties.serviceToken())).build();
     }
