@@ -5,6 +5,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Objects;
 
+import edu.harvard.hms.dbmi.avillach.commons.request.LogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpRequest;
@@ -66,8 +67,8 @@ public class GatewayRequestInterceptor implements ClientHttpRequestInterceptor {
         long start = System.nanoTime();
         ClientHttpResponse response = execution.execute(request, body);
         log.info(
-            "Gateway call {} {} returned {} in {} ms", request.getMethod(), target.getPath(), response.getStatusCode().value(),
-            Duration.ofNanos(System.nanoTime() - start).toMillis()
+            "Gateway call {} {} returned {} in {} ms", request.getMethod(), LogSanitizer.clean(target.getPath()),
+            response.getStatusCode().value(), Duration.ofNanos(System.nanoTime() - start).toMillis()
         );
         return response;
     }
