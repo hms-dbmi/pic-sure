@@ -227,6 +227,15 @@ class IdentityPropagationFilterTest {
         assertThat(Collections.list(wrapped.getHeaderNames())).doesNotContain(GatewayUserResolver.HEADER_ACCESS_TYPE);
     }
 
+    private static HttpServletRequest wrap(HttpServletRequest req) throws Exception {
+        FilterChain chain = mock(FilterChain.class);
+        HttpServletResponse resp = mock(HttpServletResponse.class);
+        new IdentityPropagationFilter().doFilter(req, resp, chain);
+        ArgumentCaptor<ServletRequest> cap = ArgumentCaptor.forClass(ServletRequest.class);
+        verify(chain).doFilter(cap.capture(), eq(resp));
+        return (HttpServletRequest) cap.getValue();
+    }
+
     // ---- FIX 3: request-id correlation must unify with the commons RequestIdFilter's MDC value ----
 
     @Test
@@ -248,7 +257,7 @@ class IdentityPropagationFilterTest {
     @Test
     void verifiedMcpCallerCarriesMcpClientTypeDownstream() throws Exception {
         HttpServletRequest req = mock(HttpServletRequest.class);
-        when(req.getAttribute(VerifiedCaller.ATTRIBUTE)).thenReturn(McpCallerFilter.CALLER);
+        when(req.getAttribute(VerifiedCaller.ATTRIBUTE)).thenReturn(VerifiedCaller.MCP);
         when(req.getHeader("x-client-type")).thenReturn("PYTHON_ADAPTER");
         when(req.getHeaders("x-client-type")).thenReturn(Collections.enumeration(List.of("PYTHON_ADAPTER")));
         when(req.getHeaderNames()).thenReturn(Collections.enumeration(List.of("x-client-type")));
@@ -314,7 +323,7 @@ class IdentityPropagationFilterTest {
     }
 
     @Test
-    void mcpRouteKeepsApiKeyAndCarriesGatewaySetClientType() throws Exception {
+    void mcpRouteDropsApiKeyAndCarriesGatewaySetClientType() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", McpCallerFilter.MCP_PATH);
         request.addHeader("X-Client-Type", "mcp");
         request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
@@ -323,7 +332,7 @@ class IdentityPropagationFilterTest {
 
         assertThat(downstream.getHeader("X-Client-Type")).isEqualTo("mcp");
         assertThat(Collections.list(downstream.getHeaders("X-Client-Type"))).containsExactly("mcp");
-        assertThat(downstream.getHeader("Authorization")).isEqualTo("Bearer picsure_u_site-api-key");
+        assertThat(downstream.getHeader("Authorization")).isNull();
     }
 
     @Test

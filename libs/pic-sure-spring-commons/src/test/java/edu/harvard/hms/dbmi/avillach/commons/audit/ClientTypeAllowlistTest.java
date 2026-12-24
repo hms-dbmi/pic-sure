@@ -25,6 +25,7 @@ class ClientTypeAllowlistTest {
     void reservedValuesCannotBeListed() {
         assertThatThrownBy(() -> new ClientTypeAllowlist(List.of("FRONTEND", "MCP"))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ClientTypeAllowlist(List.of("service"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ClientTypeAllowlist(List.of("ai-service"))).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

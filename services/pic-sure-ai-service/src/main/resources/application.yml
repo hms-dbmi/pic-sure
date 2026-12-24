@@ -1,0 +1,130 @@
+spring:
+  application:
+    name: pic-sure-ai-service
+  ai:
+    bedrock:
+      aws:
+        region: ${BEDROCK_REGION:us-east-1}
+        # access-key/secret-key left unset on purpose: the default AWS SDK credential chain is the credential path.
+        # Never set a long-term key here outside local dev.
+        # A stalled Bedrock call otherwise waits the SDK's 90s default before its own retry; normal calls take a few seconds.
+        socket-timeout: ${BEDROCK_SOCKET_TIMEOUT:30s}
+      converse:
+        chat:
+          options:
+            model: ${BEDROCK_MODEL_ID:openai.gpt-oss-120b-1:0}
+            max-tokens: ${BEDROCK_MAX_TOKENS:1024}
+            # The tool-use loop (iteration cap, MCP dispatch, error shaping) is hand-written in
+            # ai.chat/ai.model -- Spring AI must never auto-execute tool calls on its own, or that
+            # control is lost.
+            internal-tool-execution-enabled: false
+
+picsure:
+  ai:
+    # Off (the default) registers no chat endpoint, so /ai/chat answers 404 even though the service is up. For an environment that must not offer the
+    # assistant but still runs this container; the UI has its own switches (ENABLE_ASSISTED_SEARCH, ENABLE_ASSISTED_SEARCH_DISCOVER).
+    enabled: ${AI_ENABLED:false}
+    # Hard cap on tool-call round-trips per turn. Hitting it
+    # returns the best answer so far, prose only -- never an error.
+    max-tool-iterations: ${AI_MAX_TOOL_ITERATIONS:8}
+    # Most filters (subqueries count too) a query may hold and still be read or proposed by the
+    # model. The UI has no such limit; this only bounds what is resent to the model on every call.
+    max-filters: ${AI_MAX_FILTERS:100}
+    model:
+      # aws-sdk (default): ConverseSdkModelClient, real AWS Bedrock Converse over SigV4/IAM.
+      # http: ConverseHttpModelClient, the same Converse wire shape over a plain bearer token to a
+      # configurable base-url -- for a self-hosted deployment pointing at a different model vendor via
+      # its own translating proxy, or at LiteLLM's bearer-token Converse ingress.
+      provider: ${AI_MODEL_PROVIDER:aws-sdk}
+      http:
+        # Required only when provider=http -- ConverseHttpModelClient fails fast at startup if blank
+        # while selected, rather than resolving the placeholder eagerly regardless of provider.
+        base-url: ${AI_MODEL_HTTP_BASE_URL:}
+        api-token: ${AI_MODEL_HTTP_API_TOKEN:}
+        model-id: ${AI_MODEL_HTTP_MODEL_ID:}
+    mcp:
+      # gateway (default, and the only implementation): a real MCP client against pic-sure-mcp via
+      # the gateway's /mcp route. See McpToolGateway and GatewayMcpToolGateway. The property stays
+      # configurable (rather than hardcoded) so a future alternative implementation -- a different
+      # transport, a test double -- is a bean choice, not a code change.
+      mode: ${AI_MCP_MODE:gateway}
+      # Required when AI_ENABLED=true and mode=gateway (the default). Same gateway, same env var pic-sure-mcp itself
+      # binds via picsure.mcp.gateway-url -- one gateway URL, shared across both services' deploy config.
+      gateway-url: ${PICSURE_GATEWAY_URL:}
+      # Required when AI_ENABLED=true and mode=gateway (the default). Must equal the gateway's AI_SERVICE_TOKEN. Sent as X-PIC-SURE-AI-TOKEN on every
+      # /mcp call so the gateway admits the assistant's calls by ASSISTED_SEARCH and pic-sure-mcp does not demand PIC_SURE_MCP.
+      service-token: ${AI_SERVICE_TOKEN:}
+      # Comma-separated gateway tool names withheld from the model (and refused if it requests them anyway). Default: the
+      # adapter-code tool, which the connected UI has no use for -- its long definition is resent on every model call. Set
+      # AI_MCP_EXCLUDED_TOOLS to blank to offer every tool.
+      excluded-tools: ${AI_MCP_EXCLUDED_TOOLS:get_adapter_code}
+      # Without a read timeout the HTTP client waits forever, so a stuck dictionary call would hang the whole chat turn.
+      connect-timeout: ${AI_MCP_CONNECT_TIMEOUT:5s}
+      read-timeout: ${AI_MCP_READ_TIMEOUT:20s}
+      # The read timeout for the count tools, open and authorized; read-timeout covers every other call. It is longer than
+      # pic-sure-mcp's 120s wait for an authorized cross count, so a slow count usually ends with the MCP's own message; if this
+      # timeout fires first, the model is told not to run the same count again.
+      count-read-timeout: ${AI_MCP_COUNT_READ_TIMEOUT:130s}
+    conversation:
+      # memory (default, and the only implementation): conversations and turn results live in this instance's memory, so they are
+      # lost on restart and not shared between instances. Run one instance, or sticky sessions, until a shared store exists.
+      store: ${AI_CONVERSATION_STORE:memory}
+      # A conversation idle this long is dropped. Also bounds how stale a replayed lookup can be if the caller's access changes.
+      idle-timeout: ${AI_CONVERSATION_IDLE_TIMEOUT:60m}
+      # Turns kept per conversation; the oldest go first.
+      max-turns: ${AI_CONVERSATION_MAX_TURNS:50}
+      # Bound on what all conversations hold together, in characters; the least recently used go first.
+      max-total-chars: ${AI_CONVERSATION_MAX_TOTAL_CHARS:50000000}
+      # How long a turn's response stays retrievable by requestId. Keep it at least idle-timeout, or a late retry runs the turn twice.
+      result-ttl: ${AI_CONVERSATION_RESULT_TTL:60m}
+      # Most replies kept for one caller. Bounded per caller so one caller cannot push out another's replies.
+      max-results-per-owner: ${AI_CONVERSATION_MAX_RESULTS_PER_OWNER:200}
+      # Most conversations kept for one caller; starting another drops their least recently used one, and the researcher is told.
+      max-conversations-per-owner: ${AI_CONVERSATION_MAX_CONVERSATIONS_PER_OWNER:2}
+      # Most callers with stored conversations or replies. A new caller past this displaces the caller idle longest, with everything they
+      # hold, and that researcher is told their conversation was cleared. Bounds memory against callers that never repeat.
+      max-owners: ${AI_CONVERSATION_MAX_OWNERS:10000}
+  # The shared X-Application-Token gate for THIS service's own /actuator/** endpoints (see
+  # ActuatorSecurityConfig / the shared ActuatorSecurityHelper in pic-sure-spring-commons).
+  actuator:
+    require-token: ${PICSURE_ACTUATOR_REQUIRE_TOKEN:true}
+    token: ${PICSURE_APPLICATION_TOKEN:}
+    header-name: X-Application-Token
+
+logging:
+  pattern:
+    # Boot's default level pattern plus the HTTP X-Request-Id (RequestIdFilter, also on the ai.access line) and the chat turn's
+    # ids (MDC set in ToolUseLoopService.handle, blank outside a turn).
+    # Pull one turn out of a full log with: rg '<chatRequestId>' <logfile>
+    level: "%5p [%X{requestId:-}|%X{conversationId:-}|%X{chatRequestId:-}]"
+
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    context-path: /ai
+  max-http-request-header-size: ${PICSURE_MAX_REQUEST_HEADER_SIZE:64KB}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # OFF BY DEFAULT: 'none' is a sentinel that matches no endpoint, so /actuator/** is 404. (An
+        # EMPTY include is NOT off -- Spring Boot then falls back to exposing health.)
+        include: ${PICSURE_ACTUATOR_EXPOSURE:none}
+  endpoint:
+    health:
+      show-details: ${PICSURE_ACTUATOR_DETAILS:never}
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState
+  health:
+    defaults:
+      enabled: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true

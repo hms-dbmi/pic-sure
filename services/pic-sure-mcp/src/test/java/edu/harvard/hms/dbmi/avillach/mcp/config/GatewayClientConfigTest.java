@@ -14,6 +14,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -50,7 +51,7 @@ class GatewayClientConfigTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
         .withConfiguration(AutoConfigurations.of(HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
         .withUserConfiguration(GatewayClientConfig.class).withPropertyValues(
-            "picsure.mcp.gateway-url=http://gateway.test:8080", "picsure.mcp.service-token=" + MCP_TOKEN,
+            "picsure.mcp.enabled=true", "picsure.mcp.gateway-url=http://gateway.test:8080", "picsure.mcp.service-token=" + MCP_TOKEN,
             "picsure.mcp.adapter.base-url=https://picsure.test"
         );
 
@@ -87,6 +88,31 @@ class GatewayClientConfigTest {
 
             server.verify();
         });
+    }
+
+    @Test
+    void aDatasetNameWithLineBreaksIsLoggedOnOneLine() {
+        Logger clientLog = (Logger) LoggerFactory.getLogger(GatewayRequestInterceptor.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        clientLog.addAppender(appender);
+        try {
+            runner.run(context -> {
+                RestClient.Builder builder = context.getBean(GatewayClientConfig.GATEWAY_REST_CLIENT, RestClient.class).mutate();
+                MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+                server.expect(method(HttpMethod.POST)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+                new DictionaryClient(builder.build())
+                    .conceptDetail("nhanes\r\nERROR forged line", "\\demo\\age\\", new CallerHeaders(null, null, null, null));
+
+                server.verify();
+            });
+        } finally {
+            clientLog.detachAppender(appender);
+        }
+
+        assertThat(appender.list).singleElement().extracting(ILoggingEvent::getFormattedMessage).asString()
+            .startsWith("Gateway call POST /dictionary/concepts/detail/nhanes__ERROR forged line returned 200");
     }
 
     @Test
@@ -134,7 +160,7 @@ class GatewayClientConfigTest {
         runner.withPropertyValues("picsure.mcp.gateway-url=").run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).rootCause().isInstanceOf(BindValidationException.class)
-                .hasMessageContaining("gatewayUrl");
+                .hasMessageContaining("picsure.mcp.gateway-url is required");
         });
     }
 
@@ -143,7 +169,7 @@ class GatewayClientConfigTest {
         runner.withPropertyValues("picsure.mcp.service-token=").run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).rootCause().isInstanceOf(BindValidationException.class)
-                .hasMessageContaining("serviceToken");
+                .hasMessageContaining("picsure.mcp.service-token is required");
         });
     }
 
@@ -151,7 +177,8 @@ class GatewayClientConfigTest {
     void startupFailsWithBlankAdapterBaseUrl() {
         runner.withPropertyValues("picsure.mcp.adapter.base-url=").run(context -> {
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).rootCause().isInstanceOf(BindValidationException.class).hasMessageContaining("baseUrl");
+            assertThat(context.getStartupFailure()).rootCause().isInstanceOf(BindValidationException.class)
+                .hasMessageContaining("picsure.mcp.adapter.base-url is required");
         });
     }
 
@@ -252,14 +279,47 @@ class GatewayClientConfigTest {
         ).run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).rootCause().isInstanceOf(BindValidationException.class)
-                .hasMessageContaining("serviceToken");
+                .hasMessageContaining("picsure.mcp.service-token is required");
         });
     }
 
     @Test
-    void refusesARequestToAnyHostOtherThanTheGateway() {
+    void switchedOffItStartsWithoutItsSettingsAndRefusesEveryCall() {
+        runner.withPropertyValues(
+            "picsure.mcp.enabled=false", "picsure.mcp.gateway-url=", "picsure.mcp.service-token=", "picsure.mcp.adapter.base-url="
+        ).run(context -> {
+            assertThat(context).hasNotFailed();
+            RestClient client = context.getBean(GatewayClientConfig.GATEWAY_REST_CLIENT, RestClient.class);
+            assertThatThrownBy(() -> client.get().uri("http://gateway.test:8080/query").retrieve().toBodilessEntity())
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("switched off");
+        });
+    }
+
+    @Test
+    void switchedOffItStillRejectsAMalformedUrl() {
+        runner.withPropertyValues("picsure.mcp.enabled=false", "picsure.mcp.gateway-url=http://gateway:8080/picsure").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("with no path");
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "TRUE,true", "yes,true", "on,true", "1,true", "false,false", "no,false", "off,false", "0,false"})
+    void theSwitchTakesSpringsBooleanSpellings(String value, boolean enabled) {
+        runner.withPropertyValues("picsure.mcp.enabled=" + value)
+            .run(context -> assertThat(context.getBean(McpProperties.class).enabled()).isEqualTo(enabled));
+    }
+
+    @Test
+    void startupFailsWhenTheSwitchIsNotABoolean() {
+        runner.withPropertyValues("picsure.mcp.enabled=maybe").run(context -> assertThat(context).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {GatewayClientConfig.GATEWAY_REST_CLIENT, GatewayClientConfig.CROSS_COUNT_REST_CLIENT})
+    void refusesARequestToAnyHostOtherThanTheGateway(String bean) {
         runner.run(context -> {
-            RestClient.Builder builder = context.getBean(GatewayClientConfig.GATEWAY_REST_CLIENT, RestClient.class).mutate();
+            RestClient.Builder builder = context.getBean(bean, RestClient.class).mutate();
             MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
             RestClient client = builder.build();
 
@@ -274,8 +334,9 @@ class GatewayClientConfigTest {
         });
     }
 
-    @Test
-    void doesNotFollowRedirects() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {GatewayClientConfig.GATEWAY_REST_CLIENT, GatewayClientConfig.CROSS_COUNT_REST_CLIENT})
+    void doesNotFollowRedirects(String bean) throws Exception {
         AtomicInteger landed = new AtomicInteger();
         HttpServer gateway = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         int port = gateway.getAddress().getPort();
@@ -292,7 +353,7 @@ class GatewayClientConfigTest {
         gateway.start();
         try {
             runner.withPropertyValues("picsure.mcp.gateway-url=http://127.0.0.1:" + port).run(context -> {
-                RestClient client = context.getBean(GatewayClientConfig.GATEWAY_REST_CLIENT, RestClient.class);
+                RestClient client = context.getBean(bean, RestClient.class);
 
                 ResponseEntity<Void> response = client.get().uri("/start").retrieve().toBodilessEntity();
 

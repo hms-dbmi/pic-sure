@@ -1,0 +1,65 @@
+package edu.harvard.hms.dbmi.avillach.ai.chat;
+
+import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/**
+ * {@code POST /ai/chat}'s response body: {@code { response, query?, facets?, search? }}. Each of
+ * {@code query}/{@code facets}/{@code search} is present only when this turn actually changed it -- most turns are dictionary Q&A with no
+ * query involved at all, per {@code PLAN.md}'s Goal section. A part that is present replaces that part of the researcher's state whole.
+ *
+ * <p>{@code query} holds only the fields the assistant may set -- {@code select}, {@code phenotypicClause}, {@code genomicFilters}. The UI
+ * sets those three on its own query object and keeps the rest ({@code expectedResultType}, {@code authorizationFilters}, ...).
+ *
+ * @param response the model's final chat reply
+ * @param query the updated {@code select}/{@code phenotypicClause}/{@code genomicFilters}, or null if this turn didn't change it
+ * @param facets the updated facet selection, or null if this turn didn't change it
+ * @param search the updated dictionary search text, or null if this turn didn't change it
+ * @param notice something about the service the researcher should be told, such as that their earlier conversation was closed for room; or
+ *        null
+ */
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@Schema(description = "The model's reply to a chat turn, plus any query, facet or search state the turn changed.")
+public record ChatResponse(
+    @Schema(
+        description = "The model's final chat reply.", example = "Three studies include blood pressure measurements.",
+        requiredMode = Schema.RequiredMode.REQUIRED
+    ) String response,
+    @Schema(
+        description = "The updated select, phenotypicClause and genomicFilters, to set on the researcher's own query object, keeping "
+            + "its other fields. Absent when the turn did not change it."
+    ) JsonNode query,
+    @Schema(description = "The updated facet selection. Absent when the turn did not change it.") List<FacetSelection> facets,
+    @Schema(
+        description = "The updated dictionary search text; empty clears it. Absent when the turn did not change it.",
+        example = "blood pressure"
+    ) String search,
+    @Schema(
+        description = "Plain text for the researcher about the service itself, not the dictionary: for example that this conversation's "
+            + "earlier messages were dropped to make room. Absent when there is nothing to tell.",
+        example = "Your earlier messages in this conversation were cleared, so this message starts a new conversation."
+    ) String notice
+) {
+
+    public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search) {
+        this(response, query, facets, search, null);
+    }
+
+    /** @return this response carrying the notice */
+    public ChatResponse withNotice(String notice) {
+        return new ChatResponse(response, query, facets, search, notice);
+    }
+
+    /**
+     * A reply with no query/facets/search change -- the common case (prose-only dictionary Q&A).
+     *
+     * @param response the model's final chat reply
+     * @return the response with every optional field null
+     */
+    public static ChatResponse textOnly(String response) {
+        return new ChatResponse(response, null, null, null);
+    }
+}

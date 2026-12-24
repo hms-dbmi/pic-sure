@@ -6,9 +6,10 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.access.intercept.AuthorizationFilter;
+
+import edu.harvard.hms.dbmi.avillach.commons.security.GatewayHeaderSecurity;
+import edu.harvard.hms.dbmi.avillach.commons.security.GatewayPrivilegesFilter;
 
 /**
  * Security posture for the sole pic-sure-DB owner. This service performs NO JWT validation of its own -- the gateway is the sole PSAMA
@@ -50,17 +51,12 @@ public class WebSecurityConfig {
     @Bean
     @Order(10) // yields /actuator/** to ActuatorSecurityConfig's @Order(0) chain.
     SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        return http.csrf(csrf -> csrf.disable())
-            .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // Populate the SecurityContext from X-User-Privileges BEFORE authorization runs.
-            .addFilterBefore(new GatewayPrivilegesFilter(), AuthorizationFilter.class)
-            .authorizeHttpRequests(
-                auth -> auth.requestMatchers("/actuator/health", "/actuator/info", "/v3/api-docs/**", "/swagger-ui/**", "/openapi/**")
-                    .permitAll().requestMatchers("/configuration/admin/**").authenticated()
-                    .requestMatchers(HttpMethod.GET, "/configuration", "/configuration/*").permitAll().requestMatchers("/internal/**")
-                    .permitAll().requestMatchers(HttpMethod.GET, "/banners/active").permitAll().requestMatchers("/dataset/**")
-                    .authenticated().requestMatchers("/banners/**").hasAnyAuthority(ADMIN, SUPER_ADMIN, BANNER_MANAGEMENT).anyRequest()
-                    .permitAll()
-            ).build();
+        return GatewayHeaderSecurity.statelessWithGatewayPrivileges(http).authorizeHttpRequests(
+            auth -> auth.requestMatchers("/actuator/health", "/actuator/info", "/v3/api-docs/**", "/swagger-ui/**", "/openapi/**")
+                .permitAll().requestMatchers("/configuration/admin/**").authenticated()
+                .requestMatchers(HttpMethod.GET, "/configuration", "/configuration/*").permitAll().requestMatchers("/internal/**")
+                .permitAll().requestMatchers(HttpMethod.GET, "/banners/active").permitAll().requestMatchers("/dataset/**").authenticated()
+                .requestMatchers("/banners/**").hasAnyAuthority(ADMIN, SUPER_ADMIN, BANNER_MANAGEMENT).anyRequest().permitAll()
+        ).build();
     }
 }

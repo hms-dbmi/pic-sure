@@ -85,8 +85,8 @@ class OpenQueryClientTest {
 
         String body = client.querySync(
             new Query(
-                null, null, null, new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\phs1\\sex\\", Set.of("Female"), null, null, null), null,
-                ResultType.COUNT, null, null
+                null, null, null, new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\phs1\\sex\\", Set.of("Female"), null, null, null),
+                null, ResultType.COUNT, null, null
             ), caller
         );
 
@@ -109,8 +109,9 @@ class OpenQueryClientTest {
     @Test
     void refusesAuthorizationFiltersAndIdsWithoutSending() {
         List<Query> queries = List.of(
-            new Query(null, List.of(new AuthorizationFilter("\\_consents\\", Set.of("phs1.c1"))), null, null, null, ResultType.COUNT, null, null),
-            new Query(null, null, null, null, null, ResultType.COUNT, UUID.randomUUID(), null),
+            new Query(
+                null, List.of(new AuthorizationFilter("\\_consents\\", Set.of("phs1.c1"))), null, null, null, ResultType.COUNT, null, null
+            ), new Query(null, null, null, null, null, ResultType.COUNT, UUID.randomUUID(), null),
             new Query(null, null, null, null, null, ResultType.COUNT, null, UUID.randomUUID()),
             new Query(null, null, null, null, null, null, null, null)
         );

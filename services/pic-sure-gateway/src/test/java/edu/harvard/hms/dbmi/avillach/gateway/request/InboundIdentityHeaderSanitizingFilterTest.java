@@ -141,7 +141,7 @@ class InboundIdentityHeaderSanitizingFilterTest {
     void aVerifiedMcpCallerMayPresentMcpButItIsHiddenFromTheWrappedRequest() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/hpds/auth/query/sync");
         request.addHeader("X-Client-Type", "mcp");
-        VerifiedCaller.set(request, McpCallerFilter.CALLER);
+        VerifiedCaller.set(request, VerifiedCaller.MCP);
 
         HttpServletRequest downstream = sanitize(request);
 
@@ -278,33 +278,24 @@ class InboundIdentityHeaderSanitizingFilterTest {
     }
 
     @Test
-    void apiKeyReachesTheMcpRoute() throws Exception {
+    void aLoginTokenStillReachesTheMcpRoute() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", McpCallerFilter.MCP_PATH);
-        request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
+        request.addHeader("Authorization", "Bearer eyJlogin.token");
+        request.addHeader("X-PICSURE-API-Key", "kept-for-sites");
 
         HttpServletRequest downstream = sanitize(request);
 
-        assertThat(downstream.getHeader("Authorization")).isEqualTo("Bearer picsure_u_site-api-key");
-        assertThat(Collections.list(downstream.getHeaders("authorization"))).containsExactly("Bearer picsure_u_site-api-key");
-        assertThat(Collections.list(downstream.getHeaderNames())).contains("Authorization");
+        assertThat(downstream.getHeader("Authorization")).isEqualTo("Bearer eyJlogin.token");
+        assertThat(downstream.getHeader("X-PICSURE-API-Key")).isEqualTo("kept-for-sites");
     }
 
     @Test
-    void apiKeyReachesAnEncodedSpellingOfTheMcpRoute() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/%6Dcp");
-        request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
-
-        HttpServletRequest downstream = sanitize(request);
-
-        assertThat(downstream.getHeader("Authorization")).isEqualTo("Bearer picsure_u_site-api-key");
-        assertThat(Collections.list(downstream.getHeaderNames())).contains("Authorization");
-    }
-
-    @Test
-    void apiKeyIsStrippedFromEveryRouteOtherThanExactlyMcp() throws Exception {
+    void apiKeyIsStrippedFromEveryRoute() throws Exception {
         for (
-            String path : List
-                .of("/mcp/", "/mcp/tools", "/mcpx", "/%6Dcp/x", "/%256Dcp", "/%6Dcpx", "/hpds/auth/query/sync", "/auth/user/me")
+            String path : List.of(
+                "/mcp", "/%6Dcp", "/mcp/", "/mcp/tools", "/mcpx", "/%6Dcp/x", "/%256Dcp", "/%6Dcpx", "/hpds/auth/query/sync",
+                "/auth/user/me"
+            )
         ) {
             MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
             request.addHeader("Authorization", "Bearer picsure_u_site-api-key");
@@ -315,5 +306,45 @@ class InboundIdentityHeaderSanitizingFilterTest {
             assertThat(downstream.getHeaders("Authorization").hasMoreElements()).as(path).isFalse();
             assertThat(Collections.list(downstream.getHeaderNames())).as(path).doesNotContain("Authorization");
         }
+    }
+
+    @Test
+    void rejectsAClientSuppliedAiServiceClientTypeInAnyCaseOrPosition() throws Exception {
+        for (String value : List.of("ai-service", "AI-Service", "PYTHON_ADAPTER, ai-service", " ai-service ,R_ADAPTER")) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+            request.addHeader("X-Client-Type", value);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+
+            filter.doFilter(request, response, (req, resp) -> captured.set((HttpServletRequest) req));
+
+            assertThat(response.getStatus()).as(value).isEqualTo(400);
+            assertThat(response.getContentAsString()).as(value).contains("unexpected_caller_type");
+            assertThat(captured.get()).as(value).isNull();
+        }
+    }
+
+    @Test
+    void aVerifiedAiServiceCallerMayPresentAiServiceButItIsHiddenFromTheWrappedRequest() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+        request.addHeader("X-Client-Type", "ai-service");
+        VerifiedCaller.set(request, VerifiedCaller.AI_SERVICE);
+
+        HttpServletRequest downstream = sanitize(request);
+
+        assertThat(downstream).isNotNull();
+        assertThat(downstream.getHeader("X-Client-Type")).isNull();
+    }
+
+    @Test
+    void neverPassesTheAiServiceTokenDownstream() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+        request.addHeader("X-PIC-SURE-AI-TOKEN", "the-ai-secret");
+
+        HttpServletRequest downstream = sanitize(request);
+
+        assertThat(downstream.getHeader("x-pic-sure-ai-token")).isNull();
+        assertThat(downstream.getHeaders("X-PIC-SURE-AI-TOKEN").hasMoreElements()).isFalse();
+        assertThat(Collections.list(downstream.getHeaderNames())).noneMatch("X-PIC-SURE-AI-TOKEN"::equalsIgnoreCase);
     }
 }
