@@ -14,6 +14,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -87,6 +88,31 @@ class GatewayClientConfigTest {
 
             server.verify();
         });
+    }
+
+    @Test
+    void aDatasetNameWithLineBreaksIsLoggedOnOneLine() {
+        Logger clientLog = (Logger) LoggerFactory.getLogger(GatewayRequestInterceptor.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        clientLog.addAppender(appender);
+        try {
+            runner.run(context -> {
+                RestClient.Builder builder = context.getBean(GatewayClientConfig.GATEWAY_REST_CLIENT, RestClient.class).mutate();
+                MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+                server.expect(method(HttpMethod.POST)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+                new DictionaryClient(builder.build())
+                    .conceptDetail("nhanes\r\nERROR forged line", "\\demo\\age\\", new CallerHeaders(null, null, null, null));
+
+                server.verify();
+            });
+        } finally {
+            clientLog.detachAppender(appender);
+        }
+
+        assertThat(appender.list).singleElement().extracting(ILoggingEvent::getFormattedMessage).asString()
+            .startsWith("Gateway call POST /dictionary/concepts/detail/nhanes__ERROR forged line returned 200");
     }
 
     @Test

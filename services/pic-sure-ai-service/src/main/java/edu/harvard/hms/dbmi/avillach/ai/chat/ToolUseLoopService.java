@@ -578,7 +578,10 @@ class ToolUseLoopService implements ChatOrchestrator {
             }
         } catch (RuntimeException e) {
             // The model didn't make this call, so its failure isn't reported as the model's; unknown facets are then refused as usual.
-            log.warn("Facet lookup failed; checking the proposal's facets against what is already known: {}", ErrorSummary.of(e));
+            log.warn(
+                "Facet lookup failed; checking the proposal's facets against what is already known: {}",
+                LogSanitizer.clean(ErrorSummary.of(e))
+            );
         }
     }
 
