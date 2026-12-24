@@ -34,18 +34,22 @@ public class TimeseriesV3Processor implements HpdsV3Processor {
     private final QueryExecutor queryExecutor;
     private final TimeSeriesConversionService conversionService;
 
-    private final PhenotypicObservationStore phenotypicObservationStore;
+    private final PartitionedPhenotypicObservationStore phenotypicObservationStore;
+
+    private final CohortSampler cohortSampler;
 
     private final int idBatchSize;
 
     @Autowired
     public TimeseriesV3Processor(
-        QueryExecutor queryExecutor, TimeSeriesConversionService conversionService, PhenotypicObservationStore phenotypicObservationStore,
+        QueryExecutor queryExecutor, TimeSeriesConversionService conversionService,
+        PartitionedPhenotypicObservationStore phenotypicObservationStore, CohortSampler cohortSampler,
         @Value("${ID_BATCH_SIZE:0}") int idBatchSize
     ) {
         this.queryExecutor = queryExecutor;
         this.conversionService = conversionService;
         this.phenotypicObservationStore = phenotypicObservationStore;
+        this.cohortSampler = cohortSampler;
         this.idBatchSize = idBatchSize;
     }
 
@@ -59,7 +63,8 @@ public class TimeseriesV3Processor implements HpdsV3Processor {
 
     @Override
     public void runQuery(Query query, AsyncResult result) {
-        Set<Integer> idList = queryExecutor.getPatientSubsetForQuery(query);
+        Set<Integer> cohort = queryExecutor.getPatientSubsetForQuery(query);
+        Set<Integer> idList = query.sample() ? cohortSampler.sample(query, cohort) : cohort;
 
         if (idBatchSize > 0) {
             try {
@@ -77,11 +82,11 @@ public class TimeseriesV3Processor implements HpdsV3Processor {
         Set<String> exportedConceptPaths = new HashSet<>();
         Collection<String> pathList = queryExecutor.getAllConceptPaths(query);
 
-        addDataForConcepts(pathList, exportedConceptPaths, idList, result);
+        addDataForConcepts(pathList, exportedConceptPaths, idList, result, query.consentValues());
     }
 
     private void addDataForConcepts(
-        Collection<String> pathList, Set<String> exportedConceptPaths, Set<Integer> idList, AsyncResult result
+        Collection<String> pathList, Set<String> exportedConceptPaths, Set<Integer> idList, AsyncResult result, Set<String> consents
     ) {
         for (String conceptPath : pathList) {
             // skip concepts we may already have encountered
@@ -89,7 +94,7 @@ public class TimeseriesV3Processor implements HpdsV3Processor {
                 continue;
             }
             ArrayList<String[]> dataEntries = new ArrayList<>();
-            Optional<PhenoCube<?>> maybeCube = phenotypicObservationStore.getCube(conceptPath);
+            Optional<PhenoCube<?>> maybeCube = phenotypicObservationStore.getCube(conceptPath, consents);
             if (maybeCube.isEmpty()) {
                 log.warn("Attempting export of non-existant concept: {}", conceptPath);
                 continue;

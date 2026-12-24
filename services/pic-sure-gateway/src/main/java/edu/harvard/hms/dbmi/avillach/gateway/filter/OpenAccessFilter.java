@@ -29,7 +29,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * {@code "Target Service"}, {@code ipAddress}, and the key as {@code apiKey} when one was presented; it does not contain a login token or
  * request body. A key presented while open access is disabled is denied here rather than introspected, since PSAMA could only reject it as
  * a login token. A denial whose reason is the API key gets its own 401 error type ({@code api_key_missing} / {@code api_key_invalid});
- * every other denial is {@code unauthorized}. On a grant the {@link OpenAccessValidation} is stored as
+ * every other denial is {@code unauthorized}. A grant to a key records its type and id, never the key, in the audit context as
+ * {@code open_access_key_type} and {@code open_access_key_id}. On a grant the {@link OpenAccessValidation} is stored as
  * {@link #ATTR_OPEN_ACCESS_VALIDATION}, and a refreshed open-access session token is returned in {@value #SESSION_REFRESH_HEADER}. Routes
  * selected by the shared {@link PublicEndpointPolicy}, a login bearer token, or disabled open access without a key pass through untouched.
  */
@@ -136,6 +137,13 @@ public class OpenAccessFilter extends OncePerRequestFilter {
         req.setAttribute(GatewayUserResolver.HEADER_ACCESS_TYPE, GatewayUserResolver.ACCESS_TYPE_OPEN);
         audit.put("auth_result", "success");
         audit.put("auth_action", "open_access.granted");
+        // the key itself never reaches a service, so the audit event names it by type and id
+        if (validation.keyType() != null) {
+            audit.put("open_access_key_type", validation.keyType());
+        }
+        if (validation.keyId() != null) {
+            audit.put("open_access_key_id", validation.keyId());
+        }
         // before the chain: a proxied response is already committed when the chain returns, so a header set afterwards is dropped
         if (validation.refreshedToken() != null) {
             resp.setHeader(SESSION_REFRESH_HEADER, validation.refreshedToken());

@@ -2,6 +2,9 @@ package edu.harvard.dbmi.avillach.dictionary.concept;
 
 import edu.harvard.dbmi.avillach.dictionary.concept.model.CategoricalConcept;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.Concept;
+import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportMetadata;
+import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportRequest;
+import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptExportResponse;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptMatch;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ConceptShell;
 import edu.harvard.dbmi.avillach.dictionary.concept.model.ContinuousConcept;
@@ -9,28 +12,42 @@ import edu.harvard.dbmi.avillach.dictionary.dataset.Dataset;
 import edu.harvard.dbmi.avillach.dictionary.dataset.DatasetService;
 import edu.harvard.dbmi.avillach.dictionary.filter.Filter;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class ConceptService {
 
+    /**
+     * Largest number of concept paths one export metadata request may carry. Must match {@code DictionaryService.MAX_BATCH_SIZE} in HPDS
+     * processing, which this module does not depend on.
+     */
+    public static final int MAX_EXPORT_CONCEPT_PATHS = 5000;
+
     private final ConceptRepository conceptRepository;
     private final DatasetService datasetService;
     private final ConceptDecoratorService conceptDecoratorService;
+    private final Set<String> internalExportKeys;
 
     @Autowired
     public ConceptService(
-        ConceptRepository conceptRepository, DatasetService datasetService, ConceptDecoratorService conceptDecoratorService
+        ConceptRepository conceptRepository, DatasetService datasetService, ConceptDecoratorService conceptDecoratorService,
+        @Value("${metadata.internal_export_keys:drs_uri}") Set<String> internalExportKeys
     ) {
         this.conceptRepository = conceptRepository;
         this.datasetService = datasetService;
         this.conceptDecoratorService = conceptDecoratorService;
+        this.internalExportKeys =
+            internalExportKeys.stream().map(String::strip).filter(key -> !key.isEmpty()).collect(Collectors.toUnmodifiableSet());
     }
 
     @Cacheable("concepts")
@@ -105,5 +122,40 @@ public class ConceptService {
 
     public List<Concept> conceptsWithDetail(List<String> conceptPaths) {
         return this.conceptRepository.getConceptsByPathWithMetadata(conceptPaths);
+    }
+
+    /**
+     * Looks up what an export writes about each requested concept, with metadata keys as stored and without the no-show list applied. A
+     * requested metadata key that {@code metadata.internal_export_keys} does not list is never looked up. The answer names it instead, so
+     * the caller can tell a key this deployment does not export from a key no concept has a value for.
+     *
+     * @param request the concept paths and the raw metadata keys to return
+     * @return one row per concept found, with no rows when no paths were requested and a path that matches no concept left out, together
+     *         with the requested metadata keys that were not served
+     * @throws InvalidConceptExportRequestException if either list is null or holds a null, or there are more than
+     *         {@value #MAX_EXPORT_CONCEPT_PATHS} paths
+     */
+    public ConceptExportResponse exportMetadata(ConceptExportRequest request) {
+        List<String> conceptPaths = request.conceptPaths();
+        List<String> metaKeys = request.metaKeys();
+        if (conceptPaths == null || metaKeys == null) {
+            throw new InvalidConceptExportRequestException("conceptPaths and metaKeys are both required");
+        }
+        if (conceptPaths.size() > MAX_EXPORT_CONCEPT_PATHS) {
+            throw new InvalidConceptExportRequestException(
+                "At most " + MAX_EXPORT_CONCEPT_PATHS + " concept paths are allowed in one request but there were " + conceptPaths.size()
+            );
+        }
+        if (conceptPaths.stream().anyMatch(Objects::isNull)) {
+            throw new InvalidConceptExportRequestException("conceptPaths must not hold a null");
+        }
+        if (metaKeys.stream().anyMatch(Objects::isNull)) {
+            throw new InvalidConceptExportRequestException("metaKeys must not hold a null");
+        }
+        List<String> servedMetaKeys = metaKeys.stream().filter(internalExportKeys::contains).toList();
+        List<String> unservedMetaKeys = metaKeys.stream().filter(key -> !internalExportKeys.contains(key)).distinct().toList();
+        List<ConceptExportMetadata> concepts =
+            conceptPaths.isEmpty() ? List.of() : conceptRepository.getExportMetadata(conceptPaths, servedMetaKeys);
+        return new ConceptExportResponse(concepts, unservedMetaKeys);
     }
 }

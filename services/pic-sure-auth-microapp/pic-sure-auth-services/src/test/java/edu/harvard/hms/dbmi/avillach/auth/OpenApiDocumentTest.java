@@ -54,6 +54,21 @@ class OpenApiDocumentTest {
     private ObjectMapper objectMapper;
 
     @Test
+    void identityCheckDocumentsAnonymousAccessAndItsRequestAndVerdict() throws Exception {
+        JsonNode document = document();
+        JsonNode operation = document.path("paths").path("/token/identity").path("post");
+        assertThat(operation.path("description").asText()).endsWith("Public, no token needed.");
+        assertThat(operation.path("security").isArray()).isTrue();
+        assertThat(operation.path("security")).isEmpty();
+        assertThat(
+            operation.path("requestBody").path("content").path(MediaType.APPLICATION_JSON_VALUE).path("schema").path("$ref").asText()
+        ).isEqualTo("#/components/schemas/TokenIdentityRequest");
+        OpenApiDocumentAssertions.assertResponseSchema(document, "post", "/token/identity", "200", "TokenIdentityResponse");
+        OpenApiDocumentAssertions.assertSchemaHasFields(document, "TokenIdentityResponse", "verified", "sub");
+        OpenApiDocumentAssertions.assertSchemaDocumented(document, "TokenIdentityRequest", "TokenIdentityResponse");
+    }
+
+    @Test
     void documentCoversEveryVisibleHandler() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
             .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)).andReturn().getResponse().getContentAsString();
@@ -302,7 +317,7 @@ class OpenApiDocumentTest {
         OpenApiDocumentAssertions.assertSchemaHasFields(document, "TokenInspectionRequest", "token", "request");
         OpenApiDocumentAssertions.assertSchemaHasFields(
             document, "TokenInspectionResponse", "active", "uuid", "sub", "email", "roles", "privileges", "tokenRefreshed", "token",
-            "message"
+            "message", "tokenStatus"
         );
         OpenApiDocumentAssertions
             .assertSchemaDocumented(document, "TokenInspectionRequest", "TokenInspectionResponse", "RefreshedTokenResponse");
@@ -357,7 +372,8 @@ class OpenApiDocumentTest {
         JsonNode profile = document.path("components").path("schemas").path("UserProfileResponse").path("properties");
         assertThat(profile.path("acceptedTOS").path("type").asText()).as("acceptedTOS is a boolean on the profile").isEqualTo("boolean");
         JsonNode consents = document.path("components").path("schemas").path("UserConsentsResponse").path("properties").path("consents");
-        assertThat(consents.path("additionalProperties").path("type").asText()).isEqualTo("array");
+        assertThat(consents.path("type").asText()).isEqualTo("array");
+        assertThat(consents.path("items").path("type").asText()).isEqualTo("string");
     }
 
     @Test

@@ -1,7 +1,13 @@
 package edu.harvard.dbmi.avillach.visualization.logging;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +21,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Map;
 
@@ -33,6 +40,7 @@ class AuditLoggingFilterTest {
     @BeforeEach
     void setUp() {
         filter = new AuditLoggingFilter(loggingClient);
+        when(loggingClient.isEnabled()).thenReturn(true);
     }
 
     @Test
@@ -44,7 +52,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), any(), any());
+        verify(loggingClient).send(eventCaptor.capture(), any(), any(), any());
         assertEquals("PYTHON_ADAPTER", eventCaptor.getValue().getCaller());
     }
 
@@ -56,7 +64,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), any(), any());
+        verify(loggingClient).send(eventCaptor.capture(), any(), any(), any());
         assertNull(eventCaptor.getValue().getCaller());
     }
 
@@ -69,7 +77,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), any(), any());
+        verify(loggingClient).send(eventCaptor.capture(), any(), any(), any());
         assertNull(eventCaptor.getValue().getCaller());
     }
 
@@ -86,7 +94,7 @@ class AuditLoggingFilterTest {
         assertNull(MDC.get("requestId"));
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), eq("Bearer token"), eq(response.getHeader("X-Request-Id")));
+        verify(loggingClient).send(eventCaptor.capture(), eq("Bearer token"), eq(response.getHeader("X-Request-Id")), any());
 
         LoggingEvent event = eventCaptor.getValue();
         assertEquals("UNLABELED", event.getEventType());
@@ -107,7 +115,7 @@ class AuditLoggingFilterTest {
 
         assertEquals("incoming-request", response.getHeader("X-Request-Id"));
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), isNull(), eq("incoming-request"));
+        verify(loggingClient).send(eventCaptor.capture(), isNull(), eq("incoming-request"), any());
         assertEquals("visualization.bin_continuous", eventCaptor.getValue().getAction());
         assertEquals("session-1", eventCaptor.getValue().getSessionId());
     }
@@ -124,7 +132,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, chain);
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString());
+        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString(), any());
         assertEquals("bin_continuous", eventCaptor.getValue().getMetadata().get("route"));
         assertEquals(2, eventCaptor.getValue().getMetadata().get("output_point_count"));
     }
@@ -134,14 +142,14 @@ class AuditLoggingFilterTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/bin/continuous");
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = (req, resp) -> {
-            req.setAttribute(AuditLoggingContext.EVENT_TYPE_ATTR, "DATA_ACCESS");
-            req.setAttribute(AuditLoggingContext.ACTION_ATTR, "handler.label");
+            req.setAttribute(AuditAttributes.EVENT_TYPE, "DATA_ACCESS");
+            req.setAttribute(AuditAttributes.ACTION, "handler.label");
         };
 
         filter.doFilter(request, response, chain);
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient, times(1)).send(eventCaptor.capture(), isNull(), anyString());
+        verify(loggingClient, times(1)).send(eventCaptor.capture(), isNull(), anyString(), any());
         assertEquals("DATA_ACCESS", eventCaptor.getValue().getEventType());
         assertEquals("handler.label", eventCaptor.getValue().getAction());
     }
@@ -151,30 +159,87 @@ class AuditLoggingFilterTest {
         filter.doFilter(new MockHttpServletRequest("POST", "/query/format"), new MockHttpServletResponse(), new MockFilterChain());
         filter.doFilter(new MockHttpServletRequest("GET", "/actuator/health"), new MockHttpServletResponse(), new MockFilterChain());
 
-        verifyNoInteractions(loggingClient);
+        verify(loggingClient, never()).send(any(), any(), any(), any());
+        verify(loggingClient, never()).send(any());
     }
 
     @Test
     void doFilter_statusFailureAddsErrorMetadata() throws ServletException, IOException {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/open/distributions");
         MockHttpServletResponse response = new MockHttpServletResponse();
-        FilterChain chain = (req, resp) -> ((MockHttpServletResponse) resp).setStatus(400);
+        FilterChain chain = (req, resp) -> ((HttpServletResponse) resp).setStatus(400);
 
         filter.doFilter(request, response, chain);
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString());
+        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString(), any());
         Map<String, Object> error = eventCaptor.getValue().getError();
         assertEquals(400, error.get("status"));
         assertEquals("client_error", error.get("error_type"));
     }
 
     @Test
+    void doFilter_thrownChainReportsExceptionClassAndMessage() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/bin/continuous");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = (req, resp) -> {
+            throw new IllegalStateException("binning failed");
+        };
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> filter.doFilter(request, response, chain));
+
+        assertEquals("binning failed", thrown.getMessage());
+        assertNull(MDC.get("requestId"));
+        ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(loggingClient).send(eventCaptor.capture(), isNull(), anyString(), any());
+        Map<String, Object> error = eventCaptor.getValue().getError();
+        assertEquals(500, error.get("status"));
+        assertEquals("server_error", error.get("error_type"));
+        assertEquals("IllegalStateException", error.get("exception"));
+        assertEquals("binning failed", error.get("message"));
+    }
+
+    @Test
     void doFilter_loggingClientThrowsDoesNotPropagate() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/auth/distributions");
         MockHttpServletResponse response = new MockHttpServletResponse();
-        doThrow(new RuntimeException("logging down")).when(loggingClient).send(any(), any(), any());
+        doThrow(new RuntimeException("logging down")).when(loggingClient).send(any(), any(), any(), any());
 
         assertDoesNotThrow(() -> filter.doFilter(request, response, new MockFilterChain()));
     }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"authorized", "open", "unknown", "AUTHORIZED"})
+    void onlyAuthorizedAccessVerifiesTheToken(String accessType) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/auth/distributions");
+        request.addHeader("Authorization", "Bearer user-token");
+        request.addHeader("X-Request-Id", "request-identity");
+        request.addHeader("X-User-Id", "OPEN_ACCESS:host");
+        request.addHeader("X-Audit-Identity", "verified");
+        if (accessType != null) request.addHeader("X-Picsure-Access-Type", accessType);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(403);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        verify(loggingClient).send(
+            any(LoggingEvent.class), eq("Bearer user-token"), eq("request-identity"),
+            eq("authorized".equals(accessType) ? AuditIdentity.VERIFIED : AuditIdentity.UNVERIFIED)
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"picsure_u_user-key", "picsure_p_platform-key", "picsure_s_session-token"})
+    void picsureKeysAreWithheldEvenFromAnAuthorizedRequest(String key) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/auth/distributions");
+        request.addHeader("Authorization", "Bearer " + key);
+        request.addHeader("X-Request-Id", "request-identity");
+        request.addHeader("X-Picsure-Access-Type", "authorized");
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(loggingClient).send(any(LoggingEvent.class), isNull(), eq("request-identity"), eq(AuditIdentity.WITHHELD));
+    }
+
 }

@@ -95,7 +95,9 @@ class OpenAccessFilterTest {
         f.doFilter(req, mock(HttpServletResponse.class), mock(FilterChain.class));
 
         assertThat(req.getAttribute(GatewayUserResolver.HEADER_USER_ID).toString()).startsWith("OPEN_ACCESS:");
-        assertThat(ctx.getMetadata()).containsEntry("auth_action", "open_access.granted");
+        assertThat(ctx.getMetadata()).containsEntry("auth_action", "open_access.granted").doesNotContainKeys(
+            "open_access_key_type", "open_access_key_id"
+        );
 
         ArgumentCaptor<Map<String, Object>> cap = ArgumentCaptor.forClass(Map.class);
         verify(client).validateOpenAccess(cap.capture());
@@ -289,7 +291,9 @@ class OpenAccessFilterTest {
         assertThat(req.getAttribute(OpenAccessFilter.ATTR_OPEN_ACCESS_VALIDATION)).isSameAs(validation);
         verify(chain).doFilter(eq(req), any());
         assertThat(ctx.getMetadata()).containsEntry("auth_result", "success").containsEntry("auth_action", "open_access.granted")
+            .containsEntry("open_access_key_type", validation.keyType()).containsEntry("open_access_key_id", validation.keyId())
             .doesNotContainKey("auth_failure_reason");
+        assertThat(ctx.getMetadata().values()).doesNotContain("picsure_u_testKeyValue123");
     }
 
     @Test

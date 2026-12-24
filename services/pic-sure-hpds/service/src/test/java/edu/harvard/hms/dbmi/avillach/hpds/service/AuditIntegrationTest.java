@@ -5,9 +5,12 @@ import static org.mockito.Mockito.*;
 
 import java.util.Map;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -15,9 +18,9 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
 
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditInterceptor;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditInterceptor;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditLoggingFilter;
 
 class AuditIntegrationTest {
@@ -72,7 +75,7 @@ class AuditIntegrationTest {
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
         ArgumentCaptor<String> bearerCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> requestIdCaptor = ArgumentCaptor.forClass(String.class);
-        verify(loggingClient).send(eventCaptor.capture(), bearerCaptor.capture(), requestIdCaptor.capture());
+        verify(loggingClient).send(eventCaptor.capture(), bearerCaptor.capture(), requestIdCaptor.capture(), eq(AuditIdentity.WITHHELD));
 
         LoggingEvent event = eventCaptor.getValue();
         assertEquals("QUERY", event.getEventType());
@@ -96,12 +99,14 @@ class AuditIntegrationTest {
         assertEquals("q-abc", metadata.get("query_id"));
         assertEquals("COUNT", metadata.get("result_type"));
 
-        // Verify bearer token and request ID passthrough
-        assertEquals("Bearer abc123", bearerCaptor.getValue());
+        assertNull(bearerCaptor.getValue());
         assertEquals("req-42", requestIdCaptor.getValue());
 
         // Verify the filter chain was invoked
-        verify(chain).doFilter(request, response);
+        ArgumentCaptor<ServletResponse> chainResponse = ArgumentCaptor.forClass(ServletResponse.class);
+        verify(chain).doFilter(eq(request), chainResponse.capture());
+        HttpServletResponseWrapper wrapper = assertInstanceOf(HttpServletResponseWrapper.class, chainResponse.getValue());
+        assertSame(response, wrapper.getResponse());
     }
 
     @Test
@@ -155,7 +160,6 @@ class AuditIntegrationTest {
         assertEquals(500, error.get("status"));
         assertEquals("server_error", error.get("error_type"));
 
-        // Verify no v3 api_version for non-v3 path
-        assertNull(event.getMetadata().get("api_version"));
+        assertNull(event.getMetadata(), "a non-v3 path with no controller metadata sends no metadata");
     }
 }

@@ -1,7 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.hpds.service;
 
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditInterceptor;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditInterceptor;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditLoggingFilter;
 import edu.harvard.dbmi.avillach.logging.LoggingClientFactory;
 import org.springframework.beans.factory.annotation.Value;

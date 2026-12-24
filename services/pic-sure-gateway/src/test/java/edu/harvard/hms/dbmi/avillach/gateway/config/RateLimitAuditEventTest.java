@@ -87,16 +87,16 @@ class RateLimitAuditEventTest {
         return request;
     }
 
-    /** What the audit filter handed the {@link LoggingClient}: the event and both headers it forwards to the logging service. */
+    /** What the audit filter handed the {@link LoggingClient}: the event and correlation headers passed to the logging client. */
     private record Sent(LoggingEvent event, String authorization, String requestId) {
     }
 
-    /** The one send. A request id is always present (RequestIdFilter), so the three-argument overload is the one called. */
+    /** The one send. A request id is always present (RequestIdFilter), so the explicit-verdict overload is the one called. */
     private Sent sent() {
         ArgumentCaptor<LoggingEvent> event = ArgumentCaptor.forClass(LoggingEvent.class);
         ArgumentCaptor<String> authorization = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> requestId = ArgumentCaptor.forClass(String.class);
-        verify(logging).send(event.capture(), authorization.capture(), requestId.capture());
+        verify(logging).send(event.capture(), authorization.capture(), requestId.capture(), any());
         return new Sent(event.getValue(), authorization.getValue(), requestId.getValue());
     }
 
@@ -195,7 +195,7 @@ class RateLimitAuditEventTest {
     }
 
     @Test
-    void anIpBucketedBreachOfAVerifiedPlatformKeyCarriesNoKeyFields(CapturedOutput output) throws Exception {
+    void anIpBucketedBreachOfAVerifiedPlatformKeyCarriesNoRateLimitKeyFields(CapturedOutput output) throws Exception {
         String platformKey = "picsure_p_ZyXw9876543210plaintextSecret";
         grant(OpenAccessValidation.KEY_TYPE_PLATFORM, KEY_ID.toString(), "picsure_p_ZyXw");
 
@@ -205,7 +205,8 @@ class RateLimitAuditEventTest {
         assertThat(event.getMetadata()).containsEntry("rate_limit_subject_type", "client_ip").containsEntry("rate_limit_subject", CLIENT)
             .containsEntry("rate_limit_window", "burst").doesNotContainKey("rate_limit_key_display_prefix")
             .doesNotContainKey("rate_limit_ip_resolution_failed");
-        assertThat(event.getMetadata().values()).doesNotContain(KEY_ID.toString());
+        // the grant still names the key the request used, outside the rate-limit fields
+        assertThat(event.getMetadata()).containsEntry("open_access_key_id", KEY_ID.toString());
         assertNeverContains(output, platformKey);
     }
 

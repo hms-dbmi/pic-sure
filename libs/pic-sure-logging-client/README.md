@@ -89,9 +89,9 @@ client.send(LoggingEvent.builder("QUERY")
     .build());
 ```
 
-### With JWT passthrough and request correlation
+### With an identity verdict and request correlation
 
-The logging service can extract user claims from a JWT. Pass the Authorization header through so it can attribute events to users:
+Pass the request authentication verdict with its token. Use `VERIFIED` only after authenticating the caller, `SIGNED` when PSAMA confirmed the token's signature but did not admit the request, `REJECTED` when the signature failed, `UNVERIFIED` when nobody checked the token, and `WITHHELD` for a credential that must not reach the logging service. Every verdict but `WITHHELD` attaches `X-Audit-Identity` only when a token is present; `WITHHELD` sends `X-Audit-Identity: withheld` and never the token, so use it only when the request carried one. The three-argument overload defaults to `UNVERIFIED`, and the one-argument overload sends no identity header. The logging service must support these verdicts in the same release as the senders:
 
 ```java
 client.send(
@@ -105,8 +105,9 @@ client.send(
             .duration(elapsed)
             .build())
         .build(),
-    httpRequest.getHeader("Authorization"),   // JWT passthrough
-    httpRequest.getHeader("X-Request-Id")     // request correlation
+    httpRequest.getHeader("Authorization"),
+    httpRequest.getHeader("X-Request-Id"),
+    AuditIdentity.UNVERIFIED
 );
 ```
 

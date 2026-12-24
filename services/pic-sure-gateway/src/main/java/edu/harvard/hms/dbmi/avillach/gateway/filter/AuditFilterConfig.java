@@ -2,7 +2,7 @@ package edu.harvard.hms.dbmi.avillach.gateway.filter;
 
 import java.net.InetAddress;
 import java.util.List;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -10,6 +10,9 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
+import edu.harvard.dbmi.avillach.logging.LoggingClient;
+import edu.harvard.dbmi.avillach.logging.LoggingClientFactory;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditContext;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditLoggingFilter;
 import edu.harvard.hms.dbmi.avillach.commons.audit.AuditRoute;
@@ -18,10 +21,8 @@ import edu.harvard.hms.dbmi.avillach.commons.audit.ClientTypeAllowlist;
 import edu.harvard.hms.dbmi.avillach.commons.net.ClientIp;
 import edu.harvard.hms.dbmi.avillach.commons.net.ClientIpResolver;
 import edu.harvard.hms.dbmi.avillach.commons.net.UnresolvablePeerException;
-import edu.harvard.hms.dbmi.avillach.gateway.auth.ApiKeyBearer;
 import edu.harvard.hms.dbmi.avillach.gateway.ratelimit.RateLimitProperties;
-import edu.harvard.dbmi.avillach.logging.LoggingClient;
-import edu.harvard.dbmi.avillach.logging.LoggingClientFactory;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * Wires the audit-emission filter: {@link LoggingClient} (env-driven, no-op when unconfigured), the verified route table, and the
@@ -70,8 +71,7 @@ public class AuditFilterConfig {
                 new AuditRoute(Pattern.compile(PFX + "/query/[^/]+/result/?$"), null, "DATA_ACCESS", "query.result"),
                 new AuditRoute(Pattern.compile(PFX + "/query/[^/]+/signed-url/?$"), null, "DATA_ACCESS", "query.signed_url"),
                 new AuditRoute(Pattern.compile(PFX + "/query/[^/]+/metadata/?$"), null, "QUERY", "query.metadata"),
-                new AuditRoute(Pattern.compile(PFX + "/search/[^/]+/?$"), "POST", "SEARCH", "search.execute"),
-                new AuditRoute(Pattern.compile(PFX + "/search/[^/]+/values/"), null, "SEARCH", "search.values", true),
+                new AuditRoute(Pattern.compile(PFX + "/search/values/?$"), null, "SEARCH", "search.values"),
                 new AuditRoute(Pattern.compile("^" + Pattern.quote(McpCallerFilter.MCP_PATH) + "$"), "POST", "OTHER", "mcp.request")
             )
         );
@@ -85,10 +85,13 @@ public class AuditFilterConfig {
         // The base filter skips paths ending in /system/status or /openapi.json and paths containing /info/,
         // /bin/continuous, or /logging. Gateway-local actuator and API-documentation paths are also skipped.
         List<String> skipContains = List.of("/info/", "/bin/continuous", "/logging", "/actuator", "/openapi", "/swagger-ui");
-        Predicate<String> forwardAuthorization = authorization -> ApiKeyBearer.extract(authorization) == null;
+        Function<HttpServletRequest, AuditIdentity> auditIdentity =
+            request -> request.getAttribute(PsamaIntrospectionFilter.ATTR_AUDIT_IDENTITY) instanceof AuditIdentity identity
+                ? identity
+                : AuditIdentity.UNVERIFIED;
         AuditLoggingFilter filter = rateLimit.trustedProxies().isEmpty()
-            ? new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, forwardAuthorization)
-            : new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, forwardAuthorization, request -> {
+            ? new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity)
+            : new AuditLoggingFilter(client, routes, audit, skipContains, clientTypes, destIp, destPort, auditIdentity, request -> {
                 ClientIp ip;
                 try {
                     ip = clientIps.resolve(request);

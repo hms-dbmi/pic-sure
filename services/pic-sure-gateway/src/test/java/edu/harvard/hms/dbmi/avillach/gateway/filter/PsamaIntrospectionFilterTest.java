@@ -53,7 +53,7 @@ class PsamaIntrospectionFilterTest {
     void activeTokenStoresClaimsAndForwards() throws Exception {
         PsamaClient client = mock(PsamaClient.class);
         when(client.introspect(eq("user-token"), any()))
-            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "alice@example.com", "ADMIN", List.of("QUERY"), false, null, null));
+            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "alice@example.com", "ADMIN", List.of("QUERY"), false, null, null, null));
         BufferedRequestWrapper request = wrap("Bearer user-token", new byte[0], "/hpds/auth/query/sync");
         FilterChain chain = mock(FilterChain.class);
 
@@ -68,7 +68,7 @@ class PsamaIntrospectionFilterTest {
     void introspectionPayloadContainsOnlyDecodedNormalizedTargetService() throws Exception {
         PsamaClient client = mock(PsamaClient.class);
         when(client.introspect(eq("user-token"), any()))
-            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of(), false, null, null));
+            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of(), false, null, null, null));
         byte[] body = "{\"resourceCredentials\":{\"BEARER_TOKEN\":\"secret\"},\"query\":{\"a\":1}}".getBytes();
 
         filter(client, new AuditContext()).doFilter(
@@ -86,7 +86,7 @@ class PsamaIntrospectionFilterTest {
     void aVerifiedAiServiceCallIsIntrospectedWithTheMcpPathAndItsCaller() throws Exception {
         PsamaClient client = mock(PsamaClient.class);
         when(client.introspect(eq("user-token"), any()))
-            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of("ASSISTED_SEARCH"), false, null, null));
+            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of("ASSISTED_SEARCH"), false, null, null, null));
         BufferedRequestWrapper request = wrap("Bearer user-token", new byte[0], "/mcp");
         VerifiedCaller.set(request, "ai-service");
 
@@ -102,7 +102,7 @@ class PsamaIntrospectionFilterTest {
     void anMcpCallThatIsNotAVerifiedAiCallIsIntrospectedAgainstTheMcpPath() throws Exception {
         PsamaClient client = mock(PsamaClient.class);
         when(client.introspect(eq("user-token"), any()))
-            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of("PIC_SURE_MCP"), false, null, null));
+            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of("PIC_SURE_MCP"), false, null, null, null));
         BufferedRequestWrapper request = wrap("Bearer user-token", new byte[0], "/mcp");
         VerifiedCaller.set(request, "mcp");
 
@@ -136,7 +136,7 @@ class PsamaIntrospectionFilterTest {
     void authorizationDenialReturnsForbiddenWithCause() throws Exception {
         PsamaClient client = mock(PsamaClient.class);
         when(client.introspect(any(), any()))
-            .thenReturn(new IntrospectionResponse(false, "u-1", "s-1", null, null, null, null, null, "User has no consents on file."));
+            .thenReturn(new IntrospectionResponse(false, "u-1", "s-1", null, null, null, null, null, "User has no consents on file.", null));
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         filter(client, new AuditContext())
@@ -150,7 +150,7 @@ class PsamaIntrospectionFilterTest {
     void refreshedTokenIsRetainedWithoutAnyMutatedQueryAttribute() throws Exception {
         PsamaClient client = mock(PsamaClient.class);
         when(client.introspect(any(), any()))
-            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of(), true, "new-token", null));
+            .thenReturn(new IntrospectionResponse(true, "u-1", "s-1", "a@b", "USER", List.of(), true, "new-token", null, null));
         BufferedRequestWrapper request = wrap("Bearer user-token", "{\"query\":{}}".getBytes(), "/query");
 
         filter(client, new AuditContext()).doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class));

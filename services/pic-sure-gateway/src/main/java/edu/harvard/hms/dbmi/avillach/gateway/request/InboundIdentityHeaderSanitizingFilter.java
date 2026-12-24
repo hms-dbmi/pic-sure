@@ -35,14 +35,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * leftmost one. {@code X-Session-Id} and {@code request-source} are deliberately left unstripped as client telemetry. {@code X-Client-Type}
  * must be absent, blank, or a single header line holding exactly one value on the {@link ClientTypeAllowlist}; a repeated header, a
  * comma-separated list, or any other value is rejected with 400 {@code unexpected_caller_type} before it reaches a proxied service. An
- * accepted value is rewritten to its listed spelling. The reserved values {@code service}, {@code mcp} and {@code ai-service}, which
- * downstream services use to identify internal calls, are never on the list, so a client cannot present them; the one exception is the
- * caller type that {@link McpCallerFilter} or {@link AiServiceCallerFilter} has verified for the request. Reserved values are still hidden
- * from the wrapped request, because only {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} may set
- * {@code mcp} or {@code ai-service}, and only for a verified caller. <p> {@value McpCallerFilter#TOKEN_HEADER} and
- * {@value AiServiceCallerFilter#TOKEN_HEADER} are always stripped, so neither service secret reaches a proxied service. An
- * {@code Authorization} header carrying a PSAMA key ({@link ApiKeyBearer}) is stripped from every request, {@value McpCallerFilter#MCP_PATH}
- * included, since {@code pic-sure-mcp} refuses a caller who has no privileges. <p>
+ * accepted value is rewritten to its listed spelling. The reserved values {@code service}, {@code mcp}, {@code ai-service} and
+ * {@code hpds}, which downstream services use to identify internal calls, are never on the list, so a client cannot present them; the one
+ * exception is the caller type that {@link McpCallerFilter} or {@link AiServiceCallerFilter} has verified for the request. Reserved values
+ * are still hidden from the wrapped request, because only
+ * {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} may set {@code mcp} or {@code ai-service}, and only for a
+ * verified caller. <p> {@value McpCallerFilter#TOKEN_HEADER} and {@value AiServiceCallerFilter#TOKEN_HEADER} are always stripped, so
+ * neither service secret reaches a proxied service. An {@code Authorization} header carrying a PSAMA key ({@link ApiKeyBearer}) is stripped
+ * from every request, {@value McpCallerFilter#MCP_PATH} included, since {@code pic-sure-mcp} refuses a caller who has no privileges. <p>
  * {@link edu.harvard.hms.dbmi.avillach.gateway.filter.IdentityPropagationFilter} already hides the identity headers from the client, but
  * this filter exists as an independent trust boundary: even if the DB-free auth chain were ever bypassed or misconfigured, a client's own
  * {@code X-User-Id}/{@code X-User-Privileges}/etc. must never pass through untouched -- that would be an identity/privilege-spoofing hole.

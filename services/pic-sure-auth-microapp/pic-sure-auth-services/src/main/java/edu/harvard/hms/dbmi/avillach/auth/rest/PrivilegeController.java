@@ -7,7 +7,7 @@ import edu.harvard.hms.dbmi.avillach.auth.model.request.PrivilegeUpdateRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.PICSUREResponse;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.PrivilegeResponse;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.PrivilegeService;
-import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;

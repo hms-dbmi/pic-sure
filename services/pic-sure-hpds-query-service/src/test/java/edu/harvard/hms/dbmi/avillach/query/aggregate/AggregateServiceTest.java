@@ -16,9 +16,14 @@ import static org.mockito.Mockito.when;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,10 +38,12 @@ import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.Query;
 import edu.harvard.hms.dbmi.avillach.query.config.AggregateProperties;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsCommunicationException;
 import edu.harvard.hms.dbmi.avillach.query.query.QueryService;
+import edu.harvard.hms.dbmi.avillach.query.query.SampleRules;
 
 class AggregateServiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
+    private final SampleRules sampleRules = new SampleRules();
 
     private ObfuscationService obfuscation() {
         return new ObfuscationService(new AggregateProperties(), new VisualizationFormatter());
@@ -47,7 +54,7 @@ class AggregateServiceTest {
         props.getObfuscation().setEnabled(true); // these tests exercise the obfuscation path, which is off by default
         return new AggregateService(
             backend, obfuscation(), props, mock(QueryService.class), new ConceptMetadataLookup(backend),
-            new StudyConsentPathProvider(backend)
+            new StudyConsentPathProvider(backend), sampleRules
         );
     }
 
@@ -58,11 +65,11 @@ class AggregateServiceTest {
     }
 
     private Query sync(String expectedResultType) {
-        return new Query(null, null, null, null, ResultType.valueOf(expectedResultType), null, null);
+        return new Query(null, null, null, null, null, ResultType.valueOf(expectedResultType), null, null);
     }
 
     private Query withoutResultType() {
-        return new Query(List.of("\\demographics\\SEX\\"), null, null, null, null, null, null);
+        return new Query(List.of("\\demographics\\SEX\\"), null, null, null, null, null, null, null);
     }
 
     @Test
@@ -82,7 +89,7 @@ class AggregateServiceTest {
         disabled.getObfuscation().setEnabled(false);
         AggregateService svc = new AggregateService(
             backend, obfuscation(), disabled, mock(QueryService.class), new ConceptMetadataLookup(backend),
-            new StudyConsentPathProvider(backend)
+            new StudyConsentPathProvider(backend), sampleRules
         );
 
         assertThat(svc.querySync(sync("COUNT")).getBody()).isEqualTo("1234");
@@ -124,6 +131,86 @@ class AggregateServiceTest {
     }
 
     @Test
+    void openCrossCountClearsPicsureIdAndKeepsId() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        when(backend.search(any())).thenReturn(consentsSearch());
+        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{\"\\\\_studies_consents\\\\\":\"101\"}"));
+        AggregateService svc = service(backend, new AggregateProperties());
+        UUID id = UUID.randomUUID();
+
+        svc.querySync(new Query(null, null, null, null, ResultType.COUNT, UUID.randomUUID(), id, false));
+
+        ArgumentCaptor<QueryRequest> cap = ArgumentCaptor.forClass(QueryRequest.class);
+        verify(backend).querySync(cap.capture());
+        Query sent = (Query) cap.getValue().getQuery();
+        assertThat(sent.expectedResultType()).isEqualTo(ResultType.CROSS_COUNT);
+        assertThat(sent.sample()).isFalse();
+        assertThat(sent.picsureId()).isNull();
+        assertThat(sent.id()).isEqualTo(id);
+    }
+
+    @Test
+    void openCrossCountKeepsSample() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        when(backend.search(any())).thenReturn(consentsSearch());
+        AggregateService svc = service(backend, new AggregateProperties());
+
+        assertThat(svc.openCrossCount(sampleOf(ResultType.COUNT)).sample()).isTrue();
+        assertThat(svc.openCrossCount(sync("COUNT")).sample()).isFalse();
+    }
+
+    private static Query sampleOf(ResultType type) {
+        return new Query(null, null, null, null, type, null, null, true);
+    }
+
+    private static void assertRefused(Runnable call, String errorType) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(PicsureException.class, refused -> {
+            assertThat(refused.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(refused.getErrorType()).isEqualTo(errorType);
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ResultType.class, names = {"COUNT", "CROSS_COUNT", "CATEGORICAL_CROSS_COUNT", "DATAFRAME"})
+    void syncRefusesSampleWith400BadRequest(ResultType type) {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        AggregateService svc = service(backend, new AggregateProperties());
+
+        assertRefused(() -> svc.querySync(sampleOf(type)), "bad_request");
+
+        verifyNoInteractions(backend);
+    }
+
+    @Test
+    void syncRefusesSampleWhenObfuscationIsOff() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        AggregateProperties passthrough = new AggregateProperties();
+        passthrough.getObfuscation().setEnabled(false);
+        AggregateService svc = new AggregateService(
+            backend, obfuscation(), passthrough, mock(QueryService.class), new ConceptMetadataLookup(backend),
+            new StudyConsentPathProvider(backend), sampleRules
+        );
+
+        assertRefused(() -> svc.querySync(sampleOf(ResultType.DATAFRAME)), "bad_request");
+
+        verifyNoInteractions(backend);
+    }
+
+    @Test
+    void asyncOpenCrossCountSampleIsRefusedBeforeTheStudyConsentsLookup() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        QueryService queryService = mock(QueryService.class);
+        AggregateService svc = new AggregateService(
+            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend),
+            sampleRules
+        );
+
+        assertRefused(() -> svc.query(sampleOf(ResultType.CROSS_COUNT)), "bad_request");
+
+        verifyNoInteractions(backend, queryService);
+    }
+
+    @Test
     void countBelowTenIsSuppressed() {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         when(backend.search(any())).thenReturn(consentsSearch());
@@ -152,7 +239,7 @@ class AggregateServiceTest {
     void crossCountUsesSelectField() {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         when(backend.search(any())).thenReturn(consentsSearch());
-        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{}"));
+        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{\"\\\\_studies_consents\\\\\":\"100\"}"));
         AggregateService svc = service(backend, new AggregateProperties());
 
         svc.querySync(sync("CROSS_COUNT"));
@@ -237,6 +324,18 @@ class AggregateServiceTest {
     }
 
     @Test
+    void continuousChartBelowTheMinimumCohortIsDroppedBeforeBinning() {
+        AggregateBackendClient backend = mock(AggregateBackendClient.class);
+        stubSearchWithRange(backend, "\\age\\");
+        when(backend.querySync(any())).thenReturn(ResponseEntity.ok("{\"\\\\age\\\\\":{\"30\":100},\"\\\\bmi\\\\\":{\"22\":30,\"31\":19}}"))
+            .thenReturn(ResponseEntity.ok("{\"\\\\_studies_consents\\\\\":\"500\"}"));
+        when(backend.binContinuous(any())).thenReturn("{\"bins\":{\"\\\\age\\\\\":{\"0-10\":100}}}");
+
+        service(backend, withVisualization()).querySync(sync("CONTINUOUS_CROSS_COUNT"));
+        verify(backend).binContinuous(argThat(r -> r.query().keySet().equals(Set.of("\\age\\"))));
+    }
+
+    @Test
     void continuousChartIsDisabledWhenNoVisualizationIsConfigured() {
         // Unbinned counts would be keyed by every observed value, so nothing is returned instead.
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
@@ -274,7 +373,7 @@ class AggregateServiceTest {
         AggregateService svc = service(backend, withVisualization());
 
         PhenotypicFilter ageFilter = new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\age\\", null, 18.0, 65.0, false);
-        svc.querySync(new Query(List.of("\\age\\"), null, ageFilter, null, ResultType.CONTINUOUS_CROSS_COUNT, null, null));
+        svc.querySync(new Query(List.of("\\age\\"), null, null, ageFilter, null, ResultType.CONTINUOUS_CROSS_COUNT, null, null));
 
         verify(backend).binContinuous(argThat(r -> r.ranges().equals(Map.of("\\age\\", new BinRange(0, 120)))));
     }
@@ -346,7 +445,8 @@ class AggregateServiceTest {
         when(backend.search(any())).thenReturn(consentsSearch());
         QueryService queryService = mock(QueryService.class);
         AggregateService svc = new AggregateService(
-            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend)
+            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend),
+            sampleRules
         );
 
         svc.query(sync("CROSS_COUNT"));
@@ -364,7 +464,8 @@ class AggregateServiceTest {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         QueryService queryService = mock(QueryService.class);
         AggregateService svc = new AggregateService(
-            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend)
+            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend),
+            sampleRules
         );
 
         Query submitted = sync("COUNT");
@@ -382,7 +483,8 @@ class AggregateServiceTest {
         AggregateBackendClient backend = mock(AggregateBackendClient.class);
         QueryService queryService = mock(QueryService.class);
         AggregateService svc = new AggregateService(
-            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend)
+            backend, obfuscation(), enabledProps(), queryService, new ConceptMetadataLookup(backend), new StudyConsentPathProvider(backend),
+            sampleRules
         );
 
         assertThatThrownBy(() -> svc.query(withoutResultType())).isInstanceOf(PicsureException.class);

@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.hpds.processing.v3;
 
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.ResultType;
 import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,14 +28,14 @@ class QueryValidatorTest {
 
     private QueryValidator queryValidator;
 
-    private Map<String, ColumnMeta> metaStore;
+    private Map<String, SummaryColumnMeta> metaStore;
 
 
     @BeforeEach
     public void setup() {
         metaStore = Map.of(
-            "\\study123\\demographics\\sex\\", new ColumnMeta().setCategorical(true), "\\study123\\demographics\\age\\",
-            new ColumnMeta().setCategorical(false).setMin(0).setMax(130)
+            "\\study123\\demographics\\sex\\", new SummaryColumnMeta().setCategorical(true), "\\study123\\demographics\\age\\",
+            new SummaryColumnMeta().setCategorical(false).setMin(0.0).setMax(130.0)
         );
 
         queryValidator = new QueryValidator(phenotypicQueryExecutor, phenotypicFilterValidator, false);
@@ -43,7 +44,7 @@ class QueryValidatorTest {
 
     @Test
     public void validate_emptyQuery_isValid() {
-        Query query = new Query(List.of(), List.of(), null, List.of(), ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, List.of(), ResultType.COUNT, null, null);
         queryValidator.validate(query);
     }
 
@@ -51,7 +52,7 @@ class QueryValidatorTest {
     public void validate_validPhenotypicFilter_isValid() {
         PhenotypicFilter phenotypicFilter =
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\study123\\demographics\\sex\\", Set.of("male"), null, null, null);
-        Query query = new Query(List.of(), List.of(), phenotypicFilter, List.of(), ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), phenotypicFilter, List.of(), ResultType.COUNT, null, null);
         queryValidator.validate(query);
         verify(phenotypicFilterValidator, times(1)).validate(phenotypicFilter, metaStore);
     }
@@ -64,7 +65,7 @@ class QueryValidatorTest {
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\study123\\demographics\\age\\", null, 42.0, null, null);
         PhenotypicClause phenotypicSubquery1 = new PhenotypicSubquery(null, List.of(phenotypicFilter, phenotypicFilter2), Operator.AND);
         PhenotypicClause phenotypicSubquery2 = new PhenotypicSubquery(null, List.of(phenotypicSubquery1, phenotypicSubquery1), Operator.OR);
-        Query query = new Query(List.of(), List.of(), phenotypicSubquery2, List.of(), ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), phenotypicSubquery2, List.of(), ResultType.COUNT, null, null);
         queryValidator.validate(query);
         verify(phenotypicFilterValidator, times(2)).validate(phenotypicFilter, metaStore);
         verify(phenotypicFilterValidator, times(2)).validate(phenotypicFilter2, metaStore);
@@ -74,7 +75,7 @@ class QueryValidatorTest {
     public void validate_invalidFilter_throwsException() {
         PhenotypicFilter phenotypicFilter =
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\study123\\demographics\\age\\", Set.of("male"), null, null, null);
-        Query query = new Query(List.of(), List.of(), phenotypicFilter, List.of(), ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), phenotypicFilter, List.of(), ResultType.COUNT, null, null);
         doThrow(IllegalArgumentException.class).when(phenotypicFilterValidator).validate(phenotypicFilter, metaStore);
         assertThrows(IllegalArgumentException.class, () -> queryValidator.validate(query));
     }
@@ -87,29 +88,27 @@ class QueryValidatorTest {
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\study123\\demographics\\age\\", null, 42.0, null, null);
         PhenotypicClause phenotypicSubquery1 = new PhenotypicSubquery(null, List.of(phenotypicFilter, phenotypicFilter2), Operator.AND);
         PhenotypicClause phenotypicSubquery2 = new PhenotypicSubquery(null, List.of(phenotypicSubquery1, phenotypicSubquery1), Operator.OR);
-        Query query = new Query(List.of(), List.of(), phenotypicSubquery2, List.of(), ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), phenotypicSubquery2, List.of(), ResultType.COUNT, null, null);
         doThrow(IllegalArgumentException.class).when(phenotypicFilterValidator).validate(phenotypicFilter, metaStore);
         assertThrows(IllegalArgumentException.class, () -> queryValidator.validate(query));
     }
 
     @Test
-    public void validate_requireAuthorizationFilter_isValid() {
+    public void validate_requireUserConsents_isValid() {
         PhenotypicFilter phenotypicFilter =
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\study123\\demographics\\sex\\", Set.of("male"), null, null, null);
-        Query query = new Query(
-            List.of(), List.of(new AuthorizationFilter("\\_consent\\", Set.of("studyABC"))), phenotypicFilter, List.of(), ResultType.COUNT,
-            null, null
-        );
+        Query query =
+            new Query(List.of(), List.of(), Set.of(new UserConsent("studyABC")), phenotypicFilter, List.of(), ResultType.COUNT, null, null);
 
         queryValidator = new QueryValidator(phenotypicQueryExecutor, phenotypicFilterValidator, true);
         queryValidator.validate(query);
     }
 
     @Test
-    public void validate_requireAuthorizationFilter_throwsException() {
+    public void validate_requireUserConsents_throwsException() {
         PhenotypicFilter phenotypicFilter =
             new PhenotypicFilter(PhenotypicFilterType.FILTER, "\\study123\\demographics\\sex\\", Set.of("male"), null, null, null);
-        Query query = new Query(List.of(), List.of(), phenotypicFilter, List.of(), ResultType.COUNT, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), phenotypicFilter, List.of(), ResultType.COUNT, null, null);
 
         queryValidator = new QueryValidator(phenotypicQueryExecutor, phenotypicFilterValidator, true);
         assertThrows(IllegalArgumentException.class, () -> queryValidator.validate(query));

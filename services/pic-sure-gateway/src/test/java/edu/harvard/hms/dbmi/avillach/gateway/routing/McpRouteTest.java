@@ -147,7 +147,7 @@ class McpRouteTest {
         psamaStub.verify(1, postRequestedFor(urlEqualTo("/auth/token/inspect")));
 
         ArgumentCaptor<LoggingEvent> emitted = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient, timeout(5000)).send(emitted.capture(), any(), any());
+        verify(loggingClient, timeout(5000)).send(emitted.capture(), any(), any(), any());
         assertThat(emitted.getValue().getAction()).isEqualTo("mcp.request");
         assertThat(emitted.getValue().getCaller()).isEqualTo("mcp");
         assertThat(emitted.getValue().getRequest().getUrl()).isEqualTo("/%6Dcp");

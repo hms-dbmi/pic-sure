@@ -4,7 +4,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static edu.harvard.hms.dbmi.avillach.query.DocumentedErrorResponsesTest.CONSENTS;
-import static edu.harvard.hms.dbmi.avillach.query.DocumentedErrorResponsesTest.CONSENT_PATH;
 import static edu.harvard.hms.dbmi.avillach.query.DocumentedErrorResponsesTest.GRANTED_CONSENT;
 import static edu.harvard.hms.dbmi.avillach.query.DocumentedErrorResponsesTest.QUERIES;
 import static edu.harvard.hms.dbmi.avillach.query.DocumentedErrorResponsesTest.QUERY_BODY;
@@ -19,7 +18,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -80,9 +78,7 @@ class UnconfiguredBackendResponsesTest {
     @BeforeEach
     void healthyDependencies() throws Exception {
         downstream.resetAll();
-        downstream.stubFor(
-            WireMock.get(urlPathEqualTo(CONSENTS)).willReturn(okJson(consentsJson(Map.of(CONSENT_PATH, List.of(GRANTED_CONSENT)))))
-        );
+        downstream.stubFor(WireMock.get(urlPathEqualTo(CONSENTS)).willReturn(okJson(consentsJson(List.of(GRANTED_CONSENT)))));
         downstream.stubFor(
             WireMock.get(urlPathEqualTo(QUERIES + "/" + storedId)).willReturn(okJson(storedQueryJson(storedId, List.of(GRANTED_CONSENT))))
         );

@@ -31,6 +31,7 @@ import edu.harvard.hms.dbmi.avillach.query.config.AggregateProperties;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsBackendSelector;
 import edu.harvard.hms.dbmi.avillach.query.hpds.HpdsCommunicationException;
 import edu.harvard.hms.dbmi.avillach.query.query.QueryService;
+import edu.harvard.hms.dbmi.avillach.query.query.SampleRules;
 
 /**
  * Orchestrates querySync obfuscation, {@code CROSS_COUNT} query scoping through {@link #openCrossCount}, and chart suppression. This
@@ -62,6 +63,8 @@ public class AggregateService {
         ResultType.CONTINUOUS_CROSS_COUNT, ResultType.AGGREGATE_VCF_EXCERPT, ResultType.VCF_EXCERPT
     );
 
+    private static final String STUDIES_CONSENTS_KEY = "\\_studies_consents\\";
+
     private final Logger logger = LoggerFactory.getLogger(getClass());
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -71,10 +74,11 @@ public class AggregateService {
     private final QueryService queryService;
     private final ConceptMetadataLookup conceptMetadata;
     private final StudyConsentPathProvider studyConsentPaths;
+    private final SampleRules sampleRules;
 
     public AggregateService(
         AggregateBackendClient backend, ObfuscationService obfuscation, AggregateProperties props, QueryService queryService,
-        ConceptMetadataLookup conceptMetadata, StudyConsentPathProvider studyConsentPaths
+        ConceptMetadataLookup conceptMetadata, StudyConsentPathProvider studyConsentPaths, SampleRules sampleRules
     ) {
         this.backend = backend;
         this.obfuscation = obfuscation;
@@ -82,6 +86,7 @@ public class AggregateService {
         this.queryService = queryService;
         this.conceptMetadata = conceptMetadata;
         this.studyConsentPaths = studyConsentPaths;
+        this.sampleRules = sampleRules;
         if (!props.hasVisualization()) {
             logger.warn("No visualization service configured (VISUALIZATION_URL); open continuous charts are disabled");
         }
@@ -96,26 +101,34 @@ public class AggregateService {
      * result, signed-url, and metadata calls through {@link edu.harvard.hms.dbmi.avillach.query.query.HpdsQueryController} therefore
      * operate on the consent-scoped query.
      *
+     * <p>A query that sets {@code sample} is refused by {@link SampleRules} before the study-consents lookup, so no backend is called for
+     * it.
+     *
      * @param query the query the caller submitted, or null when the body carried none
      * @return the status HPDS answered with, carrying the PIC-SURE result id
-     * @throws PicsureException 400 when the query or its {@code expectedResultType} is missing
+     * @throws PicsureException 400 when the query or its {@code expectedResultType} is missing, or the query sets {@code sample}
      */
     public QueryStatus query(Query query) {
         ResultType expectedResultType = requireExpectedResultType(query);
+        sampleRules.check(HpdsBackendSelector.OPEN, query);
         boolean rewrite = props.getObfuscation().isEnabled() && expectedResultType == ResultType.CROSS_COUNT;
         Query dispatched = rewrite ? openCrossCount(query) : query;
         return queryService.query(HpdsBackendSelector.OPEN, envelope(dispatched));
     }
 
     /**
-     * Runs an open query inline and obfuscates its result.
+     * Runs an open query inline and obfuscates its result. This path calls the open backend directly instead of going through
+     * {@link QueryService}, so it runs {@link SampleRules} itself: a query that sets {@code sample} never reaches the open backend,
+     * whatever the request record that produced it allows.
      *
      * @param query the query the caller sent, or null when the body carried none
      * @return the obfuscated body as {@code application/json}, with HPDS's {@code queryMetadata} header when it sent one
-     * @throws PicsureException 400 when the query or its {@code expectedResultType} is missing, or the type is not on the allow-list
+     * @throws PicsureException 400 when the query or its {@code expectedResultType} is missing, the query sets {@code sample}, or the type
+     *         is not on the allow-list
      */
     public ResponseEntity<String> querySync(Query query) {
         ResultType expectedResultType = requireExpectedResultType(query);
+        sampleRules.check(HpdsBackendSelector.OPEN, query);
         boolean obfuscate = props.getObfuscation().isEnabled();
         if (obfuscate && !ALLOWED_RESULT_TYPES.contains(expectedResultType)) {
             logger.warn("Incorrect Result Type: {}", expectedResultType);
@@ -125,6 +138,9 @@ public class AggregateService {
         boolean crossCountShaped = obfuscate && (expectedResultType == ResultType.CROSS_COUNT || expectedResultType == ResultType.COUNT);
         Query dispatched = crossCountShaped ? openCrossCount(query) : query;
         ResponseEntity<String> backendResp = backend.querySync(envelope(dispatched));
+        if (crossCountShaped) {
+            logOpenCrossCountProblems(dispatched, backendResp.getBody());
+        }
         String responseString = obfuscate ? getExpectedResponse(expectedResultType, backendResp.getBody(), query) : backendResp.getBody();
 
         ResponseEntity.BodyBuilder out = ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON);
@@ -173,6 +189,24 @@ public class AggregateService {
         return conceptMetadata.categoryValues(concepts);
     }
 
+    /**
+     * Logs why an open cross count would come back empty. A missing total is reported by {@link ObfuscationService}. Only keys are logged,
+     * never the unobfuscated counts.
+     */
+    private void logOpenCrossCountProblems(Query dispatched, String body) {
+        if (dispatched.select() == null || dispatched.select().isEmpty()) {
+            logger.warn("Open cross count dispatched with an empty select: no study-consents paths were found on the open HPDS");
+        }
+        try {
+            Map<String, Object> counts = body == null ? null : objectMapper.readValue(body, new TypeReference<Map<String, Object>>() {});
+            if (counts != null && Integer.valueOf(-1).equals(counts.get(STUDIES_CONSENTS_KEY))) {
+                logger.warn("Open HPDS failed to count {} (returned -1); see the open HPDS log", STUDIES_CONSENTS_KEY);
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            // ObfuscationService reports a response it cannot read.
+        }
+    }
+
     /** No matter the type, fetch the CROSS_COUNT incl. ALL study consents (used for chart suppression). */
     private String getCrossCountForQuery(Query query) {
         return backend.querySync(envelope(openCrossCount(query))).getBody();
@@ -188,6 +222,7 @@ public class AggregateService {
         }
 
         Map<String, Map<String, Integer>> continuous = objectMapper.readValue(continuousJson, new TypeReference<>() {});
+        obfuscation.removeSmallCharts(continuous);
         Map<String, Map<String, Object>> binned = getBinnedContinuousCrossCount(continuous, obfuscation.maxChartBins(crossCounts));
         return objectMapper.writeValueAsString(obfuscation.obfuscateChartCounts(binned));
     }
@@ -220,10 +255,10 @@ public class AggregateService {
      * @param query the query to derive from
      * @return a new query selecting the full study-consents allow-list
      */
-    private Query openCrossCount(Query query) {
+    Query openCrossCount(Query query) {
         return new Query(
-            studyConsentPaths.studyConsentPaths(), query.authorizationFilters(), query.phenotypicClause(), query.genomicFilters(),
-            ResultType.CROSS_COUNT, query.picsureId(), query.id()
+            studyConsentPaths.studyConsentPaths(), query.authorizationFilters(), query.userConsents(), query.phenotypicClause(),
+            query.genomicFilters(), ResultType.CROSS_COUNT, null, query.id(), query.sample()
         );
     }
 

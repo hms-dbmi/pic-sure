@@ -8,10 +8,12 @@ import edu.harvard.hms.dbmi.avillach.auth.entity.Role;
 import edu.harvard.hms.dbmi.avillach.auth.entity.User;
 import edu.harvard.hms.dbmi.avillach.auth.exceptions.NotAuthorizedException;
 import edu.harvard.hms.dbmi.avillach.auth.model.*;
+import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenInspectionResponse.TokenStatus;
 import edu.harvard.hms.dbmi.avillach.auth.repository.UserRepository;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authorization.AuthorizationService;
 import edu.harvard.hms.dbmi.avillach.auth.utils.AuthNaming;
 import edu.harvard.hms.dbmi.avillach.auth.utils.JWTUtil;
+import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenIdentityResponse;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import org.slf4j.Logger;
@@ -114,8 +116,14 @@ public class TokenService {
             logger.error("_inspectToken() the token is invalid with exception: {}", ex.getMessage());
             tokenInspection.setMessage(ex.getMessage());
             tokenInspection.addField("active", false);
+            // An expired token still parses once expiry is ignored, which tells the gateway's audit an expired token from a forged one
+            tokenInspection.addField(
+                "tokenStatus",
+                jwtUtil.parseTokenAllowingExpiration(token).isPresent() ? TokenStatus.EXPIRED : TokenStatus.INVALID
+            );
             return tokenInspection;
         }
+        tokenInspection.addField("tokenStatus", TokenStatus.SIGNED);
 
         Application application;
         try {
@@ -285,4 +293,15 @@ public class TokenService {
         return new ValidRefreshToken(refreshedToken, ZonedDateTime.ofInstant(expirationDate.toInstant(), ZoneOffset.UTC).toString());
     }
 
+    /**
+     * Checks a token's signature only, so an expired token still names its subject. Long-term and application tokens are refused: the
+     * browser only ever holds a user's session token, so either one here is a token used somewhere it was never meant to be.
+     *
+     * @return the signed subject, or an unverified verdict when the signature does not check out or the token is not a user session token
+     */
+    public TokenIdentityResponse verifyIdentity(String token) {
+        return jwtUtil.parseTokenAllowingExpiration(token).map(Claims::getSubject)
+            .filter(sub -> !sub.isBlank() && !JWTUtil.isLongTermToken(sub) && !JWTUtil.isApplicationToken(sub))
+            .map(sub -> new TokenIdentityResponse(true, sub)).orElseGet(() -> new TokenIdentityResponse(false, null));
+    }
 }

@@ -3,21 +3,20 @@ package edu.harvard.hms.dbmi.avillach.auth.model.response;
 import edu.harvard.hms.dbmi.avillach.auth.entity.UserConsents;
 import io.swagger.v3.oas.annotations.media.Schema;
 
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * The body of {@code GET /user/me/consents}: the studies the caller may query, keyed by consent concept path. Every member is always
- * written; a user with no stored consents gets a {@code null} {@code uuid} and an empty {@code consents} map.
+ * The body of {@code GET /user/me/consents}: the consents the caller may query. Every member is always written; a user with no stored
+ * consents gets a {@code null} {@code uuid} and an empty {@code consents} set.
  *
  * @param uuid the consents row identifier, or {@code null} when the user has no row
  * @param userId the user's row identifier
- * @param consents the study identifiers granted under each consent concept path
+ * @param consents the consent identifiers the caller may query, such as {@code phs000007.c1}
  */
 @Schema(
-    description = "The studies the caller may query, keyed by consent concept path. Every member is always present; a user with no "
-        + "stored consents has a null uuid and an empty consents map."
+    description = "The consents the caller may query. Every member is always present; a user with no stored consents has a null uuid "
+        + "and an empty consents set."
 )
 public record UserConsentsResponse(
     @Schema(
@@ -29,10 +28,9 @@ public record UserConsentsResponse(
         requiredMode = Schema.RequiredMode.REQUIRED
     ) UUID userId,
     @Schema(
-        description = "Study identifiers the caller may query, keyed by consent concept path. The clients read the \\_consents\\ key, "
-            + "whose values are consent identifiers such as phs000007.c1. Empty when the user has no stored consents.",
-        requiredMode = Schema.RequiredMode.REQUIRED
-    ) Map<String, Set<String>> consents
+        description = "Consent identifiers the caller may query, such as phs000007.c1. Empty when the user has no stored consents.",
+        example = "[\"phs000007.c1\", \"phs000007.c2\"]", requiredMode = Schema.RequiredMode.REQUIRED
+    ) Set<String> consents
 ) {
 
     /**

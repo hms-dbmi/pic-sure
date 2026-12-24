@@ -6,17 +6,20 @@ import edu.harvard.hms.dbmi.avillach.openapi.PublicEndpoint;
 import edu.harvard.hms.dbmi.avillach.openapi.PublicEndpoint.Access;
 import edu.harvard.hms.dbmi.avillach.auth.model.InvalidRefreshToken;
 import edu.harvard.hms.dbmi.avillach.auth.model.ValidRefreshToken;
+import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenIdentityRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.request.TokenInspectionRequest;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.PICSUREResponse;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.RefreshedTokenResponse;
+import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenIdentityResponse;
 import edu.harvard.hms.dbmi.avillach.auth.model.response.TokenInspectionResponse;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.authorization.AuthorizationService;
 import edu.harvard.hms.dbmi.avillach.auth.service.impl.TokenService;
-import edu.harvard.hms.dbmi.avillach.auth.utils.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -130,6 +133,27 @@ public class TokenController {
                 yield PICSUREResponse.success(RefreshedTokenResponse.from(validRefreshToken));
             }
         };
+    }
+
+    /**
+     * Reports which subject a token names without deciding what that subject may do. Callers use it to attribute audit events to a real
+     * token, so it checks only the signature: no expiry, user lookup, session check, access rules or refresh. The verdict goes in this
+     * request's own audit event, so real checks can be told apart from probes.
+     */
+    @Operation(
+        summary = "Check a token's signed identity",
+        description = "Checks that PSAMA signed the token for a user session and reports the subject, even after the token expires. "
+            + "Refuses long-term and application tokens. Does not check users, sessions or permissions, and does not refresh the token."
+    )
+    @ApiResponse(responseCode = "200", description = "The identity verdict. A token that cannot be verified has verified=false and no sub.")
+    @AuditEvent(type = "ACCESS", action = "token.verify_identity")
+    @PostMapping(path = "/identity", produces = "application/json")
+    @SecurityRequirements
+    @PublicEndpoint(Access.ANONYMOUS)
+    public ResponseEntity<TokenIdentityResponse> identity(@RequestBody TokenIdentityRequest identityRequest, HttpServletRequest request) {
+        TokenIdentityResponse verdict = tokenService.verifyIdentity(identityRequest.token());
+        AuditAttributes.putMetadata(request, "token_identity_verified", verdict.verified());
+        return ResponseEntity.ok(verdict);
     }
 
 }

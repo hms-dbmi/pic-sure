@@ -147,7 +147,6 @@ public class JWTUtil {
             // Thrown after the signature is verified, so these claims are as trustworthy as any other.
             return Optional.ofNullable(e.getClaims());
         } catch (JwtException | IllegalArgumentException e) {
-            logger.error("parseTokenAllowingExpiration() throws: {}", e.getClass().getSimpleName());
             return Optional.empty();
         }
     }

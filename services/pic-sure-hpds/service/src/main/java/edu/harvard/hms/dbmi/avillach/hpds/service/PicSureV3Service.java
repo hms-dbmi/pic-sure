@@ -1,11 +1,13 @@
 package edu.harvard.hms.dbmi.avillach.hpds.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import edu.harvard.dbmi.avillach.domain.*;
-import edu.harvard.dbmi.avillach.util.UUIDv5;
 import edu.harvard.hms.dbmi.avillach.hpds.crypto.Crypto;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.SummaryColumnMeta;
+import edu.harvard.hms.dbmi.avillach.hpds.data.query.v3.UserConsent;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import edu.harvard.hms.dbmi.avillach.hpds.data.genotype.InfoColumnMeta;
 import edu.harvard.hms.dbmi.avillach.hpds.data.phenotype.ColumnMeta;
@@ -76,6 +78,7 @@ public class PicSureV3Service {
 
     private final TestDataService testDataService;
 
+
     @Autowired
     private HttpServletRequest httpRequest;
 
@@ -87,7 +90,7 @@ public class PicSureV3Service {
         if (searchJson.getQuery() != null) {
             AuditAttributes.putMetadata(httpRequest, "search_term", searchJson.getQuery().toString());
         }
-        Set<Entry<String, ColumnMeta>> allColumns = queryExecutor.getDictionary().entrySet();
+        Set<Entry<String, SummaryColumnMeta>> allColumns = queryExecutor.getDictionary().entrySet();
 
         // Phenotype Values
         Object phenotypeResults = searchJson.getQuery() != null ? allColumns.stream().filter((entry) -> {
@@ -95,6 +98,9 @@ public class PicSureV3Service {
             return entry.getKey().toLowerCase(Locale.ENGLISH).contains(lowerCaseSearchTerm) || (entry.getValue().isCategorical()
                 && entry.getValue().getCategoryValues().stream().map(String::toLowerCase).toList().contains(lowerCaseSearchTerm));
         }).collect(Collectors.toMap(Entry::getKey, Entry::getValue)) : allColumns;
+        if (phenotypeResults instanceof Map<?, ?> matches) {
+            log.info("Search for '{}' matched {} of {} phenotype concepts", searchJson.getQuery(), matches.size(), allColumns.size());
+        }
 
         // Info Values
         Map<String, Map<String, Object>> infoResults = new TreeMap<>();
@@ -145,12 +151,18 @@ public class PicSureV3Service {
     }
 
     private Query convertIncomingQuery(QueryRequest queryJson) throws IOException {
-        Object query = queryJson.getQuery();
-        if (query instanceof String) {
-            // The query is now being reset in wildfly and encoded as a string in JWTFilter
-            return mapper.readValue((String) query, Query.class);
+        Object queryObject = queryJson.getQuery();
+        Query query = deserializeQuery(queryObject);
+
+        return query;
+    }
+
+    private Query deserializeQuery(Object queryObject) throws JsonProcessingException {
+        if (queryObject instanceof String) {
+            // The queryObject is now being reset in wildfly and encoded as a string in JWTFilter
+            return mapper.readValue((String) queryObject, Query.class);
         } else {
-            String queryString = mapper.writeValueAsString(query);
+            String queryString = mapper.writeValueAsString(queryObject);
             return mapper.readValue(queryString, Query.class);
         }
     }
@@ -184,8 +196,20 @@ public class PicSureV3Service {
             result.open();
             return ResponseEntity.ok().contentType(result.getResponseType()).body(new InputStreamResource(result.getStream()));
         } else {
-            return ResponseEntity.status(400).body("Status : " + result.getStatus().name());
+            return notReadyResponse(result);
         }
+    }
+
+    /**
+     * Answers a result or signed URL request for a job that has no result to serve. A job that ended in {@code ERROR} is a 400, because
+     * asking again never helps. A job that is still queued or running is a 409, which tells the caller to keep polling the status.
+     *
+     * @param result a job whose status is not {@code SUCCESS}
+     * @return the response, with {@code Status : } and the job's status as its body
+     */
+    private ResponseEntity<String> notReadyResponse(AsyncResult result) {
+        int httpStatus = result.getStatus() == AsyncResult.Status.ERROR ? 400 : 409;
+        return ResponseEntity.status(httpStatus).body("Status : " + result.getStatus().name());
     }
 
     @AuditEvent(type = "DATA_ACCESS", action = "data.write")
@@ -200,24 +224,17 @@ public class PicSureV3Service {
         if (!List.of(ResultType.DATAFRAME_TIMESERIES, ResultType.PATIENTS).contains(query.expectedResultType())) {
             return ResponseEntity.status(400).body("The write endpoint only writes time series dataframes. Fix result type.");
         }
-        String hpdsQueryID;
+        AsyncResult result;
         try {
-            QueryStatus queryStatus = convertToQueryStatus(queryService.runQuery(query));
-            String status = queryStatus.getResourceStatus();
-            hpdsQueryID = queryStatus.getResourceResultId();
-            while ("RUNNING".equalsIgnoreCase(status) || "PENDING".equalsIgnoreCase(status)) {
+            result = queryService.runQuery(query, QueryV3Service.contentKeyFor(query));
+            while (AsyncResult.Status.RUNNING.equals(result.getStatus()) || AsyncResult.Status.PENDING.equals(result.getStatus())) {
                 Thread.sleep(10000); // Yea, this is not restful. Sorry.
-                status = convertToQueryStatus(queryService.getStatusFor(hpdsQueryID)).getResourceStatus();
             }
         } catch (IOException | InterruptedException e) {
             log.warn("Error waiting for response", e);
             return ResponseEntity.internalServerError().build();
         }
 
-        AsyncResult result = queryService.getResultFor(UUID.fromString(hpdsQueryID));
-        if (result == null) {
-            return ResponseEntity.status(404).build();
-        }
         if (AsyncResult.Status.ERROR.equals(result.getStatus())) {
             return ResponseEntity.status(500).build();
         }
@@ -228,11 +245,11 @@ public class PicSureV3Service {
         boolean success = false;
         Query queryCopy = query.generateId();
         if ("phenotypic".equals(datatype)) {
-            success = fileSharingService.createPhenotypicData(queryCopy);
+            success = fileSharingService.createPhenotypicData(queryCopy, result);
         } else if ("genomic".equals(datatype)) {
             success = fileSharingService.createGenomicData(queryCopy);
         } else if ("patients".equals(datatype)) {
-            success = ResultType.PATIENTS.equals(queryCopy.expectedResultType()) && fileSharingService.createPatientList(queryCopy);
+            success = ResultType.PATIENTS.equals(queryCopy.expectedResultType()) && fileSharingService.createPatientList(queryCopy, result);
         }
         return success ? ResponseEntity.ok().build() : ResponseEntity.internalServerError().build();
     }
@@ -253,15 +270,19 @@ public class PicSureV3Service {
             log.info("Presigned url: " + presignedGetUrl);
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(new SignedUrlResponse(presignedGetUrl));
         } else {
-            return ResponseEntity.status(400).body("Status : " + result.getStatus().name());
+            return notReadyResponse(result);
         }
     }
 
     @AuditEvent(type = "QUERY", action = "query.status")
     @PostMapping("/query/{resourceQueryId}/status")
-    public QueryStatus queryStatus(@PathVariable("resourceQueryId") UUID queryId, @RequestBody QueryRequest request) {
+    public ResponseEntity<QueryStatus> queryStatus(@PathVariable("resourceQueryId") UUID queryId, @RequestBody QueryRequest request) {
         AuditAttributes.putMetadata(httpRequest, "query_id", queryId.toString());
-        return convertToQueryStatus(queryService.getStatusFor(queryId.toString()));
+        AsyncResult result = queryService.getStatusFor(queryId.toString());
+        if (result == null) {
+            return ResponseEntity.status(404).build();
+        }
+        return ResponseEntity.ok(convertToQueryStatus(result));
     }
 
     @AuditEvent(type = "OTHER", action = "query.format")
@@ -359,7 +380,7 @@ public class PicSureV3Service {
     private ResponseEntity queryOkResponse(Object obj, Query incomingQuery, MediaType mediaType) {
         Query query = incomingQuery.generateId();
         HttpHeaders responseHeaders = new HttpHeaders();
-        responseHeaders.set(QUERY_METADATA_FIELD, UUIDv5.UUIDFromString(query.toString()).toString());
+        responseHeaders.set(QUERY_METADATA_FIELD, QueryV3Service.resultKeyFor(query).toString());
         return ResponseEntity.ok().contentType(mediaType).headers(responseHeaders).body(obj);
     }
 }

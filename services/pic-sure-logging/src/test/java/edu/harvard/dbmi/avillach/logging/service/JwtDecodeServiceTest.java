@@ -25,50 +25,45 @@ class JwtDecodeServiceTest {
     void validTokenExtractsClaims() {
         String token = TestJwtBuilder.buildToken(Map.of("sub", "user123", "email", "user@example.com", "name", "John Doe"));
 
-        Map<String, Object> result = service.extractClaims("Bearer " + token);
+        Map<String, Object> result = service.decodeClaims("Bearer " + token).orElseThrow();
 
         assertEquals("user123", result.get("subject"));
         assertEquals("user@example.com", result.get("user_email"));
         assertEquals("John Doe", result.get("user_name"));
-        assertEquals(true, result.get("logged_in"));
+        assertFalse(result.containsKey("logged_in"));
     }
 
     @Test
-    void nullTokenReturnsLoggedInFalse() {
-        Map<String, Object> result = service.extractClaims(null);
-        assertEquals(false, result.get("logged_in"));
-        assertEquals(1, result.size());
+    void nullTokenDecodesNothing() {
+        assertTrue(service.decodeClaims(null).isEmpty());
     }
 
     @Test
-    void blankTokenReturnsLoggedInFalse() {
-        Map<String, Object> result = service.extractClaims("   ");
-        assertEquals(false, result.get("logged_in"));
+    void blankTokenDecodesNothing() {
+        assertTrue(service.decodeClaims("   ").isEmpty());
     }
 
     @Test
-    void bearerPrefixOnlyReturnsLoggedInFalse() {
-        Map<String, Object> result = service.extractClaims("Bearer ");
-        assertEquals(false, result.get("logged_in"));
+    void bearerPrefixOnlyDecodesNothing() {
+        assertTrue(service.decodeClaims("Bearer ").isEmpty());
     }
 
     @Test
-    void malformedTokenReturnsLoggedInFalse() {
-        Map<String, Object> result = service.extractClaims("Bearer not.a.jwt");
-        assertEquals(false, result.get("logged_in"));
+    void malformedTokenDecodesNothing() {
+        assertTrue(service.decodeClaims("Bearer not.a.jwt").isEmpty());
     }
 
     @Test
     void tokenWithoutBearerPrefix() {
         String token = TestJwtBuilder.buildToken(Map.of("sub", "user123"));
-        Map<String, Object> result = service.extractClaims(token);
+        Map<String, Object> result = service.decodeClaims(token).orElseThrow();
         assertEquals("user123", result.get("subject"));
     }
 
     @Test
     void missingClaimsAreOmitted() {
         String token = TestJwtBuilder.buildToken(Map.of("sub", "user123"));
-        Map<String, Object> result = service.extractClaims("Bearer " + token);
+        Map<String, Object> result = service.decodeClaims("Bearer " + token).orElseThrow();
 
         assertEquals("user123", result.get("subject"));
         assertNull(result.get("user_email"));
@@ -79,7 +74,7 @@ class JwtDecodeServiceTest {
     void arrayRolesPreservedAsList() {
         String token = TestJwtBuilder.buildToken(Map.of("roles", List.of("ADMIN", "USER")));
 
-        Map<String, Object> result = service.extractClaims("Bearer " + token);
+        Map<String, Object> result = service.decodeClaims("Bearer " + token).orElseThrow();
 
         Object roles = result.get("roles");
         assertInstanceOf(List.class, roles);
@@ -90,7 +85,7 @@ class JwtDecodeServiceTest {
     void booleanLoggedInPreserved() {
         String token = TestJwtBuilder.buildToken(Map.of("logged_in", true));
 
-        Map<String, Object> result = service.extractClaims("Bearer " + token);
+        Map<String, Object> result = service.decodeClaims("Bearer " + token).orElseThrow();
         assertEquals(true, result.get("logged_in"));
     }
 
@@ -98,7 +93,7 @@ class JwtDecodeServiceTest {
     void expiredTokenStillDecodes() {
         String token = TestJwtBuilder.buildExpiredToken(Map.of("sub", "user123", "email", "user@example.com"));
 
-        Map<String, Object> result = service.extractClaims("Bearer " + token);
+        Map<String, Object> result = service.decodeClaims("Bearer " + token).orElseThrow();
         assertEquals("user123", result.get("subject"));
         assertEquals("user@example.com", result.get("user_email"));
     }
@@ -109,31 +104,33 @@ class JwtDecodeServiceTest {
 
         String token = TestJwtBuilder.buildToken(Map.of("custom_id", "abc", "custom_email", "test@test.com"));
 
-        Map<String, Object> result = customService.extractClaims("Bearer " + token);
+        Map<String, Object> result = customService.decodeClaims("Bearer " + token).orElseThrow();
         assertEquals("abc", result.get("my_id"));
         assertEquals("test@test.com", result.get("my_email"));
     }
 
     @Test
-    void customLoggedInMappingCannotSuppressCanonicalLoggedIn() {
+    void customLoggedInMappingIsJustAnotherClaim() {
         JwtDecodeService customService = new JwtDecodeService(Map.of("logged_in", "custom_login"));
         String token = TestJwtBuilder.buildToken(Map.of("logged_in", false));
 
-        Map<String, Object> result = customService.extractClaims("Bearer " + token);
+        Map<String, Object> result = customService.decodeClaims("Bearer " + token).orElseThrow();
 
-        assertEquals(false, result.get("custom_login"));
-        assertEquals(true, result.get("logged_in"));
+        assertEquals(Map.of("custom_login", false), result);
+    }
+
+    @Test
+    void decodableTokenWithNoMappedClaimsGivesEmptyMap() {
+        String token = TestJwtBuilder.buildToken(Map.of("unmapped", "x"));
+
+        assertEquals(Map.of(), service.decodeClaims("Bearer " + token).orElseThrow());
     }
 
     // --- JWT size check tests (Change 4) ---
 
     @Test
-    void oversizedTokenReturnsLoggedInFalse() {
-        // Build a token string larger than 16KB
-        String bigToken = "Bearer " + "a".repeat(17_000);
-        Map<String, Object> result = service.extractClaims(bigToken);
-        assertEquals(false, result.get("logged_in"));
-        assertEquals(1, result.size());
+    void oversizedTokenDecodesNothing() {
+        assertTrue(service.decodeClaims("Bearer " + "a".repeat(17_000)).isEmpty());
     }
 
     @Test
@@ -141,8 +138,7 @@ class JwtDecodeServiceTest {
         String token = TestJwtBuilder.buildToken(Map.of("sub", "user123"));
         // Normal tokens are well under 16KB
         assertTrue(token.length() < 16_384);
-        Map<String, Object> result = service.extractClaims("Bearer " + token);
+        Map<String, Object> result = service.decodeClaims("Bearer " + token).orElseThrow();
         assertEquals("user123", result.get("subject"));
-        assertEquals(true, result.get("logged_in"));
     }
 }

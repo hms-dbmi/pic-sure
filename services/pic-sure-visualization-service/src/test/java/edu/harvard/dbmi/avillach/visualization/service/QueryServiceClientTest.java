@@ -11,6 +11,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.harvard.dbmi.avillach.domain.SearchResults;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
@@ -27,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +37,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -84,7 +87,7 @@ class QueryServiceClientTest {
             .andExpect(content().string(not(containsString("resourceCredentials"))))
             .andRespond(withSuccess(objectMapper.writeValueAsString(expected), MediaType.APPLICATION_JSON));
 
-        Query query = new Query(List.of(), List.of(), null, List.of(), null, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, List.of(), null, null, null);
         Map<String, Map<String, Integer>> result =
             client.getAuthCrossCounts(query, ResultType.CATEGORICAL_CROSS_COUNT, IDENTITY, "request-1", DistributionType.CATEGORICAL);
 
@@ -102,7 +105,7 @@ class QueryServiceClientTest {
             .andExpect(header("X-User-Id", "OPEN_ACCESS:predev.example.org"))
             .andRespond(withSuccess(objectMapper.writeValueAsString(expected), MediaType.APPLICATION_JSON));
 
-        Query query = new Query(List.of(), List.of(), null, List.of(), null, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, List.of(), null, null, null);
         Map<String, Map<String, ObfuscatedCount>> result =
             client.getOpenCrossCounts(query, ResultType.CATEGORICAL_CROSS_COUNT, OPEN_IDENTITY, "request-2", DistributionType.CATEGORICAL);
 
@@ -116,7 +119,7 @@ class QueryServiceClientTest {
             .andExpect(headerDoesNotExist("X-User-Email")).andExpect(headerDoesNotExist("X-User-Roles"))
             .andExpect(headerDoesNotExist("X-User-Privileges")).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
-        Query query = new Query(List.of(), List.of(), null, List.of(), null, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, List.of(), null, null, null);
         client.getOpenCrossCounts(query, ResultType.CATEGORICAL_CROSS_COUNT, OPEN_IDENTITY, "request-3", DistributionType.CATEGORICAL);
 
         mockServer.verify();
@@ -129,7 +132,7 @@ class QueryServiceClientTest {
         mockServer.expect(requestTo(BASE_URL + "/hpds/auth/query/sync")).andExpect(jsonPath("$.resourceUUID").doesNotExist())
             .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
-        Query query = new Query(List.of(), List.of(), null, List.of(), null, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, List.of(), null, null, null);
         client.getAuthCrossCounts(query, ResultType.CATEGORICAL_CROSS_COUNT, IDENTITY, "request-4", DistributionType.CATEGORICAL);
 
         mockServer.verify();
@@ -145,7 +148,7 @@ class QueryServiceClientTest {
             .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
         Query query = new Query(
-            List.of(), List.of(new AuthorizationFilter("\\_consents\\", Set.of("phs000001.c1"))), null, List.of(), null, null, null
+            List.of(), List.of(new AuthorizationFilter("\\_consents\\", Set.of("phs000001.c1"))), Set.of(), null, List.of(), null, null, null
         );
         client.getAuthCrossCounts(query, ResultType.CATEGORICAL_CROSS_COUNT, IDENTITY, "request-5", DistributionType.CATEGORICAL);
 
@@ -160,7 +163,7 @@ class QueryServiceClientTest {
         mockServer.expect(requestTo(BASE_URL + "/hpds/auth/query/sync"))
             .andRespond(withSuccess(objectMapper.writeValueAsString(expected), MediaType.APPLICATION_JSON));
 
-        Query query = new Query(List.of(), List.of(), null, List.of(), null, null, null);
+        Query query = new Query(List.of(), List.of(), Set.of(), null, List.of(), null, null, null);
         client.getAuthCrossCounts(query, ResultType.CATEGORICAL_CROSS_COUNT, IDENTITY, "request-6", DistributionType.CATEGORICAL);
 
         ArgumentCaptor<LoggingEvent> eventCaptor = ArgumentCaptor.forClass(LoggingEvent.class);
@@ -191,7 +194,7 @@ class QueryServiceClientTest {
             .andExpect(content().json("{\"query\":{\"expectedResultType\":\"CONTINUOUS_CROSS_COUNT\"}}"))
             .andRespond(withSuccess(objectMapper.writeValueAsString(expected), MediaType.APPLICATION_JSON));
 
-        Query query = new Query(List.of("\\Nhanes\\demographics\\AGE\\"), List.of(), null, List.of(), null, null, null);
+        Query query = new Query(List.of("\\Nhanes\\demographics\\AGE\\"), List.of(), Set.of(), null, List.of(), null, null, null);
         Map<String, Map<String, Integer>> result =
             client.getAuthCrossCounts(query, ResultType.CONTINUOUS_CROSS_COUNT, IDENTITY, "request-7", DistributionType.CONTINUOUS);
 
@@ -203,6 +206,23 @@ class QueryServiceClientTest {
         assertEquals(1, event.getMetadata().get("response_series_count"));
         assertEquals(2, event.getMetadata().get("response_point_count"));
         assertEquals(List.of("\\Nhanes\\demographics\\AGE\\"), event.getMetadata().get("response_series_keys"));
+    }
+
+    @Test
+    void subQueryKeepsSampleAndClearsPicsureId() throws Exception {
+        UUID id = UUID.randomUUID();
+        mockServer.expect(requestTo(BASE_URL + "/hpds/auth/query/sync")).andExpect(request -> {
+            JsonNode sent = objectMapper.readTree(((MockClientHttpRequest) request).getBodyAsString()).path("query");
+            assertTrue(sent.path("sample").asBoolean());
+            assertFalse(sent.hasNonNull("picsureId"));
+            assertEquals(id.toString(), sent.path("id").asText());
+            assertEquals("CATEGORICAL_CROSS_COUNT", sent.path("expectedResultType").asText());
+        }).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        Query query = new Query(List.of(), List.of(), null, List.of(), null, UUID.randomUUID(), id, true);
+        client.getAuthCrossCounts(query, ResultType.CATEGORICAL_CROSS_COUNT, IDENTITY, "request-8", DistributionType.CATEGORICAL);
+
+        mockServer.verify();
     }
 
     @Test

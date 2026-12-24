@@ -12,10 +12,11 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import edu.harvard.dbmi.avillach.logging.AuditIdentity;
 import edu.harvard.dbmi.avillach.logging.LoggingClient;
 import edu.harvard.dbmi.avillach.logging.LoggingEvent;
 import edu.harvard.dbmi.avillach.logging.SessionIdResolver;
-import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditAttributes;
+import edu.harvard.hms.dbmi.avillach.commons.audit.AuditAttributes;
 import edu.harvard.hms.dbmi.avillach.hpds.processing.audit.AuditLoggingFilter;
 
 class AuditLoggingFilterTest {
@@ -160,7 +161,69 @@ class AuditLoggingFilterTest {
 
         ArgumentCaptor<LoggingEvent> captor = ArgumentCaptor.forClass(LoggingEvent.class);
         verify(loggingClient).send(captor.capture());
-        assertNull(captor.getValue().getMetadata().get("api_version"));
+        assertNull(captor.getValue().getMetadata());
+    }
+
+    @Test
+    void testControllerMetadataCannotReplaceApiVersion() throws Exception {
+        MockHttpServletRequest request = mockRequest("/PIC-SURE/v3/query", "POST");
+        AuditAttributes.putMetadata(request, "api_version", "v2");
+        AuditAttributes.putMetadata(request, "query_id", "abc-123");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(200);
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        ArgumentCaptor<LoggingEvent> captor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(loggingClient).send(captor.capture());
+        assertEquals("v3", captor.getValue().getMetadata().get("api_version"));
+        assertEquals("abc-123", captor.getValue().getMetadata().get("query_id"));
+    }
+
+    @Test
+    void testActuatorRequestIsNotAudited() throws Exception {
+        MockHttpServletRequest request = mockRequest("/actuator/health", "GET");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        verify(loggingClient, never()).send(any(LoggingEvent.class));
+        verify(loggingClient, never()).send(any(LoggingEvent.class), any(), any(), any());
+    }
+
+    @Test
+    void testThrownHandlerReportsServerErrorAndRethrows() {
+        MockHttpServletRequest request = mockRequest("/PIC-SURE/query", "POST");
+        IllegalStateException failure = new IllegalStateException("handler failed");
+
+        IllegalStateException thrown =
+            assertThrows(IllegalStateException.class, () -> filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
+                throw failure;
+            }));
+
+        assertSame(failure, thrown);
+        ArgumentCaptor<LoggingEvent> captor = ArgumentCaptor.forClass(LoggingEvent.class);
+        verify(loggingClient).send(captor.capture());
+        Map<String, Object> error = captor.getValue().getError();
+        assertNotNull(error);
+        assertEquals(500, error.get("status"));
+        assertEquals("server_error", error.get("error_type"));
+        assertEquals(Integer.valueOf(500), captor.getValue().getRequest().getStatus());
+    }
+
+    @Test
+    void testDisabledLoggingClientRethrowsHandlerException() {
+        when(loggingClient.isEnabled()).thenReturn(false);
+        MockHttpServletRequest request = mockRequest("/PIC-SURE/query", "POST");
+        IllegalStateException failure = new IllegalStateException("handler failed");
+
+        IllegalStateException thrown =
+            assertThrows(IllegalStateException.class, () -> filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
+                throw failure;
+            }));
+
+        assertSame(failure, thrown);
+        verify(loggingClient, never()).send(any(LoggingEvent.class));
     }
 
     // ---- IP extraction ----
@@ -285,10 +348,10 @@ class AuditLoggingFilterTest {
         assertEquals("server_error", error.get("error_type"));
     }
 
-    // ---- Bearer token passthrough ----
+    // ---- Service credentials are withheld from audit events ----
 
     @Test
-    void testAuthorizationHeaderPresentCallsSendWithAuthAndRequestId() throws Exception {
+    void testAuthorizationIsWithheldWhileRequestIdIsForwarded() throws Exception {
         MockHttpServletRequest request = mockRequest("/PIC-SURE/query", "POST");
         request.addHeader("Authorization", "Bearer token123");
         request.addHeader("X-Request-Id", "req-456");
@@ -298,7 +361,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         ArgumentCaptor<LoggingEvent> captor = ArgumentCaptor.forClass(LoggingEvent.class);
-        verify(loggingClient).send(captor.capture(), eq("Bearer token123"), eq("req-456"));
+        verify(loggingClient).send(captor.capture(), isNull(), eq("req-456"), eq(AuditIdentity.WITHHELD));
         verify(loggingClient, never()).send(any(LoggingEvent.class));
     }
 
@@ -312,7 +375,7 @@ class AuditLoggingFilterTest {
 
         ArgumentCaptor<LoggingEvent> captor = ArgumentCaptor.forClass(LoggingEvent.class);
         verify(loggingClient).send(captor.capture());
-        verify(loggingClient, never()).send(any(LoggingEvent.class), anyString(), anyString());
+        verify(loggingClient, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     // ---- Disabled logging client ----
@@ -328,7 +391,7 @@ class AuditLoggingFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         verify(loggingClient, never()).send(any(LoggingEvent.class));
-        verify(loggingClient, never()).send(any(LoggingEvent.class), anyString(), anyString());
+        verify(loggingClient, never()).send(any(LoggingEvent.class), any(), any(), any());
     }
 
     // ---- AuditAttributes metadata merge ----
@@ -394,6 +457,17 @@ class AuditLoggingFilterTest {
         assertEquals(Integer.valueOf(200), event.getRequest().getStatus());
         assertEquals("application/json", event.getRequest().getHttpContentType());
         assertNotNull(event.getRequest().getDuration());
+    }
+
+    @Test
+    void serviceTokenWithoutRequestIdIsAlsoWithheld() throws Exception {
+        MockHttpServletRequest request = mockRequest("/PIC-SURE/query", "POST");
+        request.addHeader("Authorization", "Bearer service-token");
+        request.addHeader("X-Picsure-Access-Type", "authorized");
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        verify(loggingClient).send(any(LoggingEvent.class), isNull(), isNull(), eq(AuditIdentity.WITHHELD));
     }
 
 }
