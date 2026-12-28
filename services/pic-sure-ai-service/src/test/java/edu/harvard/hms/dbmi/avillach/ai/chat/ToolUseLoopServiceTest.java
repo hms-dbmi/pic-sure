@@ -1234,51 +1234,66 @@ class ToolUseLoopServiceTest {
     }
 
     @Test
-    void aSelectOnlyQueryWithNoFiltersToKeepIsReadAsTheSearchThatFoundTheVariables() {
-        // Gpt-oss wrote a lookup as a select-only query in nearly every run, then retried after the refusal.
-        String selectOnly = "{\"query\":{\"select\":[\"\\\\demo\\\\age\\\\\"]}}";
+    void aSelectOnlyQueryOnAnEmptyScreenAsksTheModelOnceWhetherItWasALookup() {
+        // Gpt-oss wrote a lookup as a select-only query in nearly every run. The model decides which it was; the service does not guess.
         FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("propose_query", selectOnly),
-            doneTurn("The age variable is demo age.")
+            toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("propose_query", SELECT_AGE),
+            toolCallTurn("propose_query", "{\"search\":\"age\"}"), doneTurn("The age variable is demo age.")
         );
 
         ChatResponse response =
             new ToolUseLoopService(model, FakeToolGateway.returning(DICTIONARY_RESULT), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
 
-        assertNull(response.query(), "a select-only proposal is not surfaced as a query");
-        assertEquals("age", response.search());
-        ConversationEntry result = model.historySeenOnCall(3).get(model.historySeenOnCall(3).size() - 1);
-        assertTrue(((ConversationEntry.ToolResultEntry) result).content().contains("received"), "the model is not sent a refusal");
-    }
-
-    @Test
-    void aSelectOnlyQueryAlongsideASearchKeepsTheSearchAndDropsTheQuery() {
-        String both = "{\"search\":\"age\",\"query\":{\"select\":[\"\\\\demo\\\\age\\\\\"]}}";
-        FakeModelClient model = FakeModelClient
-            .returning(toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("propose_query", both), doneTurn("Done"));
-
-        ChatResponse response =
-            new ToolUseLoopService(model, FakeToolGateway.returning(DICTIONARY_RESULT), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
-
+        assertTrue(lastToolResult(model, 3).contains("Nothing has changed yet"), lastToolResult(model, 3));
         assertNull(response.query());
         assertEquals("age", response.search());
     }
 
     @Test
-    void aQueryWithNoFiltersIsRefusedWhenNoSearchFoundAnythingAndNothingHasFilters() {
-        String selectOnly = "{\"query\":{\"select\":[\"\\\\demo\\\\age\\\\\"]}}";
-        FakeModelClient model = FakeModelClient
-            .returning(toolCallTurn("get_concept", "{}"), toolCallTurn("propose_query", selectOnly), doneTurn("Nothing matched."));
+    void agreeingToAnOfferToAddVariablesSelectsThemWhateverTheWording() {
+        for (String message : List.of("Yes, please look at these variables.", "sure", "go for it", "those two would be great")) {
+            ConversationStore store = ToolUseLoopService.newConversationStore();
+            firstTurn(
+                store, DICTIONARY_RESULT, toolCallTurn("search_concepts", "{\"search\":\"age\"}"),
+                doneTurn("Would you like me to add these variables to your selection?")
+            );
+            ChatRequest second = new ChatRequest(message, "conv-1", "req-2", null, null, TextNode.valueOf("age"));
+            FakeModelClient model = FakeModelClient
+                .returning(toolCallTurn("propose_query", SELECT_AGE), toolCallTurn("propose_query", SELECT_AGE), doneTurn("Added."));
+
+            ChatResponse response =
+                new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8, store).handle(second, CALLER);
+
+            assertNotNull(response.query(), message + ": " + lastToolResult(model, 3));
+            assertEquals(List.of(AGE_PATH), selected(response), message);
+        }
+    }
+
+    @Test
+    void aSelectOnlyProposalWrittenAsTheReplyIsAcceptedBecauseNoModelCallIsLeftToConfirmIt() {
+        FakeModelClient model = FakeModelClient.returning(toolCallTurn("search_concepts", "{\"search\":\"age\"}"), doneTurn(SELECT_AGE));
 
         ChatResponse response =
             new ToolUseLoopService(model, FakeToolGateway.returning(DICTIONARY_RESULT), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
 
-        assertNull(response.query(), "a select-only proposal is not surfaced");
-        assertNull(response.search());
-        ConversationEntry refusal = model.historySeenOnCall(3).get(model.historySeenOnCall(3).size() - 1);
-        assertTrue(
-            ((ConversationEntry.ToolResultEntry) refusal).content().contains("would export the selected variables for every participant")
+        assertNotNull(response.query());
+        assertEquals(List.of(AGE_PATH), selected(response));
+    }
+
+    @Test
+    void aSelectOnlyQueryAlongsideASearchIsAskedAboutTooAndKeepsBothWhenSentAgain() {
+        String both = "{\"search\":\"age\",\"query\":{\"select\":[\"\\\\demo\\\\age\\\\\"]}}";
+        FakeModelClient model = FakeModelClient.returning(
+            toolCallTurn("search_concepts", "{\"search\":\"age\"}"), toolCallTurn("propose_query", both),
+            toolCallTurn("propose_query", both), doneTurn("Done")
         );
+
+        ChatResponse response =
+            new ToolUseLoopService(model, FakeToolGateway.returning(DICTIONARY_RESULT), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
+
+        assertTrue(lastToolResult(model, 3).contains("Nothing has changed yet"), lastToolResult(model, 3));
+        assertEquals(List.of(AGE_PATH), selected(response));
+        assertEquals("age", response.search());
     }
 
     @Test
@@ -1483,6 +1498,8 @@ class ToolUseLoopServiceTest {
         assertNull(response.search());
     }
 
+    private static final String SELECT_AGE = "{\"query\":{\"addSelect\":[\"\\\\demo\\\\age\\\\\"]}}";
+
     /** The researcher's query selecting {@code count} variables, each {@code \\demo\\v<i>\\}. */
     private static ChatRequest requestSelecting(int count) throws Exception {
         String paths = java.util.stream.IntStream.range(0, count).mapToObj(i -> "\"\\\\demo\\\\v" + i + "\\\\\"")
@@ -1542,8 +1559,8 @@ class ToolUseLoopServiceTest {
     void anAcceptedLookupTellsTheModelNothingWasSelected() {
         // Told only {"received":true}, the model said the variables were "now selected" when they were shown as a search.
         FakeModelClient model = FakeModelClient.returning(
-            toolCallTurn("search_concepts", "{\"search\":\"race\"}"),
-            toolCallTurn("propose_query", "{\"query\":{\"select\":[\"\\\\demo\\\\race\\\\\"]}}"), doneTurn("Done")
+            toolCallTurn("search_concepts", "{\"search\":\"race\"}"), toolCallTurn("propose_query", "{\"search\":\"race\"}"),
+            doneTurn("Done")
         );
 
         new ToolUseLoopService(model, FakeToolGateway.returning(RACE_RESULT), PROPOSE_QUERY_TOOL, 8).handle(REQUEST, CALLER);
@@ -2057,34 +2074,18 @@ class ToolUseLoopServiceTest {
 
 
     @Test
-    void aSelectOnlyLookupWithNoSearchThisTurnIsReadAsTheSearchOnScreen() {
-        ConversationStore store = ToolUseLoopService.newConversationStore();
-        firstTurn(store, DICTIONARY_RESULT, toolCallTurn("search_concepts", "{\"search\":\"age\"}"), doneTurn("Found it"));
-        // The first turn's search is what the table shows now; the researcher has no query and asks to select nothing.
-        ChatRequest second = new ChatRequest("tell me more about that one", "conv-1", "req-2", null, null, TextNode.valueOf("age"));
-        FakeModelClient model = FakeModelClient
-            .returning(toolCallTurn("propose_query", "{\"query\":{\"addSelect\":[\"\\\\demo\\\\age\\\\\"]}}"), doneTurn("Done"));
-
-        ChatResponse response = new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8, store).handle(second, CALLER);
-
-        String result = lastToolResult(model, 2);
-        assertFalse(result.contains(ProposalRules.NO_FILTERS_TO_KEEP), result);
-        assertTrue(result.contains("that did not change"), result);
-        assertNull(response.query());
-        assertNull(response.search(), "the search on screen is unchanged");
-    }
-
-    @Test
     void aSelectOnlyQueryIsAnExportOfEveryoneWhenTheResearcherAsksToAddVariables() {
         ConversationStore store = ToolUseLoopService.newConversationStore();
         firstTurn(store, DICTIONARY_RESULT, toolCallTurn("search_concepts", "{\"search\":\"age\"}"), doneTurn("Found it"));
         ChatRequest second = new ChatRequest("add that to my selected variables", "conv-1", "req-2", null, null, TextNode.valueOf("age"));
-        FakeModelClient model = FakeModelClient
-            .returning(toolCallTurn("propose_query", "{\"query\":{\"addSelect\":[\"\\\\demo\\\\age\\\\\"]}}"), doneTurn("Done"));
+        FakeModelClient model = FakeModelClient.returning(
+            toolCallTurn("propose_query", "{\"query\":{\"addSelect\":[\"\\\\demo\\\\age\\\\\"]}}"),
+            toolCallTurn("propose_query", SELECT_AGE), doneTurn("Done")
+        );
 
         ChatResponse response = new ToolUseLoopService(model, new FakeToolGateway(), PROPOSE_QUERY_TOOL, 8, store).handle(second, CALLER);
 
-        assertNotNull(response.query(), lastToolResult(model, 2));
+        assertNotNull(response.query(), lastToolResult(model, 3));
         assertEquals("[\"\\\\demo\\\\age\\\\\"]", response.query().path("select").toString());
         assertTrue(response.query().path("phenotypicClause").isMissingNode() || response.query().path("phenotypicClause").isNull());
     }
@@ -2094,6 +2095,7 @@ class ToolUseLoopServiceTest {
         ChatRequest select = new ChatRequest("Select all age variables", "c", "r", null, null, null);
         FakeModelClient model = FakeModelClient.returning(
             toolCallTurn("search_concepts", "{\"search\":\"age\"}"),
+            toolCallTurn("propose_query", "{\"query\":{\"select\":[\"\\\\demo\\\\age\\\\\"]}}"),
             toolCallTurn("propose_query", "{\"query\":{\"select\":[\"\\\\demo\\\\age\\\\\"]}}"),
             doneTurn("Age is selected for your export.")
         );

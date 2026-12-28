@@ -804,6 +804,18 @@ class WorkbenchToolsLoopTest {
         assertEquals(CLAIM, harness.loop.handle(REQUEST, CALLER).response());
     }
 
+    @Test
+    void onlyTheWorkbenchIsToldItCanLoadVariablesWithoutSelectingThem() {
+        String selectOnly = "{\"query\":{\"addSelect\":[]}}";
+        Harness workbench = new Harness(5, toolCallTurn("propose_query", selectOnly), doneTurn("ok"));
+        workbench.loop.handleWorkbench(REQUEST, CALLER);
+        Harness plain = new Harness(5, toolCallTurn("propose_query", selectOnly), doneTurn("ok"));
+        plain.loop.handle(REQUEST, CALLER);
+
+        assertEquals(ProposalRules.CONFIRM_SELECTION + ProposalRules.LOAD_INSTEAD, lastToolResult(workbench.model).content());
+        assertEquals(ProposalRules.CONFIRM_SELECTION, lastToolResult(plain.model).content());
+    }
+
     private static ModelTurnResult doneTurn(String text) {
         return new ModelTurnResult(true, text, List.of(), 10, 5);
     }

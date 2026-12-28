@@ -397,7 +397,6 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         state.removedByHand = EarlierTurns.removedPathsByHand(earlier, currentQuery, maxFilters);
         state.maxFilters = maxFilters;
         state.currentSearch = ChatStateValidator.searchText(request.search());
-        state.asksToSelect = ProposalRules.asksToSelect(request.message());
         state.asksAboutEarlierCode = ReplyText.asksAboutEarlierCode(request.message());
         // Before the request's own state, as the provenance.
         EarlierTurns.learnInto(state, earlier);
@@ -572,6 +571,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         String arguments = ReplyText.proposalArguments(text);
         if (arguments != null) {
             stats.corrections.add("proposalFromReplyText");
+            // The loop is over, so the model could not answer the question.
+            state.selectionConfirmAsked = true;
             log.debug("Reply is a proposal written as text; checking it as a propose_query call");
             dispatchToolCalls(
                 List.of(new RequestedToolCall("reply-text", ProposeQueryTool.NAME, arguments)), history, caller, state, stats
@@ -583,6 +584,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
     private void proposeCountedQuery(String text, List<ConversationEntry> history, CallerContext caller, TurnState state, TurnStats stats) {
         if (state.lastCountedQuery != null && ReplyText.claimsQueryChanged(text)) {
             stats.corrections.add("countedQueryProposal");
+            state.selectionConfirmAsked = true;
             log.debug("Reply says the query changed but nothing was proposed; checking the counted query as a propose_query call");
             String arguments = JSON.createObjectNode().set("query", state.lastCountedQuery).toString();
             dispatchToolCalls(
