@@ -20,6 +20,7 @@ import edu.harvard.hms.dbmi.avillach.mcp.codegen.AdapterSetup;
 import edu.harvard.hms.dbmi.avillach.mcp.codegen.Language;
 import edu.harvard.hms.dbmi.avillach.mcp.codegen.ResultKind;
 import edu.harvard.hms.dbmi.avillach.mcp.config.GatewayRequestInterceptor;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClients;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import io.modelcontextprotocol.common.McpTransportContext;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,7 +65,7 @@ class AdapterCodeToolTest {
             RestClient.builder().baseUrl(GATEWAY).requestInterceptor(new GatewayRequestInterceptor(GATEWAY, "mcp-token"));
         server = MockRestServiceServer.bindTo(builder).build();
         AdapterSetup setup = new AdapterSetup("https://picsure.example.org", true, false, "3.0.0", "v3.0.0");
-        tool = new AdapterCodeTool(CodegenCases.generator(setup), new DictionaryClient(builder.build()));
+        tool = new AdapterCodeTool(CodegenCases.generator(setup), new DictionaryClient(builder.build(), ConsentClients.neverAsked()));
         context = McpTransportContext.create(Map.of(CallerHeaders.KEY, new CallerHeaders(AUTHORIZATION, null, "req-1", null)));
     }
 

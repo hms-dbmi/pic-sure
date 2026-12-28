@@ -1,5 +1,6 @@
 package edu.harvard.hms.dbmi.avillach.mcp.tool;
 
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentLookupException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.client.HttpClientErrorException;
@@ -54,6 +55,9 @@ final class DictionaryCalls {
     private static <T> T send(String path, Supplier<T> call) {
         try {
             return call.get();
+        } catch (ConsentLookupException e) {
+            log.warn("Dictionary call not sent, the caller's consents are unknown: path={}", path);
+            throw ToolFailure.consentsUnavailable();
         } catch (RestClientResponseException e) {
             log.warn("Dictionary call failed: status={} path={}", e.getStatusCode().value(), path);
             throw ToolFailure.fromDownstream(e);

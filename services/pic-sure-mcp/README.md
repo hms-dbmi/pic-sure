@@ -31,6 +31,8 @@ Query calls go to two fixed paths and nowhere else. A third fixed path, `GET /hp
 
 ## Adapter code
 
+Dictionary searches show every study unless the request carries `X-PIC-SURE-Search-Scope: consented`. `pic-sure-ai-service` sends it for a signed-in researcher outside Discover, and `search_concepts`, `list_facets` and the dataset list of `authorized_study_counts` are then limited to that researcher's consents, as Explorer is. `ConsentClient` reads the consents from PSAMA once per login and remembers them for up to an hour. If the lookup fails, nothing is searched. An empty consents list means no limit, because that is what a deployment without a consent model returns; Explorer treats it the same way.
+
 `get_adapter_code` returns Python, R, or bash code that the user runs in their own environment with their own token, read from `PICSURE_TOKEN`. That code returns exact counts, participant rows, or timestamps filtered by the user's consents. The Python and R code use the `picsure` adapters. The bash script calls the authorized async query path with curl and jq, and that path appears in the script only as text: this service never calls it. The only authorized path this service calls itself is the synchronous count path, from `AuthorizedQueryClient`. `MCP_ADAPTER_BASE_URL` must be the bare site URL over `https` (plain `http` only on `localhost` or `127.0.0.1`), with no path, query, fragment, or user info, and startup fails otherwise.
 
 ## Environment
@@ -40,6 +42,7 @@ Query calls go to two fixed paths and nowhere else. A third fixed path, `GET /hp
 | `PICSURE_GATEWAY_URL` | yes, if `MCP_ENABLED=true` | The gateway's internal base URL, not httpd. Every outbound call goes here. It must be the scheme (`http` or `https`), host, and optional port alone, such as `http://gateway:8080`, with no path, query, fragment, or user info, and startup fails otherwise. |
 | `MCP_ENABLED` | no, default `false` | Switch for the service. Unset or `false`, `/mcp` answers 404 to every caller and only the health probes respond. That includes `pic-sure-ai-service`, so the assistant needs both `MCP_ENABLED=true` here and `AI_ENABLED=true` there. Use `true` or `false`: Spring also reads `yes`, `on` and `1` as true and `no`, `off` and `0` as false, and any other value, blank included, fails startup, but `AI_ENABLED` turns the assistant on only for `true`. |
 | `MCP_SERVICE_TOKEN` | yes, if `MCP_ENABLED=true` | Shared secret sent as `X-PIC-SURE-MCP-TOKEN` on loop-back calls so the gateway can mark them as MCP and exempt them from rate limiting. Use a long random value. Must match the gateway's value. |
+| `PSAMA_URL` | no, default `http://psama:8090` | PSAMA's internal base URL, a bare origin like `PICSURE_GATEWAY_URL`. Asked only for the caller's own consents (`GET /auth/user/me/consents`), when a search is limited to their studies. |
 | `MCP_ADAPTER_BASE_URL` | yes, if `MCP_ENABLED=true` | The site's public URL, written into generated adapter code. The adapters add `/picsure/...` themselves, so this is the host alone, such as `https://picsure.example.org`. |
 | `MCP_ADAPTER_INCLUDE_CONSENTS` | no, default `false` | Whether generated adapter code passes `include_consents=True`. True on BDC. |
 | `MCP_ADAPTER_SUPPORTS_GENOMIC` | no, default `false` | Whether generated adapter code declares genomic support. True where HPDS has genomic data. |

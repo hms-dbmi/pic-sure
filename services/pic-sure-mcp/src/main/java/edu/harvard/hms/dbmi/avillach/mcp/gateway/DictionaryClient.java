@@ -12,9 +12,11 @@ import java.util.List;
 
 /**
  * Calls the PIC-SURE data dictionary through the gateway, replaying the caller's headers on every request. The search and facet requests
- * send a filter with an empty consents list, the same open view the public UI gets; the concept lookups send only concept paths and carry
- * no consents field. Failures surface as {@link org.springframework.web.client.RestClientException}s for the calling tool to map, and a
- * response with no body comes back as null.
+ * send an empty consents list, the same open view the public UI gets, unless the caller's search is limited to their studies
+ * ({@link CallerHeaders#consentedSearch()}); then they send the caller's consents, as Explorer does. The concept lookups send only concept
+ * paths and carry no consents field. A limited search whose consents cannot be read is not sent and throws {@link ConsentLookupException}.
+ * Other failures surface as {@link org.springframework.web.client.RestClientException}s for the calling tool to map, and a response with no
+ * body comes back as null.
  */
 @Component
 public class DictionaryClient {
@@ -29,14 +31,17 @@ public class DictionaryClient {
     public static final String DETAIL_PATH = "/dictionary/concepts/detail";
 
     private final RestClient restClient;
+    private final ConsentClient consents;
 
     /**
      * Creates the client.
      *
      * @param restClient the gateway client
+     * @param consents looks up the consents of a caller whose search is limited to their studies
      */
-    public DictionaryClient(@Qualifier(GatewayClientConfig.GATEWAY_REST_CLIENT) RestClient restClient) {
+    public DictionaryClient(@Qualifier(GatewayClientConfig.GATEWAY_REST_CLIENT) RestClient restClient, ConsentClient consents) {
         this.restClient = restClient;
+        this.consents = consents;
     }
 
     /**
@@ -51,7 +56,7 @@ public class DictionaryClient {
      */
     public DictionaryPage searchConcepts(String search, List<FacetFilter> facets, int pageNumber, int pageSize, CallerHeaders caller) {
         return restClient.post().uri(CONCEPTS_PATH + "?page_number={p}&page_size={s}", pageNumber, pageSize).headers(caller::applyTo)
-            .contentType(MediaType.APPLICATION_JSON).body(DictionaryFilter.open(search, facets)).retrieve().body(DictionaryPage.class);
+            .contentType(MediaType.APPLICATION_JSON).body(filter(search, facets, caller)).retrieve().body(DictionaryPage.class);
     }
 
     /**
@@ -69,7 +74,7 @@ public class DictionaryClient {
         List<String> terms, List<FacetFilter> facets, int pageNumber, int pageSize, CallerHeaders caller
     ) {
         return restClient.post().uri(CONCEPTS_PATH + "?page_number={p}&page_size={s}&term_breakdown=true", pageNumber, pageSize)
-            .headers(caller::applyTo).contentType(MediaType.APPLICATION_JSON).body(DictionaryFilter.open(String.join("|", terms), facets))
+            .headers(caller::applyTo).contentType(MediaType.APPLICATION_JSON).body(filter(String.join("|", terms), facets, caller))
             .retrieve().body(DictionaryPage.class);
     }
 
@@ -82,7 +87,7 @@ public class DictionaryClient {
      */
     public List<FacetCategory> listFacets(String search, CallerHeaders caller) {
         return restClient.post().uri(FACETS_PATH).headers(caller::applyTo).contentType(MediaType.APPLICATION_JSON)
-            .body(DictionaryFilter.open(search)).retrieve().body(new ParameterizedTypeReference<List<FacetCategory>>() {});
+            .body(filter(search, List.of(), caller)).retrieve().body(new ParameterizedTypeReference<List<FacetCategory>>() {});
     }
 
     /**
@@ -108,5 +113,9 @@ public class DictionaryClient {
     public List<DictionaryConcept> conceptsDetail(List<String> conceptPaths, CallerHeaders caller) {
         return restClient.post().uri(DETAIL_PATH).headers(caller::applyTo).contentType(MediaType.APPLICATION_JSON).body(conceptPaths)
             .retrieve().body(new ParameterizedTypeReference<List<DictionaryConcept>>() {});
+    }
+
+    private DictionaryFilter filter(String search, List<FacetFilter> facets, CallerHeaders caller) {
+        return new DictionaryFilter(facets, search, caller.consentedSearch() ? consents.consents(caller) : List.of());
     }
 }

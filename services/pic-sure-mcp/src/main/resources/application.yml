@@ -52,6 +52,8 @@ picsure:
     enabled: ${MCP_ENABLED:false}
     gateway-url: ${PICSURE_GATEWAY_URL:}
     service-token: ${MCP_SERVICE_TOKEN:}
+    # Asked only for the caller's own consents. The default is the container name every deployment uses.
+    psama-url: ${PSAMA_URL:http://psama:8090}
     adapter:
       base-url: ${MCP_ADAPTER_BASE_URL:}
       include-consents: ${MCP_ADAPTER_INCLUDE_CONSENTS:false}

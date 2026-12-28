@@ -12,6 +12,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders;
 import edu.harvard.hms.dbmi.avillach.mcp.config.GatewayRequestInterceptor;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClients;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.FacetFilter;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -49,7 +50,7 @@ class ConceptSearchTermsTest {
         RestClient.Builder builder =
             RestClient.builder().baseUrl(GATEWAY).requestInterceptor(new GatewayRequestInterceptor(GATEWAY, "mcp-token"));
         server = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
-        search = new ConceptSearchTool(new DictionaryClient(builder.build()));
+        search = new ConceptSearchTool(new DictionaryClient(builder.build(), ConsentClients.neverAsked()));
         context =
             McpTransportContext.create(Map.of(CallerHeaders.KEY, new CallerHeaders(BEARER, "caller-api-key", "req-9", "203.0.113.7")));
     }

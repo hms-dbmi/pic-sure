@@ -12,6 +12,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders;
 import edu.harvard.hms.dbmi.avillach.mcp.config.GatewayRequestInterceptor;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClients;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.FacetFilter;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -44,7 +46,10 @@ class DictionaryToolsTest {
     private static final String BEARER = "Bearer caller-token";
     private static final String LEAK = "SECRET-DOWNSTREAM-BODY-7f3a";
 
+    private static final String CONSENTS = "http://psama.test:8090/auth/user/me/consents";
+
     private MockRestServiceServer server;
+    private MockRestServiceServer psamaServer;
     private ConceptSearchTool search;
     private FacetTool facets;
     private ConceptDetailTool detail;
@@ -56,7 +61,7 @@ class DictionaryToolsTest {
         RestClient.Builder builder =
             RestClient.builder().baseUrl(GATEWAY).requestInterceptor(new GatewayRequestInterceptor(GATEWAY, "mcp-token"));
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new DictionaryClient(builder.build());
+        client = new DictionaryClient(builder.build(), ConsentClients.neverAsked());
         search = new ConceptSearchTool(client);
         facets = new FacetTool(client);
         detail = new ConceptDetailTool(client);
@@ -77,6 +82,54 @@ class DictionaryToolsTest {
         assertThat(result.page()).isZero();
         assertThat(result.total()).isZero();
         assertThat(result.concepts()).isEmpty();
+    }
+
+    /** Binds one mock server to both the gateway and PSAMA, and makes the caller one whose search is limited to their studies. */
+    private void limitedToTheCallersStudies() {
+        RestClient.Builder gateway =
+            RestClient.builder().baseUrl(GATEWAY).requestInterceptor(new GatewayRequestInterceptor(GATEWAY, "mcp-token"));
+        RestClient.Builder psama = RestClient.builder().baseUrl("http://psama.test:8090");
+        server = MockRestServiceServer.bindTo(gateway).build();
+        psamaServer = MockRestServiceServer.bindTo(psama).build();
+        client = new DictionaryClient(gateway.build(), new ConsentClient(psama.build()));
+        search = new ConceptSearchTool(client);
+        facets = new FacetTool(client);
+        context = McpTransportContext.create(Map.of(CallerHeaders.KEY, new CallerHeaders(BEARER, null, "req-1", null, "user-1", true)));
+    }
+
+    @Test
+    void everySearchOfALimitedCallerSendsTheirConsentsFromOneLookup() {
+        limitedToTheCallersStudies();
+        psamaServer.expect(requestTo(CONSENTS)).andExpect(header("Authorization", BEARER))
+            .andRespond(withSuccess("{\"consents\":[\"phs000007.c1\"]}", MediaType.APPLICATION_JSON));
+        for (
+            String path : List.of(
+                "/dictionary/concepts?page_number=0&page_size=10", "/dictionary/concepts?page_number=0&page_size=10&term_breakdown=true"
+            )
+        ) {
+            server.expect(requestTo(GATEWAY + path)).andExpect(content().json("{\"consents\":[\"phs000007.c1\"]}"))
+                .andRespond(withSuccess("{\"content\":[],\"totalElements\":0}", MediaType.APPLICATION_JSON));
+        }
+        server.expect(requestTo(GATEWAY + "/dictionary/facets")).andExpect(content().json("{\"consents\":[\"phs000007.c1\"]}"))
+            .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+
+        search.searchConcepts(context, "blood pressure", null, null, null, null);
+        search.searchConcepts(context, null, List.of("sbp", "dbp"), null, null, null);
+        facets.listFacets(context, "", null, null);
+
+        server.verify();
+        psamaServer.verify();
+    }
+
+    @Test
+    void aLimitedSearchIsNotSentWhenTheConsentLookupFails() {
+        limitedToTheCallersStudies();
+        psamaServer.expect(requestTo(CONSENTS)).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).body(LEAK));
+
+        assertThatThrownBy(() -> search.searchConcepts(context, "blood pressure", null, null, null, null)).isInstanceOf(ToolFailure.class)
+            .hasMessageContaining("which studies the user can access").hasMessageNotContaining(LEAK);
+
+        server.verify();
     }
 
     @Test

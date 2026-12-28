@@ -11,6 +11,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders;
 import edu.harvard.hms.dbmi.avillach.mcp.config.GatewayRequestInterceptor;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClients;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import io.modelcontextprotocol.common.McpTransportContext;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,7 +53,7 @@ class ConceptsDetailToolTest {
         RestClient.Builder builder =
             RestClient.builder().baseUrl(GATEWAY).requestInterceptor(new GatewayRequestInterceptor(GATEWAY, "mcp-token"));
         server = MockRestServiceServer.bindTo(builder).build();
-        tool = new ConceptsDetailTool(new DictionaryClient(builder.build()));
+        tool = new ConceptsDetailTool(new DictionaryClient(builder.build(), ConsentClients.neverAsked()));
         context = McpTransportContext.create(Map.of(CallerHeaders.KEY, new CallerHeaders(BEARER, null, "req-3", null)));
     }
 

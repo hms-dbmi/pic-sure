@@ -13,6 +13,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders;
 import edu.harvard.hms.dbmi.avillach.mcp.config.GatewayRequestInterceptor;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.AuthorizedQueryClient;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClients;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.OpenQueryClient;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -56,7 +58,8 @@ class StudyCountsToolTest {
         RestClient gateway = builder.build();
         clock = new MutableClock();
         tool = new StudyCountsTool(
-            new AuthorizedQueryClient(gateway, gateway), new OpenQueryClient(gateway), new DictionaryClient(gateway), clock
+            new AuthorizedQueryClient(gateway, gateway), new OpenQueryClient(gateway),
+            new DictionaryClient(gateway, ConsentClients.neverAsked()), clock
         );
     }
 
@@ -165,6 +168,37 @@ class StudyCountsToolTest {
         assertThat(result.totalParticipants()).isEqualTo(30);
         assertThat(result.matchesTotal()).isTrue();
         assertThat(result.note()).contains("lower bound");
+        server.verify();
+    }
+
+    @Test
+    void aLimitedCallerIsCountedInTheirStudiesOnlyAndTheSharedCandidatesStayOpen() {
+        RestClient.Builder psama = RestClient.builder().baseUrl("http://psama.test:8090");
+        MockRestServiceServer.bindTo(psama).build().expect(requestTo("http://psama.test:8090/auth/user/me/consents"))
+            .andRespond(withSuccess("{\"consents\":[\"phs1.c1\"]}", MediaType.APPLICATION_JSON));
+        RestClient.Builder builder =
+            RestClient.builder().baseUrl(GATEWAY).requestInterceptor(new GatewayRequestInterceptor(GATEWAY, "mcp-token"));
+        server = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
+        RestClient gateway = builder.build();
+        tool = new StudyCountsTool(
+            new AuthorizedQueryClient(gateway, gateway), new OpenQueryClient(gateway),
+            new DictionaryClient(gateway, new ConsentClient(psama.build())), clock
+        );
+        server.expect(requestTo(OPEN)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        authorizedTotal("20");
+        server.expect(requestTo(FACETS)).andExpect(jsonPath("$.consents[0]").value("phs1.c1"))
+            .andRespond(withSuccess("[{\"name\":\"dataset_id\",\"facets\":[{\"name\":\"A\",\"count\":1}]}]", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(CANDIDATES)).andExpect(jsonPath("$.consents").isEmpty())
+            .andRespond(withSuccess("{\"content\":[{\"conceptPath\":\"\\\\A\\\\sex\\\\\"}]}", MediaType.APPLICATION_JSON));
+        authorizedCells("{\"\\\\A\\\\sex\\\\\":20}");
+
+        StudyCountsResult result = tool.handle(
+            McpTransportContext
+                .create(Map.of(CallerHeaders.KEY, new CallerHeaders("Bearer caller-token", null, "req-1", null, "user-1", true))),
+            null
+        );
+
+        assertThat(result.studies()).containsExactly(new StudyCountsResult.Study("A", 20, null));
         server.verify();
     }
 

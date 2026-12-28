@@ -39,6 +39,31 @@ class CallerHeadersTest {
     }
 
     @Test
+    void onlyTheConsentedScopeLimitsTheCallersSearch() {
+        assertThat(extractedWithScope("consented").consentedSearch()).isTrue();
+        assertThat(extractedWithScope("CONSENTED").consentedSearch()).isTrue();
+        assertThat(extractedWithScope("other").consentedSearch()).isFalse();
+        assertThat(extractedWithScope(null).consentedSearch()).isFalse();
+    }
+
+    @Test
+    void theSearchScopeIsNotReplayed() {
+        HttpHeaders headers = new HttpHeaders();
+
+        extractedWithScope("consented").applyTo(headers);
+
+        assertThat(headers.isEmpty()).isTrue();
+    }
+
+    private static CallerHeaders extractedWithScope(String scope) {
+        MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/mcp");
+        if (scope != null) {
+            servletRequest.addHeader("X-PIC-SURE-Search-Scope", scope);
+        }
+        return CallerHeaders.from(CallerHeaders.extract(ServerRequest.create(servletRequest, List.of())));
+    }
+
+    @Test
     void extractorLeavesMissingHeadersNull() {
         McpTransportContext context = CallerHeaders.extract(ServerRequest.create(new MockHttpServletRequest("POST", "/mcp"), List.of()));
 

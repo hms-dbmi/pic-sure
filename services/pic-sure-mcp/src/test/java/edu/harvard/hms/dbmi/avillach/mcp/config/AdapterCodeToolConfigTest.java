@@ -109,7 +109,7 @@ class AdapterCodeToolConfigTest {
     @Test
     void theSetupBeanCopiesTheAdapterProperties() {
         McpProperties properties = new McpProperties(
-            true, "http://gateway", "token", new McpProperties.Adapter("https://picsure.test", true, true, "3.1.0", null)
+            true, "http://gateway", "token", "http://psama", new McpProperties.Adapter("https://picsure.test", true, true, "3.1.0", null)
         );
 
         assertThat(new AdapterCodeToolConfig().adapterSetup(properties))
@@ -119,7 +119,7 @@ class AdapterCodeToolConfigTest {
     @Test
     void theSetupBeanDropsTheBaseUrlTrailingSlashOnce() {
         McpProperties properties = new McpProperties(
-            true, "http://gateway", "token", new McpProperties.Adapter("https://aio.example.org/", false, false, null, null)
+            true, "http://gateway", "token", "http://psama", new McpProperties.Adapter("https://aio.example.org/", false, false, null, null)
         );
 
         assertThat(new AdapterCodeToolConfig().adapterSetup(properties).baseUrl()).isEqualTo("https://aio.example.org");

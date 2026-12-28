@@ -109,6 +109,32 @@ class GatewayMcpToolGatewayTest {
     }
 
     @Test
+    void anAuthorizedCallersSearchIsLimitedToTheirStudies() {
+        callSearchAs(new CallerContext("Bearer caller-token", "req-1", "user-1", "authorized"));
+
+        server.verify(
+            postRequestedFor(urlEqualTo("/mcp")).withHeader("X-PIC-SURE-Search-Scope", equalTo("consented"))
+                .withRequestBody(matchingJsonPath("$.method", equalTo("tools/call")))
+        );
+    }
+
+    @Test
+    void anOpenAccessCallersSearchIsNotLimited() {
+        callSearchAs(new CallerContext("Bearer caller-token", "req-1", "user-1", "authorized").asOpenAccess());
+
+        server.verify(
+            postRequestedFor(urlEqualTo("/mcp")).withoutHeader("X-PIC-SURE-Search-Scope")
+                .withRequestBody(matchingJsonPath("$.method", equalTo("tools/call")))
+        );
+    }
+
+    private void callSearchAs(CallerContext caller) {
+        server.stubFor(post(urlEqualTo("/mcp")).withRequestBody(matchingJsonPath("$.method", equalTo("tools/call"))).willReturn(okRpc("""
+            {"jsonrpc":"2.0","id":2,"result":{"isError":false,"structuredContent":{"total":1}}}""")));
+        gateway.callTool("search_concepts", "{}", caller);
+    }
+
+    @Test
     void aBlankServiceTokenFailsFastAtStartupWhenTheAssistantIsEnabled() {
         assertThrows(
             IllegalStateException.class,
