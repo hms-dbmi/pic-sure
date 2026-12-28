@@ -1,9 +1,9 @@
 name: Quality Gates
 
-# Extra evidence for low-risk PRs, which skip human review: whether a PR adds duplicated code.
+# Extra evidence for reviewers: whether a PR adds duplicated code.
 # Diff coverage lives in github-actions-test.yml so it can reuse the full build's JaCoCo reports.
 # Both run for every PR, not just risk:low ones, so the numbers are always visible. Make them
-# required checks in the branch ruleset: they are what stands in for a reviewer on risk:low PRs.
+# required checks in the branch ruleset.
 #
 # Secret scanning (and optional CodeQL SAST, off by default) are repo settings, not workflows: see RISK_REVIEW.md.
 on:

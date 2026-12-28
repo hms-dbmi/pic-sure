@@ -10,7 +10,7 @@ updates:
       - 'dependencies'
 
   # Keeps the SHA-pinned actions current. These PRs edit .github/, so the risk classifier
-  # always sends them to a human; that is intended.
+  # always labels them risk:needs-review; that is intended.
   # One label only: label-checker.yml requires exactly one of its release labels.
   - package-ecosystem: 'github-actions'
     directory: '/'
@@ -21,7 +21,7 @@ updates:
     labels:
       - 'ignore-for-release'
 
-  # Tools the risk workflows run (jscpd). Also under .github/, so always human-reviewed.
+  # Tools the risk workflows run (jscpd). Also under .github/, so always labelled risk:needs-review.
   - package-ecosystem: 'npm'
     directory: '/.github/scripts/risk'
     schedule:

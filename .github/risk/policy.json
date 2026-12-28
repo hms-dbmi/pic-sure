@@ -3,12 +3,6 @@
   "allowForks": false,
   "labels": { "low": "risk:low", "review": "risk:needs-review" },
 
-  "review": {
-    "checkName": "Review policy",
-    "minApprovals": 1,
-    "requireApprovalOnLatestCommit": false
-  },
-
   "limits": {
     "maxChangedLines": 450,
     "maxFiles": 10,
