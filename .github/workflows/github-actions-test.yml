@@ -16,9 +16,7 @@ concurrency:
 
 jobs:
   # SECURITY: this job runs PR code (the build and its tests), so its token stays read-only and
-  # is not left in .git/config. With checks: write, test code could post a fake "Review policy"
-  # check run as the github-actions app. Jobs that write (report, below) only read artifacts.
-  # A PR that adds its own workflow is not stopped here; code-owner review of .github/ is (RISK_REVIEW.md).
+  # is not left in .git/config. Jobs that write (report, below) only read artifacts.
   build:
     name: Full reactor
     runs-on: ubuntu-latest
@@ -138,7 +136,7 @@ jobs:
           fi
           node ../.github/scripts/risk/diff-coverage.mjs jacoco "${reports[@]}"
 
-  # Unit tests for the risk classifier and review-policy scripts. Needs no dependencies, so it
+  # Unit tests for the risk scripts. Needs no dependencies, so it
   # runs on every PR and push; without it a change to .github/scripts/risk or policy.json could
   # break the classifier unnoticed.
   risk-scripts:

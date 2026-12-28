@@ -305,7 +305,7 @@ export function evaluate({ pr, files, policy }) {
   return { risk: findings.some((x) => x.level === 'block') ? 'review' : 'low', findings, stats, bot };
 }
 
-export function renderReport({ result, sha, reviewText }) {
+export function renderReport({ result, sha }) {
   const blocks = result.findings.filter((f) => f.level === 'block');
   const notes = result.findings.filter((f) => f.level === 'note');
   const lines = [];
@@ -320,24 +320,11 @@ export function renderReport({ result, sha, reviewText }) {
     if (blocks.length > 25) lines.push(`| | | ...and ${blocks.length - 25} more |`);
   }
   for (const n of notes) lines.push('', `- ${n.message}`);
-  if (reviewText) lines.push('', `**Review policy:** ${reviewText}`);
   lines.push(
     '',
     `<sub>${result.stats.files} file(s), ${result.stats.changedLines} changed line(s) · evaluated \`${(sha || '').slice(0, 7)}\` · re-evaluated on every push</sub>`,
   );
   return lines.join('\n');
-}
-
-// Body for POST /check-runs. A pending decision stays in_progress, which blocks merge
-// like any unfinished required check; success and failure complete the run.
-export function checkRunPayload({ name, sha, result, review }) {
-  const state = review.state === 'pending' ? { status: 'in_progress' } : { status: 'completed', conclusion: review.state };
-  return {
-    name,
-    head_sha: sha,
-    ...state,
-    output: { title: review.description, summary: renderReport({ result, sha, reviewText: review.description }) },
-  };
 }
 
 export function parseLcov(text) {
@@ -418,27 +405,6 @@ export function diffCoverage(addedByFile, cov) {
     if (ft) perFile.push({ file, covered: fc, total: ft, uncovered });
   }
   return { covered, total, pct: total === 0 ? 100 : (covered / total) * 100, perFile, missing };
-}
-
-export function reviewDecision({ pr, reviews, risk, policy }) {
-  const latest = new Map();
-  for (const r of reviews) {
-    if (!r.user || !['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) continue;
-    latest.set(r.user.login, r); // API order is chronological; COMMENTED reviews never change state
-  }
-  const humans = [...latest.values()].filter((r) => r.user.type === 'User');
-  const changes = humans.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
-  const latestOnly = policy.review.requireApprovalOnLatestCommit !== false;
-  const approvals = humans
-    .filter((r) => r.state === 'APPROVED' && r.user.login !== pr.user.login && (!latestOnly || r.commit_id === pr.head.sha))
-    .map((r) => r.user.login);
-  const min = policy.review.minApprovals;
-  const cut = (state, description) => ({ state, description: description.slice(0, 140), approvals, changes });
-  if (changes.length) return cut('failure', `Changes requested by ${changes.join(', ')}`);
-  if (risk === 'low') return cut('success', 'Low risk: no human review required');
-  if (approvals.length >= min) return cut('success', `Human review done: approved by ${approvals.join(', ')}`);
-  const where = latestOnly ? ' on the latest commit' : '';
-  return cut('pending', `Needs ${min} human approval(s)${where} (${approvals.length} so far): risk:needs-review`);
 }
 
 // Line range of one side of a jscpd clone. jscpd reports { name, start, end, startLoc: { line }, endLoc: { line } };
