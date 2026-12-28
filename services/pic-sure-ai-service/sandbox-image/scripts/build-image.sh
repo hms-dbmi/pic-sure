@@ -22,7 +22,12 @@ fi
 # sha256sum on Linux, shasum on macOS
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
-"$runtime" build --platform "$platform" --no-cache --tag "$tag" .
+build_args=(--platform "$platform" --no-cache --tag "$tag")
+# With a docker-container builder, as on Jenkins, Docker leaves the image in the build cache unless told to load it. Podman always keeps it.
+if [[ "$runtime" == docker ]]; then
+    build_args+=(--load)
+fi
+"$runtime" build "${build_args[@]}" .
 # Some runtimes will not overwrite an existing tarball, and loading a stale one brings the old image back.
 rm -f "$out"
 "$runtime" save --output "$out" "$tag"
