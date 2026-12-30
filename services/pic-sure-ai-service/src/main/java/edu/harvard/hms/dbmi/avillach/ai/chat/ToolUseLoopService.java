@@ -144,6 +144,11 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         "Not run: the limit on tool calls for this message is reached. Do not call any more tools. Answer the researcher now in words, "
             + "using only the tool results you already have; if nothing matched, say so and suggest what they could search for instead.";
 
+    /** For a step the model sent together with one that failed: run anyway, it would report the earlier data as the new. */
+    static final String EARLIER_STEP_FAILED_RESULT =
+        "Not run: a step before this one in the same reply failed, so this one could have used the wrong data. Read that step's result, "
+            + "put it right, then send this one again.";
+
     /** gpt-oss retries a failing call with small argument changes that can't fix a server-side error, burning the iteration cap. */
     static final int MAX_REPEATED_FAILURES = 3;
 
@@ -378,6 +383,9 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
                 systemPrompt + " " + WORKBENCH_PROMPT + " " + (workbenchTools.imagesOn() ? CHART_IMAGES_PROMPT : CHART_TEXT_ONLY_PROMPT);
             if (workbenchTools.reportsOn()) {
                 systemPrompt = systemPrompt + " " + REPORT_PROMPT;
+                if (workbenchTools.isReportOutOfDate(owner, request.conversationId())) {
+                    systemPrompt = systemPrompt + " " + WorkbenchTools.REPORT_OUT_OF_DATE;
+                }
             }
         }
         if (paper != null) {
@@ -721,6 +729,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
     private void dispatchToolCalls(
         List<RequestedToolCall> toolCalls, List<ConversationEntry> history, CallerContext caller, TurnState state, TurnStats stats
     ) {
+        boolean stepFailed = false;
         for (RequestedToolCall call : toolCalls) {
             log.debug(
                 "Tool call requested: name={} id={} {}", LogSanitizer.clean(call.name()), LogSanitizer.clean(call.id()),
@@ -728,12 +737,16 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             );
             long start = System.nanoTime();
             JsonNode arguments = readJson(call.argumentsJson());
-            state.analysisStepCalled |= WorkbenchTools.ANALYSIS_STEPS.contains(call.name());
             int runsBefore = state.codeRuns;
             state.cellOutcome = null;
+            boolean analysisStep = WorkbenchTools.ANALYSIS_STEPS.contains(call.name());
+            state.analysisStepCalled |= analysisStep;
             ToolResult result = state.toolsStopped ? ToolResult.failure(CAP_REACHED_RESULT)
-                : withRepeatedFailureCheck(call, callToolSafely(call, arguments, caller, state), state);
+                : analysisStep && stepFailed ? ToolResult.failure(EARLIER_STEP_FAILED_RESULT)
+                    : withRepeatedFailureCheck(call, callToolSafely(call, arguments, caller, state), state);
             stats.codeRan |= state.codeRuns > runsBefore;
+            stepFailed |= WorkbenchTools.DATA_STEPS.contains(call.name())
+                && (result.error() || state.cellOutcome != null && state.cellOutcome != CellOutcome.SUCCEEDED);
             if (WorkbenchTools.RUN_CODE.equals(call.name()) && state.cellOutcome != null) {
                 // Only a cell the kernel ran is kept, with how it ended. Its output is not: that is derived from patient data and nothing
                 // reads it back. A workbench failure says nothing about the cell, so it keeps nothing.

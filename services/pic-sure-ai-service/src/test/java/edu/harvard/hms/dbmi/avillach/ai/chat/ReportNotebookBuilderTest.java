@@ -42,8 +42,10 @@ class ReportNotebookBuilderTest {
         outputs.put("c1", List.of());
     }
 
+    private String code = "df.plot()\nshow()";
+
     private List<JsonNode> cells() throws Exception {
-        LoggedCell cell = new LoggedCell("c1", "df.plot()\nshow()", CellOutcome.SUCCEEDED, List.of(), false, null, "view-1");
+        LoggedCell cell = new LoggedCell("c1", code, CellOutcome.SUCCEEDED, List.of(), false, null, "view-1");
         byte[] file = ReportNotebookBuilder.build(new ReportDraft("My report", sections, true, true), Map.of("c1", cell), outputs, loads);
         JsonNode notebook = JSON.readTree(file);
         assertThat(notebook.path("nbformat").asInt()).isEqualTo(4);
@@ -103,6 +105,18 @@ class ReportNotebookBuilderTest {
         loads = List.of(new LoadedData("cohort-2.csv", -1, List.of("age"), List.of()), new LoadedData("../x", 1, List.of("no"), List.of()));
         assertThat(texts().get(methods + 1))
             .isEqualTo("### Data\n\n`cohort-2.csv`\n\n- Rows: not recorded\n- Variables: `age`\n- No filters");
+    }
+
+    @Test
+    void onlyTheFilesTheReportsCodeReadsAreListed() throws Exception {
+        loads = List.of(
+            new LoadedData("cohort-1a.csv", 8487, List.of("age"), List.of()),
+            new LoadedData("cohort-2b.csv", 4964, List.of("age"), List.of())
+        );
+        code = "df = pd.read_csv('cohort-2b.csv')";
+
+        assertThat(String.join("\n", texts())).doesNotContain("cohort-1a.csv").contains("- Rows: 4964");
+        assertThat(texts().get(1)).endsWith("- `cohort-2b.csv`");
     }
 
     @Test
@@ -188,4 +202,23 @@ class ReportNotebookBuilderTest {
             assertThat(cell.has("outputs")).isEqualTo("code".equals(cell.path("cell_type").asText()));
         }
     }
+
+    @Test
+    void theNoteNamesNumbersInTheResultsThatNoShownResultHas() throws Exception {
+        sections.put(Section.RESULTS, List.of(new ReportDraft.Text("Mean 46.0 (SD 17.0)"), new ReportDraft.Cell("c1", "Mean 46.0")));
+        outputs.put("c1", List.of(new CellOutput.TextItem("stdout", "Mean = 46.0, SD = 20.2", null)));
+
+        assertThat(texts().get(1)).contains(ReportNotebookBuilder.NOT_SHOWN + "17.0.").doesNotContain("46.0");
+    }
+
+    @Test
+    void theNoteNamesNoNumbersWhenAllAreShownOrTheResultsAreGone() throws Exception {
+        sections.put(Section.RESULTS, List.of(new ReportDraft.Text("Mean 46.0"), new ReportDraft.Cell("c1", null)));
+        outputs.put("c1", List.of(new CellOutput.TextItem("stdout", "Mean = 46.0", null)));
+        assertThat(texts().get(1)).doesNotContain(ReportNotebookBuilder.NOT_SHOWN);
+
+        outputs.clear();
+        assertThat(texts().get(1)).doesNotContain(ReportNotebookBuilder.NOT_SHOWN);
+    }
+
 }

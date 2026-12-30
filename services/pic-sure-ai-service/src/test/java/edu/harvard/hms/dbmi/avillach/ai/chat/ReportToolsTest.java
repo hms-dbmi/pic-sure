@@ -230,6 +230,32 @@ class ReportToolsTest {
     }
 
     @Test
+    void aCheckedReportsCellsCannotBeChangedInTheSameMessage() {
+        ran("a");
+        ran("b");
+        savedAllButResults();
+        assertThat(save("{\"sections\":[" + cells("c1") + "],\"done\":true}").error()).isFalse();
+
+        String again = "{\"language\":\"python\",\"code\":\"a2\",\"replaces\":[\"c1\"]}";
+        assertThat(call("run_code", again).content()).isEqualTo(WorkbenchTools.REPORT_CHECKED_RESULT);
+        assertThat(call("drop_cell", "{\"cell_id\":\"c1\"}").content()).isEqualTo(WorkbenchTools.REPORT_CHECKED_RESULT);
+        assertThat(log().readyReport()).isPresent();
+
+        assertThat(call("drop_cell", "{\"cell_id\":\"c2\"}").error()).as("a cell the report does not use").isFalse();
+        assertThat(log().readyReport()).isPresent();
+    }
+
+    @Test
+    void aReportsCellsCanBeFixedWhenTheCheckDidNotMatch() {
+        ran("a");
+        savedAllButResults();
+        workbench.nextReplay = new ReplayResult(List.of(new OutputHashes("x", "y")), List.of(CellOutcome.SUCCEEDED));
+        save("{\"sections\":[" + cells("c1") + "],\"done\":true}");
+
+        ran("a2", "c1");
+    }
+
+    @Test
     void aMismatchStillSavesTheReportButNotAsReproduced() {
         ran("a");
         savedAllButResults();
@@ -290,4 +316,31 @@ class ReportToolsTest {
         assertThat(call("read_results", "{}").content()).isEqualTo("Unknown tool: read_results");
         assertThat(save(report("T", text("methods", "m"))).content()).isEqualTo("Unknown tool: save_report");
     }
+
+    @Test
+    void doneAsksOnceAboutNumbersInTheResultsThatNoCellShowed() {
+        ran("a");
+        shows("view-1", "Mean = 46.0, SD = 20.2");
+        savedAllButResults();
+        String results = "{\"section\":\"results\",\"items\":[{\"markdown\":\"Mean 46.0 (SD 17.0)\"},{\"cell_id\":\"c1\"}]}";
+
+        ToolResult first = save("{\"sections\":[" + results + "],\"done\":true}");
+
+        assertThat(first.error()).isTrue();
+        assertThat(first.content()).contains("17.0").contains("read_results").doesNotContain("46.0").doesNotContain("20.2");
+        assertThat(workbench.replays).isEmpty();
+        assertThat(log().readyReport()).isEmpty();
+        assertThat(save("{\"done\":true}").error()).as("a figure worked out from others is allowed").isFalse();
+        assertThat(log().readyReport()).isPresent();
+    }
+
+    @Test
+    void doneDoesNotAskWhenACellsResultsAreGone() {
+        ran("a");
+        savedAllButResults();
+        String results = "{\"section\":\"results\",\"items\":[{\"markdown\":\"SD 17.0\"},{\"cell_id\":\"c1\"}]}";
+
+        assertThat(save("{\"sections\":[" + results + "],\"done\":true}").error()).isFalse();
+    }
+
 }

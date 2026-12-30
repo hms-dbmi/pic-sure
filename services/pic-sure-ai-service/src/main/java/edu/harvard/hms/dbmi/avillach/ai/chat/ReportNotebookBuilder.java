@@ -2,6 +2,7 @@ package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,6 +29,9 @@ final class ReportNotebookBuilder {
     static final String NOT_CONFIRMED =
         "Not reproduced: the assistant ran this code again in a clean session, and either the check did not finish or at least one result "
             + "came out different. Run it yourself before relying on the results.";
+    static final String NOT_SHOWN =
+        "**Check these numbers first.** The Results text gives them, but no result in this file shows them. Some may be worked out from "
+            + "results that are shown: ";
     static final String REFERENCES_TO_FILL = "_To be filled in by the researcher._";
     static final String CHECK_CITATION = "_Written by the assistant from the attached paper. Check this citation._";
     static final String DATA_CITATION = "**Data citation:** _to be added._";
@@ -50,13 +54,14 @@ final class ReportNotebookBuilder {
         ObjectNode notebook = NotebookBuilder.empty();
         ArrayNode cells = (ArrayNode) notebook.path("cells");
         int[] counter = {0};
+        List<LoadedData> used = usedBy(draft, cellsById, loads);
         cells.add(NotebookBuilder.markdown(counter, "# " + draft.title()));
-        cells.add(NotebookBuilder.markdown(counter, note(draft, loads)));
+        cells.add(NotebookBuilder.markdown(counter, note(draft, used, outputsById)));
         for (Section section : Section.values()) {
             List<ReportDraft.Item> items = draft.sections().getOrDefault(section, List.of());
             cells.add(NotebookBuilder.markdown(counter, "## " + section.heading()));
             if (section == Section.METHODS) {
-                cells.add(NotebookBuilder.markdown(counter, data(loads)));
+                cells.add(NotebookBuilder.markdown(counter, data(used)));
             }
             for (ReportDraft.Item item : items) {
                 switch (item) {
@@ -77,9 +82,27 @@ final class ReportNotebookBuilder {
         return NotebookBuilder.write(notebook);
     }
 
-    private static String note(ReportDraft draft, List<LoadedData> loads) {
+    /** @return the loads the report's code names, or all of them when it names none, such as when it builds the file name */
+    private static List<LoadedData> usedBy(ReportDraft draft, Map<String, LoggedCell> cellsById, List<LoadedData> loads) {
+        String code =
+            draft.cellIds().stream().map(cellsById::get).filter(Objects::nonNull).map(LoggedCell::code).collect(Collectors.joining("\n"));
+        List<LoadedData> named = loads.stream().filter(load -> code.contains(load.file())).toList();
+        return named.isEmpty() ? loads : named;
+    }
+
+    /** @return the line naming numbers no result shows, or nothing when there are none or a cell's results are gone */
+    private static String notShown(ReportDraft draft, Map<String, List<CellOutput.Item>> outputsById) {
+        if (!outputsById.keySet().containsAll(draft.cellIds())) {
+            return "";
+        }
+        List<String> shown = draft.cellIds().stream().flatMap(id -> outputsById.get(id).stream()).map(ReportNumbers::shownIn).toList();
+        List<String> missing = ReportNumbers.notShown(ReportNumbers.resultsText(draft), shown);
+        return missing.isEmpty() ? "" : "\n\n" + NOT_SHOWN + String.join(", ", missing) + ".";
+    }
+
+    private static String note(ReportDraft draft, List<LoadedData> loads, Map<String, List<CellOutput.Item>> outputsById) {
         String reproduced = draft.reproduced() ? DownloadHeader.REPRODUCED : NOT_CONFIRMED;
-        return DRAFT_NOTE + "\n\n" + reproduced + "\n\n" + NotebookBuilder.howToRun(usableFiles(loads));
+        return DRAFT_NOTE + notShown(draft, outputsById) + "\n\n" + reproduced + "\n\n" + NotebookBuilder.howToRun(usableFiles(loads));
     }
 
     private static List<String> usableFiles(List<LoadedData> loads) {

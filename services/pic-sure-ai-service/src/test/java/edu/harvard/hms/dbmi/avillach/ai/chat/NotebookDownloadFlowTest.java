@@ -69,6 +69,7 @@ class NotebookDownloadFlowTest {
 
     private static final class ScriptedModel implements ConverseModelClient {
         private final Deque<ModelTurnResult> script = new ArrayDeque<>();
+        String systemPrompt;
 
         ScriptedModel then(ModelTurnResult turn) {
             script.add(turn);
@@ -77,6 +78,7 @@ class NotebookDownloadFlowTest {
 
         @Override
         public ModelTurnResult send(String systemPrompt, List<ConversationEntry> history, List<ToolDefinition> tools) {
+            this.systemPrompt = systemPrompt;
             return script.poll();
         }
     }
@@ -221,8 +223,13 @@ class NotebookDownloadFlowTest {
         assertFalse(body(report).contains("CANARY"), "a table that is too long is not in it");
         assertFalse(body(download.download("conv-1", "ipynb", RESEARCHER)).contains("Female"), "the code download still has no output");
 
-        ChatResponse replaced = turn(new ScriptedModel().then(toolCall("run_code", run(BAD, "c1"))).then(done("Changed.")));
+        ScriptedModel change = new ScriptedModel().then(toolCall("run_code", run(BAD, "c1"))).then(done("Changed."));
+        ChatResponse replaced = turn(change);
         assertEquals("available", replaced.report());
+        assertFalse(change.systemPrompt.contains(WorkbenchTools.REPORT_OUT_OF_DATE), "it was still current when that message began");
+        ScriptedModel next = new ScriptedModel().then(done("I will write it again."));
+        turn(next);
+        assertTrue(next.systemPrompt.contains(WorkbenchTools.REPORT_OUT_OF_DATE));
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, download.download("conv-1", "report", RESEARCHER).getStatusCode());
     }
 }

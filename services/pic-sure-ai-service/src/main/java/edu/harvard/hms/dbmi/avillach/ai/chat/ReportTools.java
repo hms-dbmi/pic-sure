@@ -52,6 +52,10 @@ class ReportTools {
     static final String NO_PAPER = "There is no attached paper, so leave the references section out. The researcher fills it in.";
     static final String CITE_PAPER =
         "The report is not finished: write references, citing the attached paper from its own text, then set done to true.";
+    static final String CHECK_NUMBERS =
+        "The report is saved but not finished. Its results text or captions have numbers that no cell in the report shows. Call read_results, "
+            + "correct each one that is wrong or that no cell printed, and save the results section again. Keep one only if you worked it "
+            + "out from printed results. Then set done to true. The numbers: ";
     static final String NO_LOADING_MARKUP =
         "Report text and captions cannot hold images or HTML tags. The service adds the charts: name the cell instead. Write a less-than "
             + "sign with a space after it.";
@@ -178,15 +182,16 @@ class ReportTools {
     }
 
     /** Checks the whole call before saving any of it, so a refused call changes nothing. */
-    Saved save(JsonNode arguments, CellLog cellLog, boolean withPaper) {
+    Saved save(JsonNode arguments, String owner, CellLog cellLog, TurnState state) {
         try {
-            return checkAndSave(arguments, cellLog, withPaper);
+            return checkAndSave(arguments, owner, cellLog, state);
         } catch (Refused e) {
             return new Saved(ToolResult.failure(e.getMessage()), null, List.of());
         }
     }
 
-    private Saved checkAndSave(JsonNode arguments, CellLog cellLog, boolean withPaper) {
+    private Saved checkAndSave(JsonNode arguments, String owner, CellLog cellLog, TurnState state) {
+        boolean withPaper = state.paper != null;
         if (!arguments.isObject()) {
             throw new Refused("The arguments for save_report are not valid JSON, or not a JSON object. Send fewer sections in each call.");
         }
@@ -231,6 +236,13 @@ class ReportTools {
                     : draft.cellIds().isEmpty()
                         ? "The report is not finished: it shows no results. Put at least one {\"cell_id\": ...} in it."
                         : draft.cellIds().stream().filter(id -> !kept.containsKey(id)).findFirst().map(ReportTools::notKept).orElse(null);
+            if (gap == null && !state.askedAboutReportNumbers) {
+                List<String> notShown = numbersNotShown(draft, owner, kept);
+                if (!notShown.isEmpty()) {
+                    state.askedAboutReportNumbers = true;
+                    gap = CHECK_NUMBERS + String.join(", ", notShown) + ".";
+                }
+            }
             cellLog.saveReport(draft);
             return gap != null ? new Saved(ToolResult.failure(gap), draft, List.of())
                 : new Saved(null, draft, draft.cellIds().stream().map(kept::get).toList());
@@ -246,6 +258,19 @@ class ReportTools {
         }
         answer.put("next", "Save the sections still to write, then set done to true. The report cannot be downloaded until then.");
         return new Saved(ToolResult.success(answer.toString()), draft, List.of());
+    }
+
+    /** Compares with only what the model may see, so its answer tells the model nothing about a result that was held back from it. */
+    private List<String> numbersNotShown(ReportDraft draft, String owner, Map<String, LoggedCell> kept) {
+        List<String> shown = new ArrayList<>();
+        for (String id : draft.cellIds()) {
+            Optional<ModelView> view = view(owner, kept.get(id));
+            if (view.isEmpty()) {
+                return List.of();
+            }
+            shown.add(view.get().content().toString());
+        }
+        return ReportNumbers.notShown(ReportNumbers.resultsText(draft), shown);
     }
 
     private static String title(JsonNode requested, String before) {

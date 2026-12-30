@@ -89,6 +89,8 @@ class WorkbenchTools {
     /** The tools that compute something, fetch the data for it, or show results of it, so a reply after one may speak of code that ran. */
     static final Set<String> ANALYSIS_STEPS =
         Set.of(RUN_CODE, LOAD_COHORT, LOAD_VARIANTS, RERUN_ALL, ReportTools.READ_RESULTS, ReportTools.SAVE_REPORT);
+    /** The steps later code builds on: when one fails, the kernel still holds whatever was there before it. */
+    static final Set<String> DATA_STEPS = Set.of(RUN_CODE, LOAD_COHORT, LOAD_VARIANTS);
     /** The longest markdown item save_notebook accepts, so a notebook of the model's words stays a notebook and not a document dump. */
     static final int MAX_MARKDOWN_CHARS = 20_000;
     /** The most messages one turn may send with update_user. */
@@ -145,6 +147,13 @@ class WorkbenchTools {
         "This code was not run: head() and tail() show rows of patient data, which is not allowed. Use describe_data for the columns, "
             + "value_counts() for a categorical column and describe() for a numeric one. head() is fine on a summary, such as "
             + "value_counts().head(10). Take the rows out and call run_code again.";
+    static final String REPORT_OUT_OF_DATE =
+        "The draft report saved earlier in this conversation is out of date, because cells in it were replaced or dropped since, so the "
+            + "researcher cannot download it. When they ask for a report, do not say it is done: write it again with save_report, every "
+            + "section, using the cells kept now.";
+    static final String REPORT_CHECKED_RESULT =
+        "Not done: the draft report is saved and checked, and this would change a cell it uses, so the researcher could no longer download "
+            + "it. The report is finished. Tell the researcher it is ready.";
     static final String UPDATE_FIRST_RESULT =
         "Send the researcher an update first: call update_user with the cohort and how each variable matches, then load.";
     private static final String NO_KEPT_CELLS_RESULT =
@@ -460,6 +469,12 @@ class WorkbenchTools {
     /** @return whether the model may write a draft report */
     boolean reportsOn() {
         return reports != null && reports.enabled();
+    }
+
+    /** @return whether a finished report can no longer be downloaded, because a cell in it was replaced or dropped after it was saved */
+    boolean isReportOutOfDate(String owner, String conversationId) {
+        CellLog cellLog = logs.forKey(new ConversationStore.Key(owner, conversationId));
+        return cellLog.report().filter(ReportDraft::done).isPresent() && cellLog.readyReport().isEmpty();
     }
 
     /** @return "ready" when a draft report can be downloaded, "available" when one could be written, or null */
@@ -815,6 +830,9 @@ class WorkbenchTools {
                             + "the cell_id a run_code call returned."
                     );
                 }
+                if (state.checkedReportCells.contains(id)) {
+                    return ToolResult.failure(REPORT_CHECKED_RESULT);
+                }
                 if (!replaces.contains(id)) {
                     replaces.add(id);
                 }
@@ -903,7 +921,7 @@ class WorkbenchTools {
     /** Saves what the model wrote of a report. A finished one has its cells replayed, which decides only what the report says of itself. */
     private ToolResult saveReport(JsonNode arguments, String owner, TurnState state) {
         CellLog cellLog = logs.forKey(new ConversationStore.Key(owner, state.conversationId));
-        ReportTools.Saved saved = reports.save(arguments, cellLog, state.paper != null);
+        ReportTools.Saved saved = reports.save(arguments, owner, cellLog, state);
         if (saved.result() != null) {
             return saved.result();
         }
@@ -914,9 +932,10 @@ class WorkbenchTools {
         if (state.codeRuns >= maxRunsPerTurn) {
             return refuseOverRunLimit(state);
         }
-        return replayAndReport(
-            owner, state, saved.toCheck(), ReportTools.SAVE_REPORT, matched -> cellLog.saveReport(saved.draft().finished(matched))
-        );
+        return replayAndReport(owner, state, saved.toCheck(), ReportTools.SAVE_REPORT, matched -> {
+            cellLog.saveReport(saved.draft().finished(matched));
+            state.checkedReportCells = matched ? Set.copyOf(saved.draft().cellIds()) : Set.of();
+        });
     }
 
     private static List<String> idsOf(List<LoggedCell> cells) {
@@ -1065,6 +1084,9 @@ class WorkbenchTools {
         String id = arguments.isObject() && arguments.path("cell_id").isTextual() ? arguments.path("cell_id").textValue() : null;
         if (id == null || id.isBlank()) {
             return ToolResult.failure("drop_cell needs the id of the cell to drop, as a non-empty string in \"cell_id\".");
+        }
+        if (state.checkedReportCells.contains(id)) {
+            return ToolResult.failure(REPORT_CHECKED_RESULT);
         }
         if (!logs.forKey(new ConversationStore.Key(owner, state.conversationId)).drop(id)) {
             return ToolResult.failure(

@@ -27,6 +27,10 @@ public record OutputHashes(String strict, String figures) {
     /** Where the kernel says a warning came from. The folder is named after its process, which is new on every run. */
     private static final Pattern CELL_FILE = Pattern.compile("/tmp/ipykernel_\\d+/");
 
+    /** When a statsmodels summary was made, printed or as HTML: {@code Date: Wed, 30 Dec 2026} and {@code Time: 19:27:34}. */
+    private static final Pattern SUMMARY_CLOCK = Pattern
+        .compile("(Date:|Time:)(?:\\s|</?t[hdr][^>]{0,40}>){1,60}(?:[A-Z][a-z]{2}, \\d{2} [A-Z][a-z]{2} \\d{4}|\\d{2}:\\d{2}:\\d{2})");
+
     /**
      * Hashes a cell's messages. Each part is length-prefixed, so moving a boundary between two parts changes the hash. An error counts by
      * its type and message only: its traceback carries paths and terminal colour codes that differ between runs. Printed text counts as one
@@ -44,7 +48,7 @@ public record OutputHashes(String strict, String figures) {
                 if (PNG.equals(result.mime())) {
                     frame(figures, PNG, result.body() == null ? "" : result.body().asText());
                 } else {
-                    frame(strict, "result", result.mime(), canonical(result.body()));
+                    frame(strict, "result", result.mime(), withoutClock(canonical(result.body())));
                 }
             } else if (message instanceof SandboxMessage.Error error) {
                 frame(strict, "error", error.ename(), error.evalue());
@@ -52,8 +56,12 @@ public record OutputHashes(String strict, String figures) {
                 frame(strict, "unknown", unknown.type());
             }
         }
-        printed.forEach((name, text) -> frame(strict, "stream", name, CELL_FILE.matcher(text).replaceAll("/tmp/ipykernel/")));
+        printed.forEach((name, text) -> frame(strict, "stream", name, withoutClock(CELL_FILE.matcher(text).replaceAll("/tmp/ipykernel/"))));
         return new OutputHashes(HexFormat.of().formatHex(strict.digest()), HexFormat.of().formatHex(figures.digest()));
+    }
+
+    private static String withoutClock(String text) {
+        return SUMMARY_CLOCK.matcher(text).replaceAll("$1");
     }
 
     private static void frame(MessageDigest digest, String... parts) {
