@@ -50,6 +50,8 @@ class ReportTools {
 
     static final String RESULT_GONE = "This result is no longer in memory. Run the cell again to use it.";
     static final String NO_PAPER = "There is no attached paper, so leave the references section out. The researcher fills it in.";
+    static final String CITE_PAPER =
+        "The report is not finished: write references, citing the attached paper from its own text, then set done to true.";
     static final String NO_LOADING_MARKUP =
         "Report text and captions cannot hold images or HTML tags. The service adds the charts: name the cell instead. Write a less-than "
             + "sign with a space after it.";
@@ -225,8 +227,10 @@ class ReportTools {
         if (done) {
             // Nothing is lost by a refusal here: what the call did bring is saved first, so only the gap is left to fill.
             String gap = !missing.isEmpty() ? "The report is not finished: write " + String.join(", ", missing) + ", then set done to true."
-                : draft.cellIds().isEmpty() ? "The report is not finished: it shows no results. Put at least one {\"cell_id\": ...} in it."
-                    : draft.cellIds().stream().filter(id -> !kept.containsKey(id)).findFirst().map(ReportTools::notKept).orElse(null);
+                : withPaper && !draft.sections().containsKey(Section.REFERENCES) ? CITE_PAPER
+                    : draft.cellIds().isEmpty()
+                        ? "The report is not finished: it shows no results. Put at least one {\"cell_id\": ...} in it."
+                        : draft.cellIds().stream().filter(id -> !kept.containsKey(id)).findFirst().map(ReportTools::notKept).orElse(null);
             cellLog.saveReport(draft);
             return gap != null ? new Saved(ToolResult.failure(gap), draft, List.of())
                 : new Saved(null, draft, draft.cellIds().stream().map(kept::get).toList());
@@ -237,6 +241,9 @@ class ReportTools {
         draft.sections().keySet().forEach(section -> saved.add(section.key()));
         ArrayNode still = answer.putArray("still_to_write");
         missing.forEach(still::add);
+        if (withPaper && !draft.sections().containsKey(Section.REFERENCES)) {
+            still.add(Section.REFERENCES.key());
+        }
         answer.put("next", "Save the sections still to write, then set done to true. The report cannot be downloaded until then.");
         return new Saved(ToolResult.success(answer.toString()), draft, List.of());
     }

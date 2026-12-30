@@ -5,6 +5,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -21,17 +24,22 @@ public record OutputHashes(String strict, String figures) {
 
     private static final ObjectMapper CANONICAL = new ObjectMapper().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
     private static final String PNG = "image/png";
+    /** Where the kernel says a warning came from. The folder is named after its process, which is new on every run. */
+    private static final Pattern CELL_FILE = Pattern.compile("/tmp/ipykernel_\\d+/");
 
     /**
      * Hashes a cell's messages. Each part is length-prefixed, so moving a boundary between two parts changes the hash. An error counts by
-     * its type and message only: its traceback carries paths and terminal colour codes that differ between runs.
+     * its type and message only: its traceback carries paths and terminal colour codes that differ between runs. Printed text counts as one
+     * part for each stream, because where the kernel cuts it into messages depends on timing.
      */
     public static OutputHashes of(List<SandboxMessage> messages) {
         MessageDigest strict = sha256();
         MessageDigest figures = sha256();
+        Map<String, StringBuilder> printed = new TreeMap<>();
         for (SandboxMessage message : messages) {
             if (message instanceof SandboxMessage.Stream stream) {
-                frame(strict, "stream", stream.stream(), stream.text());
+                printed.computeIfAbsent(String.valueOf(stream.stream()), name -> new StringBuilder())
+                    .append(stream.text() == null ? "" : stream.text());
             } else if (message instanceof SandboxMessage.Result result) {
                 if (PNG.equals(result.mime())) {
                     frame(figures, PNG, result.body() == null ? "" : result.body().asText());
@@ -44,6 +52,7 @@ public record OutputHashes(String strict, String figures) {
                 frame(strict, "unknown", unknown.type());
             }
         }
+        printed.forEach((name, text) -> frame(strict, "stream", name, CELL_FILE.matcher(text).replaceAll("/tmp/ipykernel/")));
         return new OutputHashes(HexFormat.of().formatHex(strict.digest()), HexFormat.of().formatHex(figures.digest()));
     }
 

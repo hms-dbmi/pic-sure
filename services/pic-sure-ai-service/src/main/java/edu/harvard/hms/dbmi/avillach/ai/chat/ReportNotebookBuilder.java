@@ -24,6 +24,10 @@ final class ReportNotebookBuilder {
             + "code before using it.\n\n**This file contains results.** Share it only as the rules for this data allow. It may show small "
             + "groups or individual points on a chart.";
     static final String RESULTS_GONE = "The results of this step are no longer available. Run the cell to make them again.";
+    /** Every report's code is run again, so unlike the code download this never means that nobody checked. */
+    static final String NOT_CONFIRMED =
+        "Not reproduced: the assistant ran this code again in a clean session, and either the check did not finish or at least one result "
+            + "came out different. Run it yourself before relying on the results.";
     static final String REFERENCES_TO_FILL = "_To be filled in by the researcher._";
     static final String CHECK_CITATION = "_Written by the assistant from the attached paper. Check this citation._";
     static final String DATA_CITATION = "**Data citation:** _to be added._";
@@ -74,7 +78,7 @@ final class ReportNotebookBuilder {
     }
 
     private static String note(ReportDraft draft, List<LoadedData> loads) {
-        String reproduced = draft.reproduced() ? DownloadHeader.REPRODUCED : DownloadHeader.NOT_REPRODUCED;
+        String reproduced = draft.reproduced() ? DownloadHeader.REPRODUCED : NOT_CONFIRMED;
         return DRAFT_NOTE + "\n\n" + reproduced + "\n\n" + NotebookBuilder.howToRun(usableFiles(loads));
     }
 

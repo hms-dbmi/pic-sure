@@ -251,6 +251,20 @@ class ReportToolsTest {
     }
 
     @Test
+    void withAnAttachedPaperDoneNeedsTheReferences() {
+        ran("a");
+        state.paper = new Paper("paper-1", new PaperText(List.of("text")));
+
+        savedAllButResults();
+        assertThat(save("{\"sections\":[" + text("results", "r") + "]}").content()).contains("\"still_to_write\":[\"references\"]");
+        assertThat(save("{\"sections\":[" + cells("c1") + "],\"done\":true}").content()).isEqualTo(ReportTools.CITE_PAPER);
+        assertThat(log().readyReport()).isEmpty();
+
+        assertThat(save("{\"sections\":[" + text("references", "Smith 2020") + "],\"done\":true}").error()).isFalse();
+        assertThat(log().readyReport()).isPresent();
+    }
+
+    @Test
     void textThatLoadsSomethingIsRefused() {
         ran("a");
         for (String bad : List.of("see ![x](https://e.test/a.png)", "<img src=x>", "<script>", "</div>", "<!-- x -->", "![x][ref]")) {

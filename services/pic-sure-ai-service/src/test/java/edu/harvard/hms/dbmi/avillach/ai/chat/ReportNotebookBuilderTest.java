@@ -84,6 +84,14 @@ class ReportNotebookBuilderTest {
     }
 
     @Test
+    void aReportWhoseCheckFailedSaysThatItWasChecked() throws Exception {
+        byte[] file = ReportNotebookBuilder.build(new ReportDraft("My report", Map.of(), true, false), Map.of(), Map.of(), loads);
+
+        assertThat(new String(file, java.nio.charset.StandardCharsets.UTF_8)).contains(ReportNotebookBuilder.NOT_CONFIRMED)
+            .doesNotContain(DownloadHeader.NOT_REPRODUCED);
+    }
+
+    @Test
     void methodsStartsWithTheDataBlock() throws Exception {
         List<String> texts = texts();
         int methods = texts.indexOf("## Methods");
