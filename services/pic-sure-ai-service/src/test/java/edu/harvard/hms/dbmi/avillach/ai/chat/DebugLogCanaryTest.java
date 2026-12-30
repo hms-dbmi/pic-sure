@@ -28,6 +28,10 @@ import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ModelView;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ModelViewGate;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ReportOutputs;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewRenderer;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewSink;
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,6 +80,21 @@ class DebugLogCanaryTest {
 
         assertNoCanary(lines);
         assertTrue(lines.stream().anyMatch(e -> e.getFormattedMessage().startsWith("Tool call failed:")), lines.toString());
+    }
+
+    @Test
+    void aTurnThatWritesAReportLogsNoneOfItsTextOrResultsWithTheFlagOff() {
+        String report =
+            "{\"title\":\"" + CANARY + "\",\"sections\":[{\"section\":\"methods\",\"items\":[{\"markdown\":\"" + CANARY + "\"}]}]}";
+        assertNoCanary(
+            linesAt(
+                Level.DEBUG, false,
+                () -> loop(
+                    call("read_results", "{\"cell_ids\":[\"" + CANARY + "\"]}"), call("save_report", report),
+                    new ModelTurnResult(true, "ok", List.of(), 0, 0)
+                ).handleWorkbench(REQUEST, CALLER)
+            )
+        );
     }
 
     @Test
@@ -167,7 +186,14 @@ class DebugLogCanaryTest {
             }
             return left.size() > 1 ? left.poll() : left.peek();
         }, gateway, new ProposeQueryTool(JSON), 8, Set.of(), ToolUseLoopService.newConversationStore(),
-            new WorkbenchTools(workbench, JSON, 5, Duration.ofSeconds(30), 3)
+            new WorkbenchTools(
+                workbench, JSON, 5, Duration.ofSeconds(30), 3, new CellLogStore(Duration.ofHours(1), 10),
+                new ReportTools(
+                    mock(ViewSink.class),
+                    new ReportOutputs(new ViewRenderer(ViewRenderer.Limits.defaults()), new ModelViewGate(ModelViewGate.Limits.defaults())),
+                    JSON, true
+                )
+            )
         );
     }
 

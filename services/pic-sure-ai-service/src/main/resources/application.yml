@@ -62,6 +62,10 @@ picsure:
         max-variants: ${AI_WORKBENCH_LOAD_MAX_VARIANTS:10000}
         # Longest load_variants waits for the variants. The query service gives up on HPDS after 300s, and the browser stops waiting at about 5 minutes.
         variants-timeout: ${AI_WORKBENCH_LOAD_VARIANTS_TIMEOUT:180s}
+      report:
+        # Off (the default) offers no draft report. On, a researcher can download one, which holds tables and charts: results leave the
+        # system, checked only on a best-effort basis for patient-level data.
+        enabled: ${AI_WORKBENCH_REPORT_ENABLED:false}
       # The container runtime that starts sandboxes: docker or podman (the same CLI arguments). Its API socket must be reachable by this service.
       runtime: ${AI_WORKBENCH_RUNTIME:docker}
       # Required when the workbench is on. The pinned sandbox image, by image ID (sha256:...): a tarball loaded with `docker load` has no registry digest.

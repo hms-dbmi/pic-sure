@@ -109,6 +109,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
 
     private static final String WORKBENCH_PROMPT = loadPrompt("/prompts/workbench-prompt.txt");
     /** Added to the workbench prompt when the model may ask about pictures. */
+    private static final String REPORT_PROMPT = loadPrompt("/prompts/report-prompt.txt");
     private static final String CHART_IMAGES_PROMPT = loadPrompt("/prompts/chart-images-prompt.txt");
     private static final String CHART_TEXT_ONLY_PROMPT = loadPrompt("/prompts/chart-text-only-prompt.txt");
 
@@ -375,6 +376,9 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             tools.addAll(workbenchTools.definitions(paper != null));
             systemPrompt =
                 systemPrompt + " " + WORKBENCH_PROMPT + " " + (workbenchTools.imagesOn() ? CHART_IMAGES_PROMPT : CHART_TEXT_ONLY_PROMPT);
+            if (workbenchTools.reportsOn()) {
+                systemPrompt = systemPrompt + " " + REPORT_PROMPT;
+            }
         }
         if (paper != null) {
             systemPrompt = systemPrompt + " " + PaperPrompt.rules(workbenchTools.imagesOn());
@@ -481,7 +485,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             unfinishedAnalysis ? UNFINISHED_ANALYSIS_TEXT : turn.hasToolCalls() ? null : unrunClaim ? NO_CODE_RAN_TEXT : turn.text();
         ChatResponse response = respond(replyText, state, request).withViews(state.viewRefs).withCohortLoads(state.cohortLoads)
             .withCells(workbench ? workbenchTools.withChanges(owner, request.conversationId(), state.cells) : state.cells)
-            .withUpdates(state.updates);
+            .withUpdates(state.updates).withReport(workbench ? workbenchTools.reportState(owner, request.conversationId()) : null);
         List<String> proposed = new ArrayList<>();
         if (response.query() != null) {
             proposed.add("query");

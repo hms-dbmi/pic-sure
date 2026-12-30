@@ -342,7 +342,8 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             if (state.closed) {
                 throw new WorkbenchException("The analysis session was closed.");
             }
-            String viewRef = run.messages().isEmpty() ? null : views.put(owner, state.sessionId, new UiView(run.messages()));
+            String viewRef =
+                run.messages().isEmpty() ? null : views.put(owner, state.sessionId, new UiView(run.messages(), state.patientIdColumn));
             if (state.closed) { // the session ended while the view was being stored: nothing may be left of it
                 dropViews(owner, state);
                 throw new WorkbenchException("The analysis session was closed.");

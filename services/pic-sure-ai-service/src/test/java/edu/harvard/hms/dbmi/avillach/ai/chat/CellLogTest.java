@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -253,5 +254,70 @@ class CellLogTest {
         log.recordReplay(true, List.of("c1", "c2"));
 
         assertFalse(log.reproduced());
+    }
+
+    private static ReportDraft report(String... cellIds) {
+        List<ReportDraft.Item> items =
+            java.util.Arrays.stream(cellIds).<ReportDraft.Item>map(id -> new ReportDraft.Cell(id, null)).toList();
+        return new ReportDraft("t", Map.of(ReportDraft.Section.RESULTS, items), false, false);
+    }
+
+    @Test
+    void aReportIsReadyOnlyWhenDoneAndEveryCellIsKept() {
+        CellLog log = new CellLog();
+        log.append(cell("c1", CellOutcome.SUCCEEDED));
+        log.append(cell("c2", CellOutcome.SUCCEEDED));
+        log.saveReport(report("c1", "c2"));
+        assertTrue(log.readyReport().isEmpty(), "not finished");
+
+        log.saveReport(report("c1", "c2").finished(true));
+        assertTrue(log.readyReport().isPresent());
+        log.append(cell("c3", CellOutcome.SUCCEEDED));
+        assertTrue(log.readyReport().isPresent(), "a new cell does not matter to it");
+
+        CellLog.Checkpoint before = log.checkpoint();
+        log.drop("c2");
+        assertTrue(log.readyReport().isEmpty());
+        log.rollBackTo(before);
+        log.append(cell("c4", CellOutcome.SUCCEEDED, "c1"));
+        assertTrue(log.readyReport().isEmpty());
+    }
+
+    @Test
+    void changingAReportUndoesItsFinishAndItsCheck() {
+        ReportDraft changed =
+            report("c1").finished(true).with("new", Map.of(ReportDraft.Section.METHODS, List.of(new ReportDraft.Cell("c0", null))));
+
+        assertFalse(changed.done());
+        assertFalse(changed.reproduced());
+        assertEquals(List.of("c0", "c1"), changed.cellIds(), "in a paper's order, not the order written");
+    }
+
+    @Test
+    void savingAReportLeavesTheNotebookVerdictAlone() {
+        CellLog log = new CellLog();
+        log.append(cell("c1", CellOutcome.SUCCEEDED));
+        log.recordReplay(true);
+
+        log.saveReport(report("c1").finished(false));
+
+        assertTrue(log.reproduced());
+    }
+
+    @Test
+    void rollingBackRestoresTheReportAndLoads() {
+        CellLog log = new CellLog();
+        LoadedData first = new LoadedData("cohort-1.csv", 3, List.of("age"), List.of());
+        log.noteLoad(first);
+        log.saveReport(report("c1"));
+        CellLog.Checkpoint before = log.checkpoint();
+        log.noteLoad(new LoadedData("cohort-2.csv", 3, List.of("age"), List.of()));
+        log.saveReport(report("c2"));
+
+        log.rollBackTo(before);
+
+        assertEquals(List.of(first), log.loads());
+        assertEquals(List.of("cohort-1.csv"), log.files());
+        assertEquals(List.of("c1"), log.report().orElseThrow().cellIds());
     }
 }

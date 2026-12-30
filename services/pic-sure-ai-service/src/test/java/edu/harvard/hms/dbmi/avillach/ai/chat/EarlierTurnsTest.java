@@ -276,4 +276,18 @@ class EarlierTurnsTest {
     void anyOtherModelSeesPlainIdsThatEveryModelAccepts() {
         assertEquals(List.of("earlier-1", "earlier-2", "earlier-3"), replayedCallIds("tooluse_abc", null, "functions.other tool:0"));
     }
+
+    @Test
+    void aLaterTurnSeesWhichReportSectionsWereSavedButNotTheResultsReadForThem() {
+        String saved = "{\"sections\":[{\"section\":\"methods\",\"items\":[{\"markdown\":\"m\"}]}]}";
+
+        assertTrue(WorkbenchTools.KEPT_FOR_LATER_TURNS.contains("save_report"));
+        assertFalse(WorkbenchTools.KEPT_FOR_LATER_TURNS.contains("read_results"));
+
+        ConversationTurn cutOff = new ConversationTurn(
+            "write a report", "I stopped.", List.of(new ConversationTurn.ToolOutput("save_report", saved, "{\"still_to_write\":[]}")), null
+        );
+        List<ConversationEntry> entries = EarlierTurns.entries(List.of(cutOff), null);
+        assertEquals(saved, ((ConversationEntry.AssistantToolCallEntry) entries.get(1)).toolCalls().getFirst().argumentsJson());
+    }
 }

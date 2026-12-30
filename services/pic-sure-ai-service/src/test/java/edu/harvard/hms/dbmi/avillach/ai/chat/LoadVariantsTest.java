@@ -419,4 +419,19 @@ class LoadVariantsTest {
         @Override
         public void closeAll() {}
     }
+
+    @Test
+    void whatWasLoadedIsNotedForAReportWithTheFiltersItUsed() {
+        stubCount("2");
+        stubExcerpt(VCF);
+
+        load("{\"genes\":[\"FTO\"],\"severity\":[\"HIGH\"]}", turn());
+
+        LoadedData noted = logs.forKey(new ConversationStore.Key(CALLER.owner(), "conv-1")).loads().getFirst();
+        assertTrue(noted.file().startsWith("variants-"));
+        assertEquals(
+            List.of("`" + SEX + "` is one of: `Female`", "`Gene_with_variant` is one of: `FTO`", "`Variant_severity` is one of: `HIGH`"),
+            noted.filters()
+        );
+    }
 }

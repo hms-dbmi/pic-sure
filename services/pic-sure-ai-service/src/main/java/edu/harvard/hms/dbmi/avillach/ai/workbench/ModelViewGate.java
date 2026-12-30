@@ -103,6 +103,20 @@ public final class ModelViewGate {
         this.limits = Objects.requireNonNull(limits);
     }
 
+    Limits limits() {
+        return limits;
+    }
+
+    /** @return whether a table's column is the patient-id column, by the same loose match this gate uses */
+    static boolean isPatientId(String column, String patientIdColumn) {
+        return normalize(patientIdColumn).equals(normalize(column));
+    }
+
+    /** @return whether the text shows rows under the patient-id column's name */
+    static boolean showsPatientRowsOf(String text, String patientIdColumn) {
+        return showsPatientRows(text, normalize(patientIdColumn));
+    }
+
     /**
      * @param messages the typed messages the sandbox sent for the cell, in order
      * @param outcome how the cell ended

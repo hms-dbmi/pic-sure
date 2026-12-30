@@ -61,6 +61,9 @@ class WorkbenchToolsLoopTest {
         workbench.loop.handleWorkbench(REQUEST, CALLER);
         assertTrue(workbench.model.lastToolNames.containsAll(List.of("run_code", "describe_data", "propose_query")));
         assertTrue(workbench.model.lastSystemPrompt.contains("run_code"));
+        assertFalse(workbench.model.lastToolNames.contains("save_report"), "reports are off unless switched on");
+        assertFalse(workbench.model.lastToolNames.contains("read_results"));
+        assertFalse(workbench.model.lastSystemPrompt.contains("save_report"));
     }
 
     @Test

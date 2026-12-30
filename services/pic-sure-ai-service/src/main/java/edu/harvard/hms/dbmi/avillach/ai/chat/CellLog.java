@@ -2,8 +2,10 @@ package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -19,17 +21,26 @@ public final class CellLog {
         private final List<LoggedCell> cells;
         private final List<String> files;
         private final List<NotebookItem> layout;
+        private final Map<String, LoadedData> loads;
+        private final ReportDraft report;
 
-        private Checkpoint(List<LoggedCell> cells, List<String> files, List<NotebookItem> layout) {
+        private Checkpoint(
+            List<LoggedCell> cells, List<String> files, List<NotebookItem> layout, Map<String, LoadedData> loads, ReportDraft report
+        ) {
             this.cells = cells;
             this.files = files;
             this.layout = layout;
+            this.loads = loads;
+            this.report = report;
         }
     }
 
     private List<LoggedCell> cells = new ArrayList<>();
     private final LinkedHashSet<String> files = new LinkedHashSet<>();
     private List<NotebookItem> layout;
+    private final LinkedHashMap<String, LoadedData> loads = new LinkedHashMap<>();
+    /** Changing it leaves {@link #version} alone: the code downloads do not hold it, so their replay verdict still stands. */
+    private ReportDraft report;
     private long version;
     private long replayedAt = -1;
     private boolean replayMatched;
@@ -101,6 +112,37 @@ public final class CellLog {
     /** @return the cohort files noted, in the order they were loaded */
     public synchronized List<String> files() {
         return List.copyOf(files);
+    }
+
+    /** Records a cohort file the session loaded, and what a report says about it. */
+    synchronized void noteLoad(LoadedData load) {
+        noteFile(load.file());
+        loads.put(load.file(), load);
+    }
+
+    /** @return what was loaded, in the order it was first loaded */
+    synchronized List<LoadedData> loads() {
+        return List.copyOf(loads.values());
+    }
+
+    /** Keeps the draft report, in place of any earlier one. */
+    synchronized void saveReport(ReportDraft draft) {
+        report = draft;
+    }
+
+    /** @return the draft report as it was last saved, finished or not */
+    synchronized Optional<ReportDraft> report() {
+        return Optional.ofNullable(report);
+    }
+
+    /** @return the draft report when it is finished and every cell in it is still kept */
+    synchronized Optional<ReportDraft> readyReport() {
+        if (report == null || !report.done()) {
+            return Optional.empty();
+        }
+        Set<String> keptIds = new HashSet<>();
+        kept().forEach(cell -> keptIds.add(cell.cellId()));
+        return keptIds.containsAll(report.cellIds()) ? Optional.of(report) : Optional.empty();
     }
 
     /** Saves the layout the model chose for the download. */
@@ -176,7 +218,7 @@ public final class CellLog {
 
     /** @return a copy of the current state */
     public synchronized Checkpoint checkpoint() {
-        return new Checkpoint(new ArrayList<>(cells), new ArrayList<>(files), layout);
+        return new Checkpoint(new ArrayList<>(cells), new ArrayList<>(files), layout, new LinkedHashMap<>(loads), report);
     }
 
     /** Restores an earlier state. The version still rises, so a replay verdict from before the rollback stays stale. */
@@ -185,6 +227,9 @@ public final class CellLog {
         files.clear();
         files.addAll(checkpoint.files);
         layout = checkpoint.layout;
+        loads.clear();
+        loads.putAll(checkpoint.loads);
+        report = checkpoint.report;
         version++;
     }
 }
