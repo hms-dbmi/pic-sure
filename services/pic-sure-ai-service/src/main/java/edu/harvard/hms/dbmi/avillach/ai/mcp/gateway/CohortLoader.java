@@ -166,12 +166,13 @@ public class CohortLoader {
 
     /**
      * The file a query's cohort is saved as: named for the query itself, so asking for the same query again finds it rather than loading a
-     * second copy, and a different query never shares it. The gateway's result id is new on every submit, so it cannot name the file.
+     * second copy. The gateway's result id is new on every submit, so it cannot name the file. The name is short because the model has to
+     * copy it into its code, and it dropped characters from a 32-character one. Eight still keep the few files of one session apart.
      */
     public static String fileFor(JsonNode query) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(query.toString().getBytes(StandardCharsets.UTF_8));
-            return "cohort-" + HexFormat.of().formatHex(digest, 0, 16) + ".csv";
+            return "cohort-" + HexFormat.of().formatHex(digest, 0, 4) + ".csv";
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

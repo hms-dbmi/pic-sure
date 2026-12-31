@@ -7,6 +7,8 @@ statsmodels
 lifelines
 scikit-learn
 matplotlib
+# reads attached papers (bridge/parse_pdf.py)
+pypdf
 # kernel stack the bridge drives
 ipykernel
 jupyter_client

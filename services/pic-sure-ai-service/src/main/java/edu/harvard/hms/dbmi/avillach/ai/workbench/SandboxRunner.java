@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,11 +49,28 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
     private static final int MAX_HEADER_BYTES = 64 * 1024;
     private static final int MAX_COLUMNS = 10_000;
     private static final int MAX_NAME_CHARS = 256;
+    private static final String SCHEMA_CODE = """
+        import json as _j, pandas as _p, time as _t
+        _f = __FILE__
+        _d = _p.read_csv(_f, nrows=1000)
+        _m = set()
+        with open(_f, 'rb') as _h:
+            _tab = any(b'\\t' in _b for _b in iter(lambda: _h.read(1 << 20), b''))
+        if _tab:
+            _end = _t.monotonic() + 12
+            for _c in _p.read_csv(_f, dtype=str, chunksize=20000):
+                _m.update(c for c in _c.columns if c not in _m and _c[c].str.contains('\\t', regex=False).any())
+                if _t.monotonic() > _end:
+                    break
+        print(_j.dumps([[str(c), str(t), c in _m] for c, t in _d.dtypes.items()]))
+        """;
     private static final Duration SCHEMA_TIMEOUT = Duration.ofSeconds(30);
     private static final String DATA_GONE = "The analysis sandbox stopped and its data was removed. Load the cohort again.";
 
     private final ScratchStorage scratch;
     private final RuntimeCommands runtime;
+    /** Runs the parse script: a shorter timeout than {@link #runtime}, and a cap on what it prints. */
+    private final RuntimeCommands paperRuntime;
     private final SandboxLauncher launcher;
     private final RunnerConfig config;
     private final ModelViewGate gate;
@@ -67,12 +85,27 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
         this(scratch, runtime, launcher, config, gate, views, Clock.systemUTC());
     }
 
+    public SandboxRunner(
+        ScratchStorage scratch, RuntimeCommands runtime, RuntimeCommands paperRuntime, SandboxLauncher launcher, RunnerConfig config,
+        ModelViewGate gate, ViewSink views
+    ) {
+        this(scratch, runtime, paperRuntime, launcher, config, gate, views, Clock.systemUTC());
+    }
+
     SandboxRunner(
         ScratchStorage scratch, RuntimeCommands runtime, SandboxLauncher launcher, RunnerConfig config, ModelViewGate gate, ViewSink views,
         Clock clock
     ) {
+        this(scratch, runtime, runtime, launcher, config, gate, views, clock);
+    }
+
+    private SandboxRunner(
+        ScratchStorage scratch, RuntimeCommands runtime, RuntimeCommands paperRuntime, SandboxLauncher launcher, RunnerConfig config,
+        ModelViewGate gate, ViewSink views, Clock clock
+    ) {
         this.scratch = scratch;
         this.runtime = runtime;
+        this.paperRuntime = paperRuntime;
         this.launcher = launcher;
         this.config = config;
         this.gate = gate;
@@ -136,35 +169,14 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             closeQuietly(content);
             throw new WorkbenchException("The first column's name cannot be used as the patient id.");
         }
-        OwnerState state;
-        while (true) {
-            state = lockedState(owner, true);
-            SandboxSession existing = state.session;
-            if (existing == null || !existing.isDead()) {
-                break;
-            }
-            discard(owner, state); // its bridge died after the last call: the data went with it, so start over
-            state.lock.unlock();
-        }
-        boolean created = false;
+        OwnerState state = usableState(owner);
         try {
-            if (state.session == null) {
-                SandboxSession session = new SandboxSession(state.sessionId, scratch, runtime, launcher, config, clock);
-                try {
-                    session.prepareVolume();
-                } catch (RuntimeException e) {
-                    state.closed = true; // a call waiting on this state's lock must not carry on with it
-                    owners.remove(owner, state);
-                    closeQuietly(in);
-                    throw e;
-                }
-                state.session = session;
-                created = true;
-                if (state.closed) { // closed while the volume was being made
-                    session.kill("closed");
-                    closeQuietly(in);
-                    throw new WorkbenchException("The analysis session was closed.");
-                }
+            boolean created;
+            try {
+                created = createSession(owner, state);
+            } catch (RuntimeException e) {
+                closeQuietly(in);
+                throw e;
             }
             // A file this session has loaded is never replaced, and a failed copy never has its final name, so a failure here leaves the
             // session's earlier data as it was: dataFile below only moves once the file is in place. A name it has not loaded may be on
@@ -191,6 +203,79 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
         } finally {
             state.lock.unlock();
         }
+    }
+
+    /** The owner's state, locked, with no session yet or one that is alive. The caller unlocks. */
+    private OwnerState usableState(String owner) {
+        while (true) {
+            OwnerState state = lockedState(owner, true);
+            SandboxSession existing = state.session;
+            if (existing == null || !existing.isDead()) {
+                return state;
+            }
+            discard(owner, state); // its bridge died after the last call: the data went with it, so start over
+            state.lock.unlock();
+        }
+    }
+
+    /** Creates the session and its volume when the owner has none; true if it did. The container starts later. */
+    private boolean createSession(String owner, OwnerState state) {
+        if (state.session != null) {
+            return false;
+        }
+        SandboxSession session = new SandboxSession(state.sessionId, scratch, runtime, launcher, config, clock);
+        try {
+            session.prepareVolume();
+        } catch (RuntimeException e) {
+            state.closed = true; // a call waiting on this state's lock must not carry on with it
+            owners.remove(owner, state);
+            throw e;
+        }
+        state.session = session;
+        if (state.closed) { // closed while the volume was being made
+            session.kill("closed");
+            throw new WorkbenchException("The analysis session was closed.");
+        }
+        return true;
+    }
+
+    /**
+     * The parse is a process of its own in the container, not a cell, so it is not run through {@link #guarded}: when it fails, the session
+     * and any cohort in it are as they were.
+     */
+    @Override
+    public PaperText readPaper(String owner, byte[] pdf, PaperLimits limits) {
+        OwnerState state = usableState(owner);
+        try {
+            createSession(owner, state);
+            ensureRunning(owner, state);
+            RuntimeCommands.Result result = paperRuntime.run(parseArgs(state.sessionId, limits), new ByteArrayInputStream(pdf));
+            state.lastUsed = clock.instant();
+            if (state.closed) {
+                throw new WorkbenchException("The analysis session was closed.");
+            }
+            if (result.exitCode() != 0) {
+                LOG.warn("Sandbox session {}: the parse script exited with {}", state.sessionId, result.exitCode());
+                throw new WorkbenchException("The paper could not be read.");
+            }
+            return PaperText.fromScript(result.stdout(), limits);
+        } catch (IOException e) {
+            LOG.warn("Sandbox session {}: the parse script could not be run: {}", state.sessionId, e.getMessage());
+            throw new WorkbenchException("The paper could not be read.", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new WorkbenchException("Reading the paper was interrupted.", e);
+        } finally {
+            state.lock.unlock();
+        }
+    }
+
+    private static List<String> parseArgs(String sessionId, PaperLimits limits) {
+        return List.of(
+            "exec", "-i", SandboxSpec.containerName(sessionId), "/opt/venv/bin/python", "-I", "/opt/sandbox/parse_pdf.py",
+            Integer.toString(limits.maxPages()), Integer.toString(limits.maxTextChars()), Integer.toString(limits.minTextChars()),
+            Long.toString(limits.parseTimeout().toSeconds())
+        );
     }
 
     @Override
@@ -235,10 +320,13 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             return new ReplayResult(List.of(), List.of());
         }
         OwnerState state = lockedState(owner, false);
-        if (state == null || state.dataFile == null) {
+        if (state == null) {
             throw new WorkbenchException("Load a cohort first.");
         }
         try {
+            if (state.dataFile == null) { // a session that has only read a paper
+                throw new WorkbenchException("Load a cohort first.");
+            }
             SandboxSession session = ensureRunning(owner, state);
             // A kernel that has to be restarted, a folder that cannot be cleared: either leaves the replay unable to prove anything, so
             // the session goes and its data with it, as for any other failure of the workbench.
@@ -658,11 +746,11 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
 
     /**
      * A fixed cell: the loaded file's name is checked against {@link ScratchStorage#isValidFileName}, so it holds nothing but safe
-     * characters.
+     * characters. Types come from the first rows, but a cell with several values can be anywhere, so the whole file is read for those: only
+     * when it holds a tab at all, and for a limited time, so a very large file still gets its columns listed.
      */
     static String schemaCode(String file) {
-        return "import json as _j, pandas as _p\n_d = _p.read_csv(" + TextNode.valueOf(file)
-            + ", nrows=1000)\nprint(_j.dumps([[str(c), str(t)] for c, t in _d.dtypes.items()]))\n";
+        return SCHEMA_CODE.replace("__FILE__", TextNode.valueOf(file).toString());
     }
 
     private static DataSchema parseSchema(CellRun run) {
@@ -685,12 +773,12 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             List<DataSchema.Column> columns = new ArrayList<>();
             for (JsonNode pair : pairs) {
                 if (
-                    !pair.isArray() || pair.size() != 2 || !pair.get(0).isTextual() || !pair.get(1).isTextual()
+                    !pair.isArray() || pair.size() != 3 || !pair.get(0).isTextual() || !pair.get(1).isTextual() || !pair.get(2).isBoolean()
                         || pair.get(0).asText().length() > MAX_NAME_CHARS || pair.get(1).asText().length() > MAX_NAME_CHARS
                 ) {
                     throw new WorkbenchException(failure);
                 }
-                columns.add(new DataSchema.Column(pair.get(0).asText(), pair.get(1).asText()));
+                columns.add(new DataSchema.Column(pair.get(0).asText(), pair.get(1).asText(), pair.get(2).booleanValue()));
             }
             return new DataSchema(columns);
         } catch (IOException e) {

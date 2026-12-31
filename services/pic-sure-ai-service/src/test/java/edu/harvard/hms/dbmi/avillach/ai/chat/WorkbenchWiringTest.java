@@ -52,8 +52,8 @@ class WorkbenchWiringTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
         .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
         .withUserConfiguration(
-            InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CellLogStore.class, CohortLoader.class,
-            Fakes.class
+            InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CellLogStore.class, PaperStore.class,
+            CohortLoader.class, Fakes.class
         ).withPropertyValues(
             "picsure.ai.conversation.idle-timeout=60m", "picsure.ai.conversation.max-turns=50",
             "picsure.ai.conversation.max-total-chars=1000000", "picsure.ai.conversation.max-conversations-per-owner=2",
@@ -76,6 +76,25 @@ class WorkbenchWiringTest {
 
             context.close();
             verify(workbench).closeAll();
+        });
+    }
+
+    @Test
+    void springLinksThePaperStoreToTheConversationsAndTheChat() {
+        runner.withPropertyValues("picsure.ai.enabled=true", "picsure.ai.workbench.enabled=true").run(context -> {
+            ConversationStore.Key key = new ConversationStore.Key(CALLER.owner(), "conv-1");
+            ConversationStore conversations = context.getBean(ConversationStore.class);
+            PaperStore papers = context.getBean(PaperStore.class);
+            conversations.open(key);
+            papers.putIfAbsent(key, new Paper("paper-1", new edu.harvard.hms.dbmi.avillach.ai.workbench.PaperText(List.of("text"))));
+            ChatRequest request = new ChatRequest("analyse", "conv-1", "req-1", null, null, null, null, "paper-1");
+
+            context.getBean(WorkbenchOrchestrator.class).handleWorkbench(request, CALLER);
+            assertTrue(papers.find(key).isPresent());
+
+            conversations.open(new ConversationStore.Key(CALLER.owner(), "conv-2"));
+            conversations.open(new ConversationStore.Key(CALLER.owner(), "conv-3"));
+            assertTrue(papers.find(key).isEmpty());
         });
     }
 

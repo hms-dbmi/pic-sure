@@ -33,6 +33,8 @@ import edu.harvard.hms.dbmi.avillach.ai.workbench.CellResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.DataSchema;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.LoadedFile;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.OutputHashes;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperLimits;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperText;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ReplayCell;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ReplayResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.WorkbenchException;
@@ -56,14 +58,18 @@ class WorkbenchTools {
     static final String DROP_CELL = "drop_cell";
     static final String SAVE_NOTEBOOK = "save_notebook";
     static final String RERUN_ALL = "rerun_all";
-    static final Set<String> NAMES = Set.of(RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL);
-    /** The tools that compute something or fetch the data for it. */
+    static final String UPDATE_USER = "update_user";
+    static final Set<String> NAMES = Set.of(RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL, UPDATE_USER);
     /** Tools whose result is what the sandbox printed or returned, which can hold a value from the data, so no log line may carry it. */
     static final Set<String> SANDBOX_OUTPUT = Set.of(RUN_CODE, DESCRIBE_DATA);
-
+    /** The tools that compute something or fetch the data for it. */
     static final Set<String> ANALYSIS_STEPS = Set.of(RUN_CODE, LOAD_COHORT, RERUN_ALL);
     /** The longest markdown item save_notebook accepts, so a notebook of the model's words stays a notebook and not a document dump. */
     static final int MAX_MARKDOWN_CHARS = 20_000;
+    /** The most messages one turn may send with update_user. */
+    static final int MAX_UPDATES = 5;
+    /** The longest message update_user accepts. */
+    static final int MAX_UPDATE_CHARS = 4_000;
     /** The most cells one replay runs when picsure.ai.workbench.replay.max-cells is not set. */
     static final int DEFAULT_MAX_REPLAY_CELLS = 50;
     static final String ENVELOPE = "untrusted_sandbox_output";
@@ -103,10 +109,19 @@ class WorkbenchTools {
         """
             Run every kept cell again from a clean start, to check that the analysis reproduces. It saves nothing and changes nothing. It tells \
             you which cells gave different output the second time.""";
+    private static final String UPDATE_USER_DESCRIPTION = """
+        Send the researcher a message while you are still working, such as which cohort you are about to load and how each variable \
+        matches. They see it at once, and it stays above your final reply. It does not end your turn: carry on with your next tool call, \
+        and give your final answer as an ordinary reply, not with this tool.""";
+    private static final String UPDATE_USER_SCHEMA = "{\"type\":\"object\",\"properties\":{\"message\":{\"type\":\"string\",\"maxLength\":"
+        + MAX_UPDATE_CHARS + "}},\"required\":[\"message\"]}";
+    static final String UPDATE_FIRST_RESULT =
+        "Send the researcher an update first: call update_user with the cohort and how each variable matches, then load.";
     private static final String NO_KEPT_CELLS_RESULT =
         "There is nothing to save yet: no cell in this conversation ran successfully and was kept. Run the analysis first.";
     private static final String DESCRIBE_DATA_DESCRIPTION =
-        "List the columns, with their types, of the data the researcher has loaded. It returns names and types only, never values.";
+        "List the columns, with their types, of the data the researcher has loaded. A column with multiple_values true has cells that "
+            + "hold several values separated by a tab. It never returns values.";
     private static final String DESCRIBE_DATA_SCHEMA = "{\"type\":\"object\",\"properties\":{}}";
     private static final String LOAD_COHORT_DESCRIPTION =
         """
@@ -289,6 +304,12 @@ class WorkbenchTools {
         }
     }
 
+    /** Reads a paper in the owner's session, as a use of it: a close queued when their last conversation was dropped must not end it. */
+    PaperText readPaper(String owner, byte[] pdf, PaperLimits limits) {
+        lastUse.put(owner, sequence.incrementAndGet());
+        return workbench.readPaper(owner, pdf, limits);
+    }
+
     /** Restarts the conversation's kernel now. A failure is logged, not thrown: the turn that asked has already failed or been answered. */
     void resetKernel(String owner, String conversationId) {
         lastUse.put(owner, sequence.incrementAndGet());
@@ -330,6 +351,7 @@ class WorkbenchTools {
         definitions.add(new ToolDefinition(DROP_CELL, DROP_CELL_DESCRIPTION, DROP_CELL_SCHEMA));
         definitions.add(new ToolDefinition(SAVE_NOTEBOOK, SAVE_NOTEBOOK_DESCRIPTION, SAVE_NOTEBOOK_SCHEMA));
         definitions.add(new ToolDefinition(RERUN_ALL, RERUN_ALL_DESCRIPTION, DESCRIBE_DATA_SCHEMA));
+        definitions.add(new ToolDefinition(UPDATE_USER, UPDATE_USER_DESCRIPTION, UPDATE_USER_SCHEMA));
         if (cohortLoader != null) {
             definitions.add(new ToolDefinition(LOAD_COHORT, LOAD_COHORT_DESCRIPTION, LOAD_COHORT_SCHEMA));
         }
@@ -350,6 +372,7 @@ class WorkbenchTools {
             case DROP_CELL -> dropCell(arguments, owner, state);
             case SAVE_NOTEBOOK -> saveNotebook(arguments, owner, state);
             case RERUN_ALL -> rerunAll(owner, state);
+            case UPDATE_USER -> updateUser(arguments, state);
             default -> describeData(owner);
         };
     }
@@ -362,6 +385,29 @@ class WorkbenchTools {
      */
     ToolResult call(String tool, JsonNode arguments, CallerContext caller, TurnState state) {
         return LOAD_COHORT.equals(tool) ? loadCohort(arguments, caller, state) : call(tool, arguments, state.owner, state);
+    }
+
+    /** Shows the researcher a message now. Only one that was sent counts toward the limit. */
+    private static ToolResult updateUser(JsonNode arguments, TurnState state) {
+        if (!arguments.isObject()) {
+            return ToolResult
+                .failure("The arguments for update_user are not valid JSON, or not a JSON object. Send {\"message\":\"...\"}.");
+        }
+        String message = arguments.path("message").textValue();
+        if (message == null || message.isBlank()) {
+            return ToolResult.failure("Not sent: update_user needs a message, a non-empty string.");
+        }
+        if (message.length() > MAX_UPDATE_CHARS) {
+            return ToolResult.failure("Not sent: the message is longer than " + MAX_UPDATE_CHARS + " characters. Send a shorter one.");
+        }
+        if (state.updates.size() >= MAX_UPDATES) {
+            return ToolResult.failure(
+                "Not sent: the limit of " + MAX_UPDATES + " updates for this message is reached. Put the rest in your final reply."
+            );
+        }
+        state.updates.add(new TurnUpdate(message));
+        state.progress.update(message);
+        return ToolResult.success("Sent. The researcher can see it. Carry on with the work.");
     }
 
     /**
@@ -426,6 +472,10 @@ class WorkbenchTools {
         if (existing.isPresent()) {
             logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(CohortLoader.fileFor(request));
             return alreadyLoaded(CohortLoader.fileFor(request), existing.get());
+        }
+        // A paper's cohort is the model's reading of it, so the researcher is told what it is before the slow part starts.
+        if (state.paper != null && state.updates.isEmpty()) {
+            return ToolResult.failure(UPDATE_FIRST_RESULT);
         }
         // Failed loads count too: they are the slow ones, and a model that retries a failing query would otherwise only stop at the loop
         // cap.
@@ -751,7 +801,12 @@ class WorkbenchTools {
         try {
             DataSchema schema = workbench.schema(owner);
             ArrayNode columns = json.createArrayNode();
-            schema.columns().forEach(column -> columns.addObject().put("name", column.name()).put("type", column.type()));
+            schema.columns().forEach(column -> {
+                ObjectNode described = columns.addObject().put("name", column.name()).put("type", column.type());
+                if (column.multipleValues()) {
+                    described.put("multiple_values", true);
+                }
+            });
             // Column names come from the loaded file, so they are wrapped like the rest of what the workbench returns.
             ObjectNode envelope = json.createObjectNode();
             envelope.putObject(ENVELOPE).set("columns", columns);

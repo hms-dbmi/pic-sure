@@ -47,6 +47,7 @@ public class WorkbenchChatController {
     @ApiResponse(responseCode = "401", description = "The Authorization header is missing or is not a bearer token")
     @ApiResponse(responseCode = "403", description = "The caller lacks the assisted-search privilege, or is an open-access caller")
     @ApiResponse(responseCode = "409", description = "This message is still being answered, under this requestId or another")
+    @ApiResponse(responseCode = "410", description = "The paper the message names is no longer held; attach it again")
     @ApiResponse(responseCode = "422", description = "This requestId was already used for a different message or state")
     @AuditEvent(type = "SEARCH", action = "ai.workbench.chat")
     @PreAuthorize("hasAuthority('ASSISTED_SEARCH')")

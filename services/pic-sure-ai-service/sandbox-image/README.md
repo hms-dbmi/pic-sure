@@ -14,8 +14,9 @@ whatever starts the container, not by the image.
 | `requirements.txt` | The full pinned list with hashes (`scripts/lock-requirements.sh`). Review this. |
 | `bridge/bridge.py` | The bridge. Protocol in its docstring. |
 | `bridge/kernel_startup.py` | Runs in each kernel first: PNG, JSON tables and text only. |
+| `bridge/parse_pdf.py` | Turns a PDF into text by page. Run by the service, not by a kernel. |
 | `scripts/build-image.sh` | Build, `save` to a tarball, print the image ID and tarball sha256. |
-| `tests/` | `test_bridge.py` (protocol, real kernel) and `test_image.py` (container). |
+| `tests/` | `test_bridge.py` (protocol, real kernel), `test_parse_pdf.py` (PDF script) and `test_image.py` (container). |
 
 ## Build and carry to a host with no internet
 
@@ -35,8 +36,8 @@ prints it with the prefix, so compare after adding it.
 
 There are two layers. Run them in this order:
 
-1. **Bridge tests** need only the Python venv: no Docker, no image. They run the
-   bridge against a real kernel. Quick, so do them first.
+1. **Bridge and PDF tests** need only the Python venv: no Docker, no image. The
+   bridge tests use a real kernel. Quick, so do them first.
 2. **Image tests** need the built image, so build it before running them. They
    check the image itself and rerun the bridge tests inside the container.
 
@@ -51,8 +52,8 @@ python3.12 -m venv .venv
 .venv/bin/pip install --require-hashes --only-binary=:all: --no-binary=autograd-gamma -r requirements.txt
 .venv/bin/pip install pytest  # separate: requirements.txt is hash-locked
 
-# 1. bridge tests (no container)
-.venv/bin/python -m pytest tests/test_bridge.py
+# 1. bridge and PDF tests (no container)
+.venv/bin/python -m pytest tests/test_bridge.py tests/test_parse_pdf.py
 
 # 2. build the image, then run everything against it
 docker build --tag pic-sure-sandbox:local .
@@ -115,6 +116,31 @@ Details:
 - The bridge ignores malformed lines and unsafe kernel ids rather than dying.
   The caller should still enforce the same rules on what it receives: the
   bridge is untrusted.
+
+## Reading a PDF
+
+`parse_pdf.py` turns an attached paper into text. The service runs it with the
+runtime's `exec` beside the bridge, with the PDF on stdin:
+
+```sh
+docker exec -i <container> /opt/venv/bin/python -I /opt/sandbox/parse_pdf.py \
+  <max_pages> <max_chars> <min_chars> <timeout_seconds> < paper.pdf
+```
+
+It prints one JSON object on one line and exits 0, whatever the file holds:
+`{"ok": true, "pages": ["text of page 1", ...]}` or `{"ok": false, "error": "<code>"}`.
+
+| Code | Meaning |
+| ---- | ------- |
+| `not_pdf` | No PDF header |
+| `damaged` | It could not be read, or needed more than 512 MB of memory |
+| `locked` | It needs a password, or uses AES encryption, which `pypdf` cannot open without another library |
+| `no_text` | Fewer than `min_chars` characters, not counting spaces. Probably a scan |
+| `too_many_pages`, `too_much_text` | Over a limit. No partial text is returned |
+| `timeout` | It took longer than `timeout_seconds` |
+
+It writes nothing to disk. A PDF is untrusted, so the caller should check the
+shape and size of the output again.
 
 ## Linting
 

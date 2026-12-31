@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Size;
 
 /**
  * {@code POST /ai/chat}'s request body, per {@code PLAN.md}'s Transport section: {@code { message, conversationId, requestId, query?,
- * facets?, search? }}.
+ * facets?, search?, openAccess?, paperId? }}.
  *
  * <p>There is deliberately no {@code consents} field. The UI's own {@code DictionarySearchRequest.consents} is fine for the UI's direct
  * dictionary call, but access control here must stay solely a function of the caller's JWT (see {@link CallerContext}) -- a client-supplied
@@ -30,6 +30,7 @@ import jakarta.validation.constraints.Size;
  * @param openAccess true when the UI is on an open-access page, so the assistant should answer with open-access tools only. Blank or false
  *        means the caller's own access type decides. This can only narrow what a caller gets, never widen it: it is not an authorization
  *        signal, and an open caller who sends false still gets no authorized tool.
+ * @param paperId the paper attached to the conversation ({@link PaperUpload#paperId}), or null
  */
 @Schema(description = "One researcher chat turn, plus the query, facet selection and dictionary-search state the turn starts from.")
 public record ChatRequest(
@@ -53,14 +54,27 @@ public record ChatRequest(
     @Schema(
         description = "Set to true when the researcher is on an open-access page: the assistant then uses open-access tools only, even "
             + "for a logged-in researcher. Leave out otherwise. It never grants access."
-    ) Boolean openAccess
+    ) Boolean openAccess,
+    @Schema(
+        description = "The paper attached to this conversation, as POST /ai/workbench/paper named it. Leave out when there is none. "
+            + "Read by the workbench chat only.",
+        example = "5d0c8b1e-7f43-4c2a-9a56-1be2f0c9d7a4"
+    ) String paperId
 ) {
 
     /** A request that does not say it is on an open-access page. */
     public ChatRequest(
         String message, String conversationId, String requestId, JsonNode query, List<FacetSelection> facets, JsonNode search
     ) {
-        this(message, conversationId, requestId, query, facets, search, null);
+        this(message, conversationId, requestId, query, facets, search, null, null);
+    }
+
+    /** A request with no paper. */
+    public ChatRequest(
+        String message, String conversationId, String requestId, JsonNode query, List<FacetSelection> facets, JsonNode search,
+        Boolean openAccess
+    ) {
+        this(message, conversationId, requestId, query, facets, search, openAccess, null);
     }
 
     /** @return whether the UI asked for open-access tools only; blank counts as no */

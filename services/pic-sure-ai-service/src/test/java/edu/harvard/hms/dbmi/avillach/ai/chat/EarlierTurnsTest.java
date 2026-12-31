@@ -82,7 +82,7 @@ class EarlierTurnsTest {
         );
         ConversationTurn second = new ConversationTurn("and sex?", "Found sex", List.of(), null);
 
-        List<ConversationEntry> entries = EarlierTurns.entries(List.of(first, second));
+        List<ConversationEntry> entries = EarlierTurns.entries(List.of(first, second), null);
 
         assertEquals(4, entries.size(), entries.toString());
         assertEquals("find age", ((ConversationEntry.UserEntry) entries.get(0)).text());
@@ -91,7 +91,7 @@ class EarlierTurnsTest {
         assertTrue(reply.toolCalls().isEmpty());
         assertEquals("and sex?", ((ConversationEntry.UserEntry) entries.get(2)).text());
         assertEquals("Found sex", ((ConversationEntry.AssistantToolCallEntry) entries.get(3)).text());
-        assertTrue(EarlierTurns.entries(List.of()).isEmpty());
+        assertTrue(EarlierTurns.entries(List.of(), null).isEmpty());
     }
 
     @Test
@@ -106,7 +106,7 @@ class EarlierTurnsTest {
             ), null
         );
 
-        List<ConversationEntry> entries = EarlierTurns.entries(List.of(ran));
+        List<ConversationEntry> entries = EarlierTurns.entries(List.of(ran), null);
 
         assertEquals(5, entries.size(), entries.toString());
         List<RequestedToolCall> calls = ((ConversationEntry.AssistantToolCallEntry) entries.get(1)).toolCalls();
@@ -127,11 +127,34 @@ class EarlierTurnsTest {
             "load age", "Loaded.", List.of(new ConversationTurn.ToolOutput("load_cohort", "{\"select\":[]}", loaded)), null
         );
 
-        List<ConversationEntry> entries = EarlierTurns.entries(List.of(load));
+        List<ConversationEntry> entries = EarlierTurns.entries(List.of(load), null);
 
         assertEquals(4, entries.size(), entries.toString());
         assertEquals("load_cohort", ((ConversationEntry.AssistantToolCallEntry) entries.get(1)).toolCalls().get(0).name());
         assertEquals(loaded, ((ConversationEntry.ToolResultEntry) entries.get(2)).content());
+    }
+
+    @Test
+    void aLaterTurnSeesTheEarlierUpdates() {
+        String update = "{\"message\":\"Loading `\\\\demo\\\\age\\\\` for 40 people.\"}";
+        ConversationTurn updated = new ConversationTurn(
+            "reproduce it", "Done.",
+            List.of(
+                new ConversationTurn.ToolOutput("update_user", update, "Sent."),
+                new ConversationTurn.ToolOutput("load_cohort", "{}", "{\"rows\":3}")
+            ), null
+        );
+
+        List<ConversationEntry> entries = EarlierTurns.entries(List.of(updated), null);
+
+        List<RequestedToolCall> calls = ((ConversationEntry.AssistantToolCallEntry) entries.get(1)).toolCalls();
+        assertEquals(List.of("update_user", "load_cohort"), calls.stream().map(RequestedToolCall::name).toList());
+        assertEquals(update, calls.getFirst().argumentsJson());
+        assertEquals("Sent.", ((ConversationEntry.ToolResultEntry) entries.get(2)).content());
+
+        TurnState state = new TurnState(null);
+        EarlierTurns.learnInto(state, List.of(updated));
+        assertFalse(state.conceptPaths.isKnown("\\demo\\age\\"), "the model's own words teach no path");
     }
 
     @Test
@@ -192,5 +215,37 @@ class EarlierTurnsTest {
         EarlierTurns.learnInto(state, List.of(narrowed));
 
         assertTrue(state.searches.splitUnmatched("creatinine").dropped().isEmpty());
+    }
+
+    /** A turn that was cut off after one search, whose result is the given text. */
+    private static ConversationTurn cutOff(String message, String result) {
+        return new ConversationTurn(
+            message, "say continue", List.of(new ConversationTurn.ToolOutput("search_concepts", "{}", result)), null, null, true
+        );
+    }
+
+    private static String shown(ConversationTurn... turns) {
+        return EarlierTurns.entries(List.of(turns), null).toString();
+    }
+
+    @Test
+    void cutOffTurnsShowTheirLookupsUntilATurnFinishes() {
+        ConversationTurn finished = new ConversationTurn("done?", "yes", List.of(), null);
+
+        String both = shown(cutOff("one", "FIRST"), cutOff("continue", "SECOND"));
+        String after = shown(cutOff("one", "FIRST"), finished);
+
+        assertTrue(both.contains("FIRST") && both.contains("SECOND"), both);
+        assertFalse(after.contains("FIRST"), after);
+    }
+
+    @Test
+    void theLatestLookupsAreShownWhenCutOffTurnsHoldTooManyToRepeat() {
+        String big = "x".repeat(EarlierTurns.MAX_REPLAYED_CHARS - 100);
+
+        String shown = shown(cutOff("one", "FIRST" + big), cutOff("continue", "SECOND" + big));
+
+        assertTrue(shown.contains("SECOND"));
+        assertFalse(shown.contains("FIRST"));
     }
 }

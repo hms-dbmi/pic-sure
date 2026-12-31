@@ -26,7 +26,7 @@ final class RequestFingerprint {
             Object canonical = JSON.convertValue(
                 Arrays.asList(
                     request.conversationId(), request.message(), request.query(), request.facets(), request.search(),
-                    request.openAccessRequested()
+                    request.openAccessRequested(), request.paperId()
                 ), Object.class
             );
             String content = JSON.writeValueAsString(canonical);

@@ -18,6 +18,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import edu.harvard.hms.dbmi.avillach.ai.config.WebSecurityConfig;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperText;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -57,6 +58,8 @@ class WorkbenchSessionControllerTest {
         AnalysisWorkbench workbench;
         @Autowired
         List<String> closed;
+        @Autowired
+        PaperStore papers;
 
         @Test
         void closingAnswers204WithNoBodyAndClosesTheCallersOwnSession() throws Exception {
@@ -72,6 +75,21 @@ class WorkbenchSessionControllerTest {
                 .andExpect(status().isNoContent());
 
             assertThat(closed).containsExactly("user:user-a");
+        }
+
+        @Test
+        void closingTheSessionDropsTheCallersPapersOnly() throws Exception {
+            ConversationStore.Key mine = new ConversationStore.Key("user:user-a", "c1");
+            ConversationStore.Key theirs = new ConversationStore.Key("user:user-b", "c1");
+            Paper paper = new Paper("p1", new PaperText(List.of("text")));
+            papers.putIfAbsent(mine, paper);
+            papers.putIfAbsent(theirs, paper);
+            doThrow(new IllegalStateException("even when the close fails")).when(workbench).close("user:user-a");
+
+            mockMvc.perform(close("user-a", "ASSISTED_SEARCH")).andExpect(status().isNoContent());
+
+            assertThat(papers.find(mine)).isEmpty();
+            assertThat(papers.find(theirs)).isPresent();
         }
 
         @Test
@@ -145,6 +163,11 @@ class WorkbenchSessionControllerTest {
         @Bean
         List<String> closedOwners() {
             return Collections.synchronizedList(new ArrayList<>());
+        }
+
+        @Bean
+        PaperStore paperStore() {
+            return new PaperStore(mock(ConversationStore.class));
         }
 
         @Bean

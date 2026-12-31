@@ -54,14 +54,18 @@ public record ChatResponse(
     @Schema(
         description = "Workbench turns only: each cell of code the turn ran, in run order, with the model's own code and how it ended. "
             + "Absent outside the workbench or when the turn ran no code."
-    ) List<CellEntry> cells
+    ) List<CellEntry> cells,
+    @Schema(
+        description = "Workbench turns only: the messages the assistant sent while it was still working, in the order sent. They come before "
+            + "the reply. Absent outside the workbench or when it sent none."
+    ) List<TurnUpdate> updates
 ) implements TurnAnswer {
 
     public ChatResponse(
         String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views,
         List<CohortLoad> cohortLoads
     ) {
-        this(response, query, facets, search, notice, views, cohortLoads, null);
+        this(response, query, facets, search, notice, views, cohortLoads, null, null);
     }
 
     public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views) {
@@ -78,13 +82,14 @@ public record ChatResponse(
 
     /** @return this response carrying the notice */
     public ChatResponse withNotice(String notice) {
-        return new ChatResponse(response, query, facets, search, notice, views, cohortLoads, cells);
+        return new ChatResponse(response, query, facets, search, notice, views, cohortLoads, cells, updates);
     }
 
     /** @return this response carrying the view references; an empty list is left out */
     public ChatResponse withViews(List<String> views) {
         return new ChatResponse(
-            response, query, facets, search, notice, views == null || views.isEmpty() ? null : List.copyOf(views), cohortLoads, cells
+            response, query, facets, search, notice, views == null || views.isEmpty() ? null : List.copyOf(views), cohortLoads, cells,
+            updates
         );
     }
 
@@ -92,14 +97,23 @@ public record ChatResponse(
     public ChatResponse withCohortLoads(List<CohortLoad> cohortLoads) {
         return new ChatResponse(
             response, query, facets, search, notice, views, cohortLoads == null || cohortLoads.isEmpty() ? null : List.copyOf(cohortLoads),
-            cells
+            cells, updates
         );
     }
 
     /** @return this response carrying the cells the turn ran; an empty list is left out */
     public ChatResponse withCells(List<CellEntry> cells) {
         return new ChatResponse(
-            response, query, facets, search, notice, views, cohortLoads, cells == null || cells.isEmpty() ? null : List.copyOf(cells)
+            response, query, facets, search, notice, views, cohortLoads, cells == null || cells.isEmpty() ? null : List.copyOf(cells),
+            updates
+        );
+    }
+
+    /** @return this response carrying the messages sent during the turn; an empty list is left out */
+    public ChatResponse withUpdates(List<TurnUpdate> updates) {
+        return new ChatResponse(
+            response, query, facets, search, notice, views, cohortLoads, cells,
+            updates == null || updates.isEmpty() ? null : List.copyOf(updates)
         );
     }
 

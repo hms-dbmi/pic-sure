@@ -1,6 +1,7 @@
 package edu.harvard.hms.dbmi.avillach.ai.chat;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -18,28 +19,40 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 
 /**
  * What a turn takes from the earlier turns of its conversation. The model sees each earlier message and reply, not the lookups behind them:
- * turns already take up to 38k input tokens, and replaying every result would multiply that. The stored results instead rebuild what the
- * guards have seen, so a path or facet an earlier lookup returned can be used again without searching for it. If follow-ups keep searching
- * again for results the model can no longer see, adding a short digest of each result in {@link #entries} is the next step.
+ * turns already take up to 38k input tokens, and replaying every result would multiply that. Only a turn that was cut off has its lookups
+ * shown, to the turn that continues it. The stored results instead rebuild what the guards have seen, so a path or facet an earlier lookup
+ * returned can be used again without searching for it. If follow-ups keep searching again for results the model can no longer see, adding a
+ * short digest of each result in {@link #entries} is the next step.
  */
 final class EarlierTurns {
 
+    /** Besides run_code: a load, so the model knows what is there, and an update, so it knows what it has told the researcher. */
+    private static final Set<String> KEPT_AS_CALLS = Set.of(WorkbenchTools.LOAD_COHORT, WorkbenchTools.UPDATE_USER);
     private static final String OUTPUT_NOT_KEPT = ". Its output is not kept; run code again to see any result.";
+
+    /** Most characters of earlier lookups shown again (about 25,000 tokens), the latest first, so cut-off turns in a row stay readable. */
+    static final int MAX_REPLAYED_CHARS = 100_000;
 
     private EarlierTurns() {}
 
-    /** @return each turn's message and reply, oldest first, for the model to read before the current message */
-    static List<ConversationEntry> entries(List<ConversationTurn> turns) {
+    /**
+     * @param paper the paper the current message was sent with, or null. Its text goes with the oldest message sent with it: the one after
+     *        it was attached, or once that has been trimmed, the next. So earlier replies do not look as if they ignored it
+     * @return each turn's message and reply, oldest first, for the model to read before the current message
+     */
+    static List<ConversationEntry> entries(List<ConversationTurn> turns, Paper paper) {
         List<ConversationEntry> entries = new ArrayList<>();
+        ConversationTurn carrier = turns.stream().filter(turn -> sentWith(turn, paper)).findFirst().orElse(null);
+        Set<ToolOutput> lookups = lookupsToRepeat(turns);
         int runs = 0;
         for (ConversationTurn turn : turns) {
-            entries.add(new UserEntry(turn.message()));
+            entries.add(new UserEntry(turn == carrier ? PaperPrompt.before(paper, turn.message()) : turn.message()));
             // Without its run_code calls a turn reads as code "run" by replying in words, and the model copies that instead of running it.
             List<RequestedToolCall> calls = new ArrayList<>();
             List<ConversationEntry> results = new ArrayList<>();
             for (ToolOutput output : turn.toolResults()) {
                 boolean code = WorkbenchTools.RUN_CODE.equals(output.toolName());
-                if (code || WorkbenchTools.LOAD_COHORT.equals(output.toolName())) {
+                if (code || KEPT_AS_CALLS.contains(output.toolName()) || lookups.contains(output)) {
                     RequestedToolCall call = new RequestedToolCall("earlier-" + ++runs, output.toolName(), output.argumentsJson());
                     calls.add(call);
                     results.add(new ToolResultEntry(call.id(), call.name(), code ? output.content() + OUTPUT_NOT_KEPT : output.content()));
@@ -52,6 +65,40 @@ final class EarlierTurns {
             entries.add(new AssistantToolCallEntry(turn.reply(), List.of()));
         }
         return entries;
+    }
+
+    /**
+     * @return the lookups of the cut-off turns the conversation ends with, for the turn that continues them; the latest ones when they come
+     *         to more than {@link #MAX_REPLAYED_CHARS}, and none once a turn has finished
+     */
+    private static Set<ToolOutput> lookupsToRepeat(List<ConversationTurn> turns) {
+        Set<ToolOutput> lookups = new HashSet<>();
+        int chars = 0;
+        for (ConversationTurn turn : turns.reversed()) {
+            if (!turn.unfinished()) {
+                break;
+            }
+            for (ToolOutput output : turn.toolResults().reversed()) {
+                if (WorkbenchTools.NAMES.contains(output.toolName())) {
+                    continue;
+                }
+                chars += output.argumentsJson().length() + output.content().length();
+                if (chars > MAX_REPLAYED_CHARS) {
+                    return lookups;
+                }
+                lookups.add(output);
+            }
+        }
+        return lookups;
+    }
+
+    /** @return whether one of the turns was sent with the paper, so {@link #entries} already shows its text */
+    static boolean anySentWith(List<ConversationTurn> turns, Paper paper) {
+        return turns.stream().anyMatch(turn -> sentWith(turn, paper));
+    }
+
+    private static boolean sentWith(ConversationTurn turn, Paper paper) {
+        return paper != null && paper.id().equals(turn.paperId());
     }
 
     /**

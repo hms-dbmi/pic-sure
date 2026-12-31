@@ -18,11 +18,25 @@ import com.fasterxml.jackson.databind.JsonNode;
  *        {@link EarlierTurns})
  * @param sentQuery the query the response sent the researcher, or null if it sent none. What the service proposed, not what is on their
  *        screen, which every request still carries: it is kept only to tell the model what the researcher has since removed by hand
+ * @param paperId the paper the message was sent with, or null. The paper's text is not kept here: {@link PaperStore} holds it once
+ * @param unfinished whether the turn was cut off and the reply asks the researcher to say "continue", so the next one needs its lookups
  */
-public record ConversationTurn(String message, String reply, List<ToolOutput> toolResults, JsonNode sentQuery) {
+public record ConversationTurn(
+    String message, String reply, List<ToolOutput> toolResults, JsonNode sentQuery, String paperId, boolean unfinished
+) {
 
     public ConversationTurn {
         toolResults = List.copyOf(toolResults);
+    }
+
+    /** A turn with no paper. */
+    public ConversationTurn(String message, String reply, List<ToolOutput> toolResults, JsonNode sentQuery) {
+        this(message, reply, toolResults, sentQuery, null);
+    }
+
+    /** A finished turn. */
+    public ConversationTurn(String message, String reply, List<ToolOutput> toolResults, JsonNode sentQuery, String paperId) {
+        this(message, reply, toolResults, sentQuery, paperId, false);
     }
 
     /**
@@ -37,7 +51,7 @@ public record ConversationTurn(String message, String reply, List<ToolOutput> to
 
     /** @return roughly how much memory the turn holds, in characters */
     int size() {
-        int size = length(message) + length(reply) + (sentQuery == null ? 0 : sentQuery.toString().length());
+        int size = length(message) + length(reply) + length(paperId) + (sentQuery == null ? 0 : sentQuery.toString().length());
         for (ToolOutput output : toolResults) {
             size += length(output.toolName()) + length(output.argumentsJson()) + length(output.content());
         }

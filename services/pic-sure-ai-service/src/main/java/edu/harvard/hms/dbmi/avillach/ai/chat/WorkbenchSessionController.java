@@ -20,8 +20,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * {@code DELETE /ai/workbench/session}: ends the caller's own analysis session, so its sandbox, loaded data and result views are gone. The
  * session is found from the token, never from the request: there is no body or parameter to name another owner. It answers 204 whether or
  * not a session existed, and also when the close failed, since the researcher can do nothing about that and the cause stays in the log. A
- * session is shared by all of the researcher's conversations, so every one of them loses its loaded data. Their messages and the code the
- * model wrote stay, and the next code that runs starts a new session. Exists only with the workbench on, like the chat endpoint.
+ * session is shared by all of the researcher's conversations, so every one of them loses its loaded data and its paper. Their messages and
+ * the code the model wrote stay, and the next code that runs starts a new session. Exists only with the workbench on, like the chat
+ * endpoint.
  */
 @Tag(name = "AI workbench session", description = "End the caller's analysis session")
 @RestController
@@ -31,9 +32,11 @@ public class WorkbenchSessionController {
     private static final Logger log = LoggerFactory.getLogger(WorkbenchSessionController.class);
 
     private final AnalysisWorkbench workbench;
+    private final PaperStore papers;
 
-    public WorkbenchSessionController(AnalysisWorkbench workbench) {
+    public WorkbenchSessionController(AnalysisWorkbench workbench, PaperStore papers) {
         this.workbench = workbench;
+        this.papers = papers;
     }
 
     @Operation(summary = "Close the caller's analysis session")
@@ -48,6 +51,7 @@ public class WorkbenchSessionController {
         } catch (RuntimeException e) {
             log.warn("Closing the caller's workbench session failed: {}", ErrorSummary.of(e));
         }
+        papers.dropOwner(caller.owner()); // after the close, which ends a parse in progress
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 }

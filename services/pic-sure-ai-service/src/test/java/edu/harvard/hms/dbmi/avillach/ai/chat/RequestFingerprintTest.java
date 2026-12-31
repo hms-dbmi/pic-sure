@@ -40,4 +40,15 @@ class RequestFingerprintTest {
             RequestFingerprint.of(new ChatRequest("hello", "c", "r", null, null, null, null))
         );
     }
+
+    @Test
+    void theSameMessageWithAPaperIsADifferentTurn() {
+        ChatRequest without = new ChatRequest("hello", "c", "r", null, null, null, null, null);
+        ChatRequest with = new ChatRequest("hello", "c", "r", null, null, null, null, "paper-1");
+        ChatRequest other = new ChatRequest("hello", "c", "r", null, null, null, null, "paper-2");
+
+        assertNotEquals(RequestFingerprint.of(without), RequestFingerprint.of(with));
+        assertNotEquals(RequestFingerprint.of(with), RequestFingerprint.of(other));
+        assertEquals(RequestFingerprint.of(without), RequestFingerprint.of(new ChatRequest("hello", "c", "r", null, null, null)));
+    }
 }

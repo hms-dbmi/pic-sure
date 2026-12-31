@@ -115,6 +115,21 @@ public interface AnalysisWorkbench {
     }
 
     /**
+     * Reads a PDF's text in the owner's sandbox, starting the session and the sandbox if there are none; a cohort loaded later uses the
+     * same ones. The PDF is not written to the session folder, and a failure here never ends a session that is already running.
+     *
+     * @param owner the session's owner
+     * @param pdf the file's bytes
+     * @param limits what the paper may be; one over a limit is refused, never cut
+     * @return the text of each page
+     * @throws PaperException when the file is refused
+     * @throws WorkbenchException when the workbench itself fails or cannot read papers
+     */
+    default PaperText readPaper(String owner, byte[] pdf, PaperLimits limits) {
+        throw new WorkbenchException("This workbench cannot read papers.");
+    }
+
+    /**
      * Ends every session and deletes everything they hold. Called when the service shuts down, which is how switching the workbench off (a
      * restart) closes the sessions. A no-op when there are none, and it must not throw.
      */

@@ -112,7 +112,7 @@ class SandboxRunnerTest {
         private void exec(String kernel, String cell, String code) {
             Map<String, String> mine = vars.computeIfAbsent(kernel, k -> new HashMap<>());
             if (code.startsWith("import json")) {
-                say(stream(cell, "[[\"patient_id\",\"int64\"],[\"age\",\"int64\"],[\"sex\",\"object\"]]\n"));
+                say(stream(cell, "[[\"patient_id\",\"int64\",false],[\"age\",\"int64\",false],[\"sex\",\"object\",true]]\n"));
             } else if (code.startsWith("x=")) {
                 mine.put("x", code.substring(2));
             } else if (code.equals("show x")) {
@@ -491,12 +491,13 @@ class SandboxRunnerTest {
     }
 
     @Test
-    void schemaReportsTheLoadedColumnsAndTypesOnly() {
+    void schemaReportsTheLoadedColumnsTheirTypesAndWhichHoldSeveralValues() {
         load("alice");
         DataSchema schema = runner.schema("alice");
         assertEquals(
             List.of(
-                new DataSchema.Column("patient_id", "int64"), new DataSchema.Column("age", "int64"), new DataSchema.Column("sex", "object")
+                new DataSchema.Column("patient_id", "int64"), new DataSchema.Column("age", "int64"),
+                new DataSchema.Column("sex", "object", true)
             ), schema.columns()
         );
         assertTrue(bridge.last().sent.stream().anyMatch(line -> line.contains("_sbx_schema") && line.contains("q1.csv")));
