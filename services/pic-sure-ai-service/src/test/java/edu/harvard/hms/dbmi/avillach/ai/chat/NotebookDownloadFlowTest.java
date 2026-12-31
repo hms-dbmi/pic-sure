@@ -24,7 +24,13 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConverseModelClient;
 import edu.harvard.hms.dbmi.avillach.ai.model.ModelTurnResult;
 import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ModelViewGate;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.OutputHashes;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ReportOutputs;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.SandboxMessage;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.UiView;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewRenderer;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewSink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,8 +51,13 @@ class NotebookDownloadFlowTest {
     private final FakeCellWorkbench workbench = new FakeCellWorkbench();
     private final CellLogStore logs = new CellLogStore(Duration.ofHours(1), 100);
     private final ConversationStore store = ToolUseLoopService.newConversationStore();
+    private final ViewSink views = org.mockito.Mockito.mock(ViewSink.class);
+    private final ReportTools reports = new ReportTools(
+        views, new ReportOutputs(new ViewRenderer(ViewRenderer.Limits.defaults()), new ModelViewGate(ModelViewGate.Limits.defaults())),
+        JSON, true
+    );
     private final WorkbenchDownloadController download =
-        new WorkbenchDownloadController(logs, store, org.mockito.Mockito.mock(AnalysisWorkbench.class), WorkbenchAudit.none());
+        new WorkbenchDownloadController(logs, store, org.mockito.Mockito.mock(AnalysisWorkbench.class), WorkbenchAudit.none(), reports);
 
     private static ModelTurnResult toolCall(String tool, String arguments) {
         return new ModelTurnResult(false, null, List.of(new RequestedToolCall("call-" + tool, tool, arguments)), 10, 5);
@@ -58,6 +69,7 @@ class NotebookDownloadFlowTest {
 
     private static final class ScriptedModel implements ConverseModelClient {
         private final Deque<ModelTurnResult> script = new ArrayDeque<>();
+        String systemPrompt;
 
         ScriptedModel then(ModelTurnResult turn) {
             script.add(turn);
@@ -66,6 +78,7 @@ class NotebookDownloadFlowTest {
 
         @Override
         public ModelTurnResult send(String systemPrompt, List<ConversationEntry> history, List<ToolDefinition> tools) {
+            this.systemPrompt = systemPrompt;
             return script.poll();
         }
     }
@@ -83,7 +96,7 @@ class NotebookDownloadFlowTest {
     };
 
     private ChatResponse turn(ScriptedModel model) {
-        WorkbenchTools tools = new WorkbenchTools(workbench, JSON, 5, Duration.ofSeconds(30), 3, logs);
+        WorkbenchTools tools = new WorkbenchTools(workbench, JSON, 5, Duration.ofSeconds(30), 3, logs, reports);
         ToolUseLoopService service = new ToolUseLoopService(model, NO_GATEWAY, new ProposeQueryTool(JSON), 8, Set.of(), store, tools);
         return service.handleWorkbench(new ChatRequest("analyse", "conv-1", "req-1", null, null, null), RESEARCHER);
     }
@@ -170,5 +183,53 @@ class NotebookDownloadFlowTest {
         turn(new ScriptedModel().then(toolCall("run_code", run(GOOD))).then(done("Ran.")));
 
         assertEquals("false", download.download("conv-1", "ipynb", RESEARCHER).getHeaders().getFirst("X-Download-Reproduced"));
+    }
+
+    private static SandboxMessage table(int rows, String value) {
+        var body = JSON.createObjectNode();
+        body.putArray("columns").addObject().put("name", "sex").put("dtype", "object");
+        var data = body.putArray("rows");
+        for (int i = 0; i < rows; i++) {
+            data.addArray().add(value);
+        }
+        return new SandboxMessage.Result(ModelViewGate.TABLE_MIME, body.put("totalRows", rows), null);
+    }
+
+    @Test
+    void anAnalysisWithNoPaperBecomesADraftReportWithItsSmallTablesOnly() {
+        workbench.hashes = new OutputHashes("s", "f");
+        UiView view = new UiView(List.of(table(2, "Female"), table(26, "CANARY-row")), "Patient ID");
+        org.mockito.Mockito.when(views.get(RESEARCHER.owner(), "view-1")).thenReturn(java.util.Optional.of(view));
+
+        assertEquals("available", turn(new ScriptedModel().then(toolCall("run_code", run(GOOD))).then(done("Two groups."))).report());
+
+        String text = "[{\"markdown\":\"words\"}]";
+        String first = "{\"title\":\"Draft\",\"sections\":[{\"section\":\"introduction\",\"items\":" + text
+            + "},{\"section\":\"methods\",\"items\":" + text + "}]}";
+        String second = "{\"sections\":[{\"section\":\"results\",\"items\":[{\"cell_id\":\"c1\",\"caption\":\"Table 1.\"}]},"
+            + "{\"section\":\"discussion\",\"items\":" + text + "},{\"section\":\"conclusion\",\"items\":" + text + "}],\"done\":true}";
+        ChatResponse written = turn(
+            new ScriptedModel().then(toolCall("read_results", "{}")).then(toolCall("save_report", first))
+                .then(toolCall("save_report", second)).then(done("I ran the code again and the draft report is ready."))
+        );
+        assertEquals("ready", written.report());
+        assertEquals("I ran the code again and the draft report is ready.", written.response());
+
+        ResponseEntity<byte[]> report = download.download("conv-1", "report", RESEARCHER);
+        assertEquals("true", report.getHeaders().getFirst("X-Download-Reproduced"));
+        assertTrue(body(report).contains("<td>Female</td>"));
+        assertTrue(body(report).contains("Table left out: it has more than 25 rows."));
+        assertTrue(body(report).contains("To be filled in by the researcher"));
+        assertFalse(body(report).contains("CANARY"), "a table that is too long is not in it");
+        assertFalse(body(download.download("conv-1", "ipynb", RESEARCHER)).contains("Female"), "the code download still has no output");
+
+        ScriptedModel change = new ScriptedModel().then(toolCall("run_code", run(BAD, "c1"))).then(done("Changed."));
+        ChatResponse replaced = turn(change);
+        assertEquals("available", replaced.report());
+        assertFalse(change.systemPrompt.contains(WorkbenchTools.REPORT_OUT_OF_DATE), "it was still current when that message began");
+        ScriptedModel next = new ScriptedModel().then(done("I will write it again."));
+        turn(next);
+        assertTrue(next.systemPrompt.contains(WorkbenchTools.REPORT_OUT_OF_DATE));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, download.download("conv-1", "report", RESEARCHER).getStatusCode());
     }
 }

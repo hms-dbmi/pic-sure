@@ -107,6 +107,10 @@ final class TurnState {
     boolean runRefusedAtLimit;
     /** Pictures asked about this turn, charts and paper pages together, counted against the per-turn cap. */
     int imageRequests;
+    /** The cells of a report this turn finished and checked; changing one would put the report out of date. Empty when there is none. */
+    Set<String> checkedReportCells = Set.of();
+    /** Whether save_report has asked about numbers no result shows. It asks once: a figure worked out from others is fine. */
+    boolean askedAboutReportNumbers;
     /** How the latest run_code cell ended, set by the workbench tools; null if it did not reach the workbench or the workbench failed. */
     CellOutcome cellOutcome;
     /** The browser's view reference for each run this turn, in order. References only, never view content. */

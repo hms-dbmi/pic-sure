@@ -1143,4 +1143,19 @@ class LoadCohortTest {
         @Override
         public void closeAll() {}
     }
+
+    @Test
+    void whatWasLoadedIsNotedOnceForAReportWithItsFilters() {
+        stubHappyPath(CSV);
+        WorkbenchTools tools = tools(loader());
+        tools.call("load_cohort", args("{}"), CALLER, turn());
+        LoadedData expected =
+            new LoadedData(submittedFile(), 3, List.of("patient_id", "age"), List.of("`" + SEX + "` is one of: `Female`"));
+        CellLog log = logs.forKey(new ConversationStore.Key(CALLER.owner(), "conv-1"));
+        assertEquals(List.of(expected), log.loads());
+
+        tools.call("load_cohort", args("{}"), CALLER, turn());
+
+        assertEquals(List.of(expected), log.loads(), "a file used again");
+    }
 }

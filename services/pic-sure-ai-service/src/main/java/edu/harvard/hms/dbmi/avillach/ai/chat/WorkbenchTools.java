@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -70,20 +71,24 @@ class WorkbenchTools {
     static final String UPDATE_USER = "update_user";
     static final Set<String> NAMES = Set.of(
         RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, LOAD_VARIANTS, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL, UPDATE_USER, ImageTools.VIEW_CHART,
-        ImageTools.VIEW_PAPER_PAGE
+        ImageTools.VIEW_PAPER_PAGE, ReportTools.READ_RESULTS, ReportTools.SAVE_REPORT
     );
     /**
      * Tools whose result is what the sandbox printed, returned or drew, which can hold a value from the data, or what a paper's page shows,
      * so no log line may carry it.
      */
-    static final Set<String> SANDBOX_OUTPUT = Set.of(RUN_CODE, DESCRIBE_DATA, ImageTools.VIEW_CHART, ImageTools.VIEW_PAPER_PAGE);
+    static final Set<String> SANDBOX_OUTPUT =
+        Set.of(RUN_CODE, DESCRIBE_DATA, ImageTools.VIEW_CHART, ImageTools.VIEW_PAPER_PAGE, ReportTools.READ_RESULTS);
     /**
      * Besides run_code, the tools whose successful calls later turns see as they were: a load, so the model knows what is there, an update,
-     * so it knows what it has told the researcher, and a page of the paper, so it need not look at it again.
+     * so it knows what it has told the researcher, a page of the paper, so it need not look at it again, and what it wrote of a report, so
+     * a cut-off turn can be carried on.
      */
-    static final Set<String> KEPT_FOR_LATER_TURNS = Set.of(LOAD_COHORT, LOAD_VARIANTS, UPDATE_USER, ImageTools.VIEW_PAPER_PAGE);
-    /** The tools that compute something or fetch the data for it. */
-    static final Set<String> ANALYSIS_STEPS = Set.of(RUN_CODE, LOAD_COHORT, LOAD_VARIANTS, RERUN_ALL);
+    static final Set<String> KEPT_FOR_LATER_TURNS =
+        Set.of(LOAD_COHORT, LOAD_VARIANTS, UPDATE_USER, ImageTools.VIEW_PAPER_PAGE, ReportTools.SAVE_REPORT);
+    /** The tools that compute something, fetch the data for it, or show results of it, so a reply after one may speak of code that ran. */
+    static final Set<String> ANALYSIS_STEPS =
+        Set.of(RUN_CODE, LOAD_COHORT, LOAD_VARIANTS, RERUN_ALL, ReportTools.READ_RESULTS, ReportTools.SAVE_REPORT);
     /** The longest markdown item save_notebook accepts, so a notebook of the model's words stays a notebook and not a document dump. */
     static final int MAX_MARKDOWN_CHARS = 20_000;
     /** The most messages one turn may send with update_user. */
@@ -140,6 +145,13 @@ class WorkbenchTools {
         "This code was not run: head() and tail() show rows of patient data, which is not allowed. Use describe_data for the columns, "
             + "value_counts() for a categorical column and describe() for a numeric one. head() is fine on a summary, such as "
             + "value_counts().head(10). Take the rows out and call run_code again.";
+    static final String REPORT_OUT_OF_DATE =
+        "The draft report saved earlier in this conversation is out of date, because cells in it were replaced or dropped since, so the "
+            + "researcher cannot download it. When they ask for a report, do not say it is done: write it again with save_report, every "
+            + "section, using the cells kept now.";
+    static final String REPORT_CHECKED_RESULT =
+        "Not done: the draft report is saved and checked, and this would change a cell it uses, so the researcher could no longer download "
+            + "it. The report is finished. Tell the researcher it is ready.";
     static final String UPDATE_FIRST_RESULT =
         "Send the researcher an update first: call update_user with the cohort and how each variable matches, then load.";
     private static final String NO_KEPT_CELLS_RESULT =
@@ -204,6 +216,8 @@ class WorkbenchTools {
     private final int maxLoadsPerTurn;
     /** Null in tests that look at no pictures, which is the same as images being off. */
     private final ImageTools images;
+    /** Null in tests that write no report, which is the same as reports being off. */
+    private final ReportTools reports;
     /** Orders owner drops against workbench use without a clock: each drop and each use takes the next number. */
     private final AtomicLong sequence = new AtomicLong();
     /** The sequence number of each owner's latest use of the workbench, so a close queued before it is not run on the newer session. */
@@ -217,13 +231,13 @@ class WorkbenchTools {
         @Value("${picsure.ai.conversation.max-conversations-per-owner}") int maxKernelsPerOwner, CohortLoader cohortLoader,
         @Value("${picsure.ai.workbench.load.max-loads-per-turn:2}") int maxLoadsPerTurn, CellLogStore logs,
         @Value("${picsure.ai.workbench.replay.max-cells:" + DEFAULT_MAX_REPLAY_CELLS + "}") int maxReplayCells, ImageTools images,
-        VariantLoader variantLoader
+        VariantLoader variantLoader, ReportTools reports
     ) {
         this(workbench, json, conversations, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Executors.newFixedThreadPool(2, runnable -> {
             Thread thread = new Thread(runnable, "workbench-close");
             thread.setDaemon(true);
             return thread;
-        }), cohortLoader, maxLoadsPerTurn, logs, maxReplayCells, images, variantLoader);
+        }), cohortLoader, maxLoadsPerTurn, logs, maxReplayCells, images, variantLoader, reports);
     }
 
     /** @param closer runs the session closes a dropped owner triggers, off the conversation store's lock */
@@ -233,18 +247,18 @@ class WorkbenchTools {
     ) {
         this(
             workbench, json, conversations, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, closer, null, 2,
-            new CellLogStore(conversations, Duration.ofHours(1), 10_000), DEFAULT_MAX_REPLAY_CELLS, null, null
+            new CellLogStore(conversations, Duration.ofHours(1), 10_000), DEFAULT_MAX_REPLAY_CELLS, null, null, null
         );
     }
 
     WorkbenchTools(
         AnalysisWorkbench workbench, ObjectMapper json, ConversationStore conversations, int maxRunsPerTurn, Duration cellTimeout,
         int maxKernelsPerOwner, Executor closer, CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells,
-        ImageTools images, VariantLoader variantLoader
+        ImageTools images, VariantLoader variantLoader, ReportTools reports
     ) {
         this(
             workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, closer, cohortLoader, maxLoadsPerTurn, logs, maxReplayCells,
-            images, variantLoader
+            images, variantLoader, reports
         );
         // A dropped owner's session holds patient data on disk, so it goes with their conversations. The store calls this while holding
         // its lock, and a close is a call to the sandbox that may be slow, so it is handed off rather than made there.
@@ -267,7 +281,9 @@ class WorkbenchTools {
         AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, CellLogStore logs,
         int maxReplayCells
     ) {
-        this(workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, maxReplayCells, null, null);
+        this(
+            workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, maxReplayCells, null, null, null
+        );
     }
 
     /** For tests that look at pictures. */
@@ -277,7 +293,18 @@ class WorkbenchTools {
     ) {
         this(
             workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, DEFAULT_MAX_REPLAY_CELLS,
-            images, null
+            images, null, null
+        );
+    }
+
+    /** For tests that write reports. */
+    WorkbenchTools(
+        AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, CellLogStore logs,
+        ReportTools reports
+    ) {
+        this(
+            workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, null, 2, logs, DEFAULT_MAX_REPLAY_CELLS, null,
+            null, reports
         );
     }
 
@@ -307,14 +334,14 @@ class WorkbenchTools {
     ) {
         this(
             workbench, json, maxRunsPerTurn, cellTimeout, maxKernelsPerOwner, Runnable::run, cohortLoader, maxLoadsPerTurn, logs,
-            DEFAULT_MAX_REPLAY_CELLS, null, variantLoader
+            DEFAULT_MAX_REPLAY_CELLS, null, variantLoader, null
         );
     }
 
     private WorkbenchTools(
         AnalysisWorkbench workbench, ObjectMapper json, int maxRunsPerTurn, Duration cellTimeout, int maxKernelsPerOwner, Executor closer,
         CohortLoader cohortLoader, int maxLoadsPerTurn, CellLogStore logs, int maxReplayCells, ImageTools images,
-        VariantLoader variantLoader
+        VariantLoader variantLoader, ReportTools reports
     ) {
         if (maxReplayCells < 1) {
             throw new IllegalArgumentException("picsure.ai.workbench.replay.max-cells must be at least 1, was " + maxReplayCells);
@@ -345,6 +372,7 @@ class WorkbenchTools {
         this.variantLoader = variantLoader;
         this.maxLoadsPerTurn = maxLoadsPerTurn;
         this.images = images;
+        this.reports = reports;
     }
 
     /**
@@ -436,6 +464,26 @@ class WorkbenchTools {
         return images != null && images.enabled();
     }
 
+    /** @return whether the model may write a draft report */
+    boolean reportsOn() {
+        return reports != null && reports.enabled();
+    }
+
+    /** @return whether a finished report can no longer be downloaded, because a cell in it was replaced or dropped after it was saved */
+    boolean isReportOutOfDate(String owner, String conversationId) {
+        CellLog cellLog = logs.forKey(new ConversationStore.Key(owner, conversationId));
+        return cellLog.report().filter(ReportDraft::done).isPresent() && cellLog.readyReport().isEmpty();
+    }
+
+    /** @return "ready" when a draft report can be downloaded, "available" when one could be written, or null */
+    String reportState(String owner, String conversationId) {
+        if (!reportsOn()) {
+            return null;
+        }
+        CellLog cellLog = logs.forKey(new ConversationStore.Key(owner, conversationId));
+        return cellLog.readyReport().isPresent() ? "ready" : cellLog.kept().isEmpty() ? null : "available";
+    }
+
     /** @return the definitions advertised to the model on a workbench turn */
     java.util.List<ToolDefinition> definitions() {
         return definitions(false);
@@ -458,6 +506,9 @@ class WorkbenchTools {
         }
         if (imagesOn()) {
             definitions.addAll(images.definitions(withPaper));
+        }
+        if (reportsOn()) {
+            definitions.addAll(reports.definitions());
         }
         return definitions;
     }
@@ -482,6 +533,10 @@ class WorkbenchTools {
                 : ToolResult.failure("Unknown tool: " + tool);
             case ImageTools.VIEW_PAPER_PAGE -> imagesOn() ? images.viewPaperPage(arguments, state, page -> drawPage(owner, state, page))
                 : ToolResult.failure("Unknown tool: " + tool);
+            case ReportTools.READ_RESULTS -> reportsOn()
+                ? reports.readResults(arguments, owner, logs.forKey(new ConversationStore.Key(owner, state.conversationId)))
+                : ToolResult.failure("Unknown tool: " + tool);
+            case ReportTools.SAVE_REPORT -> reportsOn() ? saveReport(arguments, owner, state) : ToolResult.failure("Unknown tool: " + tool);
             default -> describeData(owner);
         };
     }
@@ -579,7 +634,7 @@ class WorkbenchTools {
         request.set("query", body);
         return load(
             state, CohortLoader.fileFor(request), () -> cohortLoader.useLoaded(state.owner, request, workbench),
-            () -> Optional.of(cohortLoader.load(caller, state.owner, request, workbench)), null
+            () -> Optional.of(cohortLoader.load(caller, state.owner, request, workbench)), null, FilterText.of(query)
         );
     }
 
@@ -622,15 +677,15 @@ class WorkbenchTools {
         }
         ProposeQueryInput base = baseQuery(state);
         ObjectNode request = json.createObjectNode();
-        ObjectNode body = (ObjectNode) ChatStateValidator
-            .toJson(new ProposeQueryInput(List.of(), base == null ? null : base.phenotypicClause(), filters));
+        ProposeQueryInput query = new ProposeQueryInput(List.of(), base == null ? null : base.phenotypicClause(), filters);
+        ObjectNode body = (ObjectNode) ChatStateValidator.toJson(query);
         body.put("expectedResultType", "VCF_EXCERPT");
         request.set("query", body);
         boolean ignoresFilters = base != null && base.genomicFilters() != null && !base.genomicFilters().isEmpty();
         return load(
             state, VariantLoader.fileFor(request), () -> variantLoader.useLoaded(state.owner, request, workbench),
             () -> variantLoader.load(caller, state.owner, List.copyOf(genes), request, workbench),
-            ignoresFilters ? GENOMIC_FILTERS_NOT_USED : null
+            ignoresFilters ? GENOMIC_FILTERS_NOT_USED : null, FilterText.of(query)
         );
     }
 
@@ -663,16 +718,18 @@ class WorkbenchTools {
      * @param file the name the load gives its file
      * @param loader does the load; empty when there was nothing to load
      * @param note something the model must know about the data besides what is in it, or null
+     * @param filters the query's filters in words, for a report
      */
     private ToolResult load(
-        TurnState state, String file, Supplier<Optional<LoadedFile>> useLoaded, Supplier<Optional<CohortLoader.Loaded>> loader, String note
+        TurnState state, String file, Supplier<Optional<LoadedFile>> useLoaded, Supplier<Optional<CohortLoader.Loaded>> loader, String note,
+        List<String> filters
     ) {
         lastUse.put(state.owner, sequence.incrementAndGet());
         // The same query, loaded earlier in this session: use that file again and call no gateway. It is not a new load, so it is not
         // counted.
         Optional<LoadedFile> existing = useLoaded.get();
         if (existing.isPresent()) {
-            logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(file);
+            noteLoad(state, new LoadedData(file, existing.get().rows(), existing.get().columns(), filters));
             return alreadyLoaded(file, existing.get(), note);
         }
         // A paper's cohort is the model's reading of it, so the researcher is told what it is before the slow part starts.
@@ -695,7 +752,7 @@ class WorkbenchTools {
             }
             CohortLoader.Loaded loaded = result.get();
             state.cohortLoads.add(new CohortLoad(loaded.rows(), loaded.columns().size()));
-            logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(loaded.file());
+            noteLoad(state, new LoadedData(loaded.file(), loaded.rows(), loaded.columns(), filters));
             ArrayNode columns = json.createArrayNode();
             loaded.columns().forEach(columns::add);
             // Column names come from the file, so they are wrapped like the rest of what the workbench returns.
@@ -712,7 +769,7 @@ class WorkbenchTools {
             // A load of the same query by this owner that finished while this one ran leaves the name taken: its file is the answer.
             Optional<LoadedFile> finished = useLoaded.get();
             if (finished.isPresent()) {
-                logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteFile(file);
+                noteLoad(state, new LoadedData(file, finished.get().rows(), finished.get().columns(), filters));
                 return alreadyLoaded(file, finished.get(), note);
             }
             log.warn("Workbench data load failed: {}", ErrorSummary.of(e));
@@ -721,6 +778,10 @@ class WorkbenchTools {
             log.warn("Workbench data load failed unexpectedly: {}", ErrorSummary.of(e));
             return ToolResult.failure(UNAVAILABLE_RESULT);
         }
+    }
+
+    private void noteLoad(TurnState state, LoadedData load) {
+        logs.forKey(new ConversationStore.Key(state.owner, state.conversationId)).noteLoad(load);
     }
 
     private static ToolResult withNote(ObjectNode envelope, String note) {
@@ -766,6 +827,9 @@ class WorkbenchTools {
                         "Cell " + ProposeQueryTool.clip(id) + " is not a cell you ran in this conversation, so it cannot be replaced. Use "
                             + "the cell_id a run_code call returned."
                     );
+                }
+                if (state.checkedReportCells.contains(id)) {
+                    return ToolResult.failure(REPORT_CHECKED_RESULT);
                 }
                 if (!replaces.contains(id)) {
                     replaces.add(id);
@@ -849,7 +913,31 @@ class WorkbenchTools {
         } else {
             cellLog.saveLayout(layout);
         }
-        return replayAndReport(owner, state, cellLog, toReplay);
+        return replayAndReport(owner, state, toReplay, SAVE_NOTEBOOK, matched -> cellLog.recordReplay(matched, idsOf(toReplay)));
+    }
+
+    /** Saves what the model wrote of a report. A finished one has its cells replayed, which decides only what the report says of itself. */
+    private ToolResult saveReport(JsonNode arguments, String owner, TurnState state) {
+        CellLog cellLog = logs.forKey(new ConversationStore.Key(owner, state.conversationId));
+        ReportTools.Saved saved = reports.save(arguments, owner, cellLog, state);
+        if (saved.result() != null) {
+            return saved.result();
+        }
+        ToolResult tooMany = refuseTooManyToReplay(saved.toCheck().size());
+        if (tooMany != null) {
+            return tooMany;
+        }
+        if (state.codeRuns >= maxRunsPerTurn) {
+            return refuseOverRunLimit(state);
+        }
+        return replayAndReport(owner, state, saved.toCheck(), ReportTools.SAVE_REPORT, matched -> {
+            cellLog.saveReport(saved.draft().finished(matched));
+            state.checkedReportCells = matched ? Set.copyOf(saved.draft().cellIds()) : Set.of();
+        });
+    }
+
+    private static List<String> idsOf(List<LoggedCell> cells) {
+        return cells.stream().map(LoggedCell::cellId).toList();
     }
 
     /** Replays every kept cell without saving anything. A verdict it records counts only while the download holds exactly those cells. */
@@ -866,7 +954,7 @@ class WorkbenchTools {
         if (state.codeRuns >= maxRunsPerTurn) {
             return refuseOverRunLimit(state);
         }
-        return replayAndReport(owner, state, cellLog, kept);
+        return replayAndReport(owner, state, kept, SAVE_NOTEBOOK, matched -> cellLog.recordReplay(matched, idsOf(kept)));
     }
 
     /** The model still wanted to run code, so the reply it now writes covers only part of the work. */
@@ -929,12 +1017,14 @@ class WorkbenchTools {
     /**
      * Runs the cells again and tells the model which ones did not give the same output. A cell whose text, tables or errors differ, or that
      * did not succeed, is a mismatch; one whose only difference is a figure's bytes is a warning, because PNG bytes can differ between runs
-     * on the same data. What the replay produced is kept nowhere but as a verdict on the log.
+     * on the same data. What the replay produced is kept nowhere but as a verdict.
+     *
+     * @param saveTool the tool to call again once a cell is fixed
+     * @param verdict told whether every cell matched; false when the replay failed
      */
-    private ToolResult replayAndReport(String owner, TurnState state, CellLog cellLog, List<LoggedCell> cells) {
+    private ToolResult replayAndReport(String owner, TurnState state, List<LoggedCell> cells, String saveTool, Consumer<Boolean> verdict) {
         state.codeRuns++;
         lastUse.put(owner, sequence.incrementAndGet());
-        List<String> ids = cells.stream().map(LoggedCell::cellId).toList();
         try {
             ReplayResult result = workbench.replay(
                 owner, state.conversationId, cells.stream().map(cell -> new ReplayCell(cell.cellId(), cell.code())).toList(), cellTimeout,
@@ -959,7 +1049,7 @@ class WorkbenchTools {
                 }
             }
             boolean reproduced = mismatched.isEmpty() && notRun.isEmpty();
-            cellLog.recordReplay(reproduced, ids);
+            verdict.accept(reproduced);
             ObjectNode answer = json.createObjectNode();
             answer.put("reproduced", reproduced);
             answer.put("cells_replayed", result.hashes().size());
@@ -971,18 +1061,18 @@ class WorkbenchTools {
                     "advice",
                     "The download is still offered, marked as not reproduced. A cell that gives different output each run (a random number, "
                         + "the time, an unordered result) should be fixed, for example by setting a random seed, as a new cell that replaces "
-                        + "the old one. Then call save_notebook again."
+                        + "the old one. Then call " + saveTool + " again."
                 );
             } else if (!figureDifferences.isEmpty()) {
                 answer.put("advice", "Only a figure's image bytes differ in the cells listed in figure_differences, which is normal.");
             }
             return ToolResult.success(answer.toString());
         } catch (WorkbenchException e) {
-            cellLog.recordReplay(false, ids);
+            verdict.accept(false);
             log.warn("Workbench replay failed: {}", ErrorSummary.of(e));
             return ToolResult.failure(e.getMessage());
         } catch (RuntimeException e) {
-            cellLog.recordReplay(false, ids);
+            verdict.accept(false);
             log.warn("Workbench replay failed unexpectedly: {}", ErrorSummary.of(e));
             return ToolResult.failure(UNAVAILABLE_RESULT);
         }
@@ -992,6 +1082,9 @@ class WorkbenchTools {
         String id = arguments.isObject() && arguments.path("cell_id").isTextual() ? arguments.path("cell_id").textValue() : null;
         if (id == null || id.isBlank()) {
             return ToolResult.failure("drop_cell needs the id of the cell to drop, as a non-empty string in \"cell_id\".");
+        }
+        if (state.checkedReportCells.contains(id)) {
+            return ToolResult.failure(REPORT_CHECKED_RESULT);
         }
         if (!logs.forKey(new ConversationStore.Key(owner, state.conversationId)).drop(id)) {
             return ToolResult.failure(

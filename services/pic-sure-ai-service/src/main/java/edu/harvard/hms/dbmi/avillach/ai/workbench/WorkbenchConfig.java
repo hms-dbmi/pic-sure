@@ -41,6 +41,16 @@ class WorkbenchConfig {
     }
 
     @Bean
+    ModelViewGate modelViewGate(WorkbenchProperties properties) {
+        return new ModelViewGate(limits(properties.gate()));
+    }
+
+    @Bean
+    ReportOutputs reportOutputs(ViewRenderer renderer, ModelViewGate gate) {
+        return new ReportOutputs(renderer, gate);
+    }
+
+    @Bean
     PaperLimits paperLimits(WorkbenchProperties properties) {
         return properties.paper().limits();
     }
@@ -49,7 +59,7 @@ class WorkbenchConfig {
     @ConditionalOnMissingBean(AnalysisWorkbench.class)
     SandboxRunner sandboxRunner(
         WorkbenchProperties properties, ViewSink views, @Value("${picsure.ai.conversation.idle-timeout:60m}") Duration conversationIdle,
-        WorkbenchAudit audit
+        WorkbenchAudit audit, ModelViewGate gate
     ) {
         if (!RUNTIMES.contains(properties.runtime())) {
             throw new IllegalStateException("picsure.ai.workbench.runtime (AI_WORKBENCH_RUNTIME) must be docker or podman.");
@@ -57,7 +67,6 @@ class WorkbenchConfig {
         RunnerConfig config = runnerConfig(properties, conversationIdle);
         RuntimeCommands runtime = RuntimeCommands.cli(properties.runtime());
         ScratchStorage scratch = new ScratchStorage(runtime, config.image(), config.helperUser());
-        ModelViewGate gate = new ModelViewGate(limits(properties.gate()));
         SandboxRunner runner = new SandboxRunner(
             scratch, runtime, paperRuntime(properties.runtime(), properties.paper().limits(), properties.gate().maxImageBytes()),
             SandboxLauncher.cli(properties.runtime()), config, gate, views, audit

@@ -43,6 +43,12 @@
       "defaultValue": 50
     },
     {
+      "name": "picsure.ai.workbench.report.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Whether a researcher can have a draft report written and download it. It holds tables and charts, so results leave the system, checked only on a best-effort basis for patient-level data. Maps from the AI_WORKBENCH_REPORT_ENABLED environment variable.",
+      "defaultValue": false
+    },
+    {
       "name": "picsure.ai.workbench.max-cell-logs",
       "type": "java.lang.Long",
       "description": "Most conversations whose list of cells is kept in memory; past it, one is dropped to make room.",

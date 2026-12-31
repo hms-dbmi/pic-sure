@@ -61,6 +61,9 @@ class WorkbenchToolsLoopTest {
         workbench.loop.handleWorkbench(REQUEST, CALLER);
         assertTrue(workbench.model.lastToolNames.containsAll(List.of("run_code", "describe_data", "propose_query")));
         assertTrue(workbench.model.lastSystemPrompt.contains("run_code"));
+        assertFalse(workbench.model.lastToolNames.contains("save_report"), "reports are off unless switched on");
+        assertFalse(workbench.model.lastToolNames.contains("read_results"));
+        assertFalse(workbench.model.lastSystemPrompt.contains("save_report"));
     }
 
     @Test
@@ -845,6 +848,13 @@ class WorkbenchToolsLoopTest {
 
     private static ModelTurnResult toolCallTurn(String tool, String arguments) {
         return new ModelTurnResult(false, null, List.of(new RequestedToolCall("call-" + tool, tool, arguments)), 10, 5);
+    }
+
+    private static ModelTurnResult runCodeTurn(int calls) {
+        return new ModelTurnResult(
+            false, null,
+            java.util.stream.IntStream.range(0, calls).mapToObj(i -> new RequestedToolCall("call-" + i, "run_code", RUN)).toList(), 10, 5
+        );
     }
 
     private static final class Harness {

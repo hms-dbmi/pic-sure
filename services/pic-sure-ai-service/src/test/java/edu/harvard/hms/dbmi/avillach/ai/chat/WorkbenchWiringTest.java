@@ -32,6 +32,9 @@ import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellResult;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ModelView;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperLimits;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ModelViewGate;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ReportOutputs;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewRenderer;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.ViewSink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -58,7 +61,7 @@ class WorkbenchWiringTest {
         .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
         .withUserConfiguration(
             InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CellLogStore.class, PaperStore.class,
-            CohortLoader.class, VariantLoader.class, ImageTools.class, Fakes.class
+            CohortLoader.class, VariantLoader.class, ImageTools.class, ReportTools.class, Fakes.class
         ).withPropertyValues(
             "picsure.ai.conversation.idle-timeout=60m", "picsure.ai.conversation.max-turns=50",
             "picsure.ai.conversation.max-total-chars=1000000", "picsure.ai.conversation.max-conversations-per-owner=2",
@@ -119,6 +122,14 @@ class WorkbenchWiringTest {
     }
 
     @Test
+    void theReportToolsFollowTheirSettingAndAreOffWithoutIt() {
+        ApplicationContextRunner on = runner.withPropertyValues("picsure.ai.enabled=true", "picsure.ai.workbench.enabled=true");
+        on.run(context -> assertFalse(context.getBean(WorkbenchTools.class).reportsOn()));
+        on.withPropertyValues("picsure.ai.workbench.report.enabled=true")
+            .run(context -> assertTrue(context.getBean(WorkbenchTools.class).reportsOn()));
+    }
+
+    @Test
     void withTheWorkbenchFlagOffThereIsNoWorkbenchAndTheTurnIsRefused() {
         runner.withPropertyValues("picsure.ai.enabled=true").run(context -> {
             assertFalse(context.containsBean("workbenchTools"));
@@ -170,6 +181,11 @@ class WorkbenchWiringTest {
         @Bean
         ViewSink views() {
             return Mockito.mock(ViewSink.class);
+        }
+
+        @Bean
+        ReportOutputs reportOutputs() {
+            return new ReportOutputs(new ViewRenderer(ViewRenderer.Limits.defaults()), new ModelViewGate(ModelViewGate.Limits.defaults()));
         }
 
         @Bean

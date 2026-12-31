@@ -81,8 +81,22 @@ class OutputHashesTest {
     }
 
     @Test
-    void shiftingTheBoundaryBetweenMessagesDoesNotCollide() {
-        assertNotEquals(OutputHashes.of(List.of(out("ab"), out("c"))).strict(), OutputHashes.of(List.of(out("a"), out("bc"))).strict());
+    void whereTheKernelCutsPrintedTextDoesNotCount() {
+        SandboxMessage warning = new SandboxMessage.Stream("stderr", "careful");
+
+        assertEquals(
+            OutputHashes.of(List.of(out("ab"), warning, out("c"))).strict(), OutputHashes.of(List.of(out("a"), out("bc"), warning)).strict()
+        );
+        assertNotEquals(OutputHashes.of(List.of(out("abc"))).strict(), OutputHashes.of(List.of(out("abd"))).strict());
+    }
+
+    @Test
+    void aWarningFromAnotherKernelProcessIsTheSameWarning() {
+        String warning = "/tmp/ipykernel_%d/2252392923.py:%d: SettingWithCopyWarning: \nA value is trying to be set on a copy";
+        String first = OutputHashes.of(List.of(new SandboxMessage.Stream("stderr", warning.formatted(7, 11)))).strict();
+
+        assertEquals(first, OutputHashes.of(List.of(new SandboxMessage.Stream("stderr", warning.formatted(34, 11)))).strict());
+        assertNotEquals(first, OutputHashes.of(List.of(new SandboxMessage.Stream("stderr", warning.formatted(34, 12)))).strict());
     }
 
     @Test
@@ -106,4 +120,33 @@ class OutputHashesTest {
         assertNotNull(OutputHashes.of(List.of()).strict());
         assertNotEquals(OutputHashes.of(List.of()).strict(), OutputHashes.of(List.of(out(""))).strict());
     }
+
+    @Test
+    void theClockInAModelSummaryDoesNotCount() {
+        String summary =
+            "Date:                %s   Pseudo R-squ.:                 0.01426\nTime:                        %s   Log-Likelihood:                %s";
+        String first = OutputHashes.of(List.of(out(summary.formatted("Wed, 30 Dec 2026", "19:27:34", "-3337.1")))).strict();
+
+        assertEquals(first, OutputHashes.of(List.of(out(summary.formatted("Thu, 31 Dec 2026", "00:01:02", "-3337.1")))).strict());
+        assertNotEquals(first, OutputHashes.of(List.of(out(summary.formatted("Wed, 30 Dec 2026", "19:27:34", "-3337.2")))).strict());
+    }
+
+    @Test
+    void theClockInASummaryShownAsAResultDoesNotCount() {
+        String html = "<th>Date:</th> <td>Wed, 30 Dec 2026</td> <th>Time:</th> <td>%s</td> <td>%s</td>";
+        String first = OutputHashes
+            .of(List.of(new SandboxMessage.Result("text/html", TextNode.valueOf(html.formatted("19:27:34", "1")), null))).strict();
+
+        assertEquals(
+            first,
+            OutputHashes.of(List.of(new SandboxMessage.Result("text/html", TextNode.valueOf(html.formatted("19:27:35", "1")), null)))
+                .strict()
+        );
+        assertNotEquals(
+            first,
+            OutputHashes.of(List.of(new SandboxMessage.Result("text/html", TextNode.valueOf(html.formatted("19:27:35", "2")), null)))
+                .strict()
+        );
+    }
+
 }
