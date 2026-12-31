@@ -3,6 +3,7 @@ package edu.harvard.hms.dbmi.avillach.ai.chat;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.Set;
@@ -531,6 +532,34 @@ class WorkbenchToolsLoopTest {
     }
 
     @Test
+    void aValueInACellsFullViewIsNotInTheConversationStoreOrAnyLogAtDebugLevel() throws Exception {
+        ch.qos.logback.classic.Logger root =
+            (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ch.qos.logback.classic.Level before = root.getLevel();
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+            new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        root.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        root.addAppender(appender);
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("done"));
+        harness.workbench.nextView = JSON.createObjectNode().put("stdout", CANARY);
+        try {
+            harness.loop.handleWorkbench(REQUEST, CALLER);
+        } finally {
+            root.detachAppender(appender);
+            root.setLevel(before);
+        }
+
+        assertFalse(appender.list.isEmpty(), "the capture saw no log lines, so it proves nothing");
+        for (ch.qos.logback.classic.spi.ILoggingEvent event : appender.list) {
+            assertFalse(event.getFormattedMessage().contains(CANARY), event.getFormattedMessage());
+        }
+        String stored = JSON.writeValueAsString(harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")));
+        assertFalse(stored.contains(CANARY), stored);
+        assertTrue(stored.contains("print(df.age.mean())"), stored);
+    }
+
+    @Test
     void aTurnThatRanNoCodeCarriesNoCellsAndACellWithNoViewLeavesViewRefOut() throws Exception {
         assertNull(new Harness(5, doneTurn("hello")).loop.handleWorkbench(REQUEST, CALLER).cells());
 
@@ -544,6 +573,147 @@ class WorkbenchToolsLoopTest {
         List<String> names = new ArrayList<>();
         JSON.valueToTree(entry).fieldNames().forEachRemaining(names::add);
         return JSON.valueToTree(names).toString();
+    }
+
+    /** Eight tool turns use up the loop's model calls with the last call still wanted; the text is what a ninth call would get back. */
+    private static ModelTurnResult[] stepLimitTurns(ModelTurnResult earlier, ModelTurnResult pending, String wrapUp) {
+        List<ModelTurnResult> turns = new ArrayList<>(Collections.nCopies(7, earlier));
+        turns.add(pending);
+        turns.add(doneTurn(wrapUp));
+        return turns.toArray(ModelTurnResult[]::new);
+    }
+
+    @Test
+    void atTheStepLimitWithCodeStillWaitingToRunTheModelDoesNotGetToWriteResults() {
+        ModelTurnResult run = toolCallTurn("run_code", RUN);
+        Harness harness = new Harness(8, stepLimitTurns(run, run, "Table 1: mean BMI 30.84"));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(ToolUseLoopService.UNFINISHED_ANALYSIS_TEXT, response.response());
+        assertEquals(8, harness.model.histories.size(), "the model is not asked to wrap up");
+        assertEquals(7, response.cells().size(), "what did run is still shown");
+    }
+
+    @Test
+    void atTheStepLimitWithNoCellThatSucceededTheModelDoesNotGetToWriteResults() {
+        Harness harness =
+            new Harness(8, stepLimitTurns(toolCallTurn("run_code", RUN), toolCallTurn("describe_data", "{}"), "Table 1: mean BMI 30.84"));
+        harness.workbench.nextOutcome = CellOutcome.ERRORED;
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(ToolUseLoopService.UNFINISHED_ANALYSIS_TEXT, response.response());
+    }
+
+    @Test
+    void atTheStepLimitAfterCodeThatSucceededTheModelStillSummarizesIt() {
+        Harness harness =
+            new Harness(8, stepLimitTurns(toolCallTurn("run_code", RUN), toolCallTurn("describe_data", "{}"), "The mean age is 54."));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals("The mean age is 54.", response.response());
+    }
+
+    @Test
+    void thePromptSaysToRunGivenCodeExactlyAndNeverToReportAResultNoRunReturned() {
+        Harness harness = new Harness(5, doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.model.lastSystemPrompt.contains("exactly that code"), harness.model.lastSystemPrompt);
+        assertTrue(harness.model.lastSystemPrompt.contains("unless a run_code call"), harness.model.lastSystemPrompt);
+    }
+
+    @Test
+    void thePromptAsksForCodeThatRunsOnOlderPythonBecauseTheResearcherMayRunTheDownload() {
+        Harness harness = new Harness(5, doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.model.lastSystemPrompt.contains("Python 3.8"), harness.model.lastSystemPrompt);
+        assertTrue(harness.model.lastSystemPrompt.contains("backslash inside an f-string"), harness.model.lastSystemPrompt);
+    }
+
+    private static final String CLAIM = "I've run the code `x = 1`. The variable x now has the value 1.";
+
+    @Test
+    void aReplyThatSaysCodeRanWhenNoneDidIsSentBackOnceAndTheModelThenRunsIt() {
+        Harness harness = new Harness(5, doneTurn(CLAIM), toolCallTurn("run_code", RUN), doneTurn("It ran."));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(1, harness.workbench.runs.size());
+        assertEquals("It ran.", response.response());
+        assertTrue(
+            harness.model.histories.get(1).stream().anyMatch(
+                entry -> entry instanceof ConversationEntry.UserEntry user
+                    && user.text().equals(ToolUseLoopService.CODE_CLAIM_REPAIR_MESSAGE)
+            )
+        );
+    }
+
+    @Test
+    void aReplyThatRecountsEarlierCodeIsKeptWhenTheResearcherAskedAboutTheEarlierCode() {
+        ChatRequest asking =
+            new ChatRequest("What code did you run earlier? Quote the variable name.", "conv-1", "req-1", null, null, null);
+        Harness harness = new Harness(5, doneTurn(CLAIM));
+
+        assertEquals(CLAIM, harness.loop.handleWorkbench(asking, CALLER).response());
+        assertTrue(harness.workbench.runs.isEmpty());
+    }
+
+    @Test
+    void aMessageThatAsksForAnotherRunIsNotTakenForAQuestionAboutEarlierCode() {
+        ChatRequest again = new ChatRequest("Run it again, like before.", "conv-1", "req-1", null, null, null);
+        Harness harness = new Harness(5, doneTurn(CLAIM));
+
+        assertEquals(ToolUseLoopService.NO_CODE_RAN_TEXT, harness.loop.handleWorkbench(again, CALLER).response());
+    }
+
+    @Test
+    void aReplyThatStillSaysCodeRanAfterTheCorrectionIsReplacedWithAPlainStatement() {
+        Harness harness = new Harness(5, doneTurn(CLAIM));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(ToolUseLoopService.NO_CODE_RAN_TEXT, response.response());
+        assertTrue(harness.workbench.runs.isEmpty());
+        // What is kept to replay is the statement, not the claim the model would otherwise copy.
+        assertEquals(ToolUseLoopService.NO_CODE_RAN_TEXT, harness.store.turns(new ConversationStore.Key(OWNER, "conv-1")).get(0).reply());
+    }
+
+    @Test
+    void aReplyThatSaysCodeRanAfterItDidRunIsLeftAlone() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("The code ran and printed 45."));
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals("The code ran and printed 45.", response.response());
+        assertEquals(2, harness.model.histories.size());
+    }
+
+    @Test
+    void aReplyThatOffersToRunCodeOrSaysNothingRanIsLeftAlone() {
+        for (
+            String text : List.of(
+                "I haven't run anything yet. Would you like me to run it?", "I can run that for you once data is loaded.",
+                "Nothing was executed: say \"run it\" and I will."
+            )
+        ) {
+            Harness harness = new Harness(5, doneTurn(text));
+
+            assertEquals(text, harness.loop.handleWorkbench(REQUEST, CALLER).response());
+            assertEquals(1, harness.model.histories.size());
+        }
+    }
+
+    @Test
+    void thePlainChatEndpointNeverOffersCodeSoItsRepliesAreNotChecked() {
+        Harness harness = new Harness(5, doneTurn(CLAIM));
+
+        assertEquals(CLAIM, harness.loop.handle(REQUEST, CALLER).response());
     }
 
     private static ModelTurnResult doneTurn(String text) {

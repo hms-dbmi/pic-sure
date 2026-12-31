@@ -12,6 +12,8 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import edu.harvard.hms.dbmi.avillach.ai.chat.ConversationTurn.ToolOutput;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.AssistantToolCallEntry;
+import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.ToolResultEntry;
+import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 
 /**
@@ -22,13 +24,31 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
  */
 final class EarlierTurns {
 
+    private static final String OUTPUT_NOT_KEPT = ". Its output is not kept; run code again to see any result.";
+
     private EarlierTurns() {}
 
     /** @return each turn's message and reply, oldest first, for the model to read before the current message */
     static List<ConversationEntry> entries(List<ConversationTurn> turns) {
         List<ConversationEntry> entries = new ArrayList<>();
+        int runs = 0;
         for (ConversationTurn turn : turns) {
             entries.add(new UserEntry(turn.message()));
+            // Without its run_code calls a turn reads as code "run" by replying in words, and the model copies that instead of running it.
+            List<RequestedToolCall> calls = new ArrayList<>();
+            List<ConversationEntry> results = new ArrayList<>();
+            for (ToolOutput output : turn.toolResults()) {
+                boolean code = WorkbenchTools.RUN_CODE.equals(output.toolName());
+                if (code || WorkbenchTools.LOAD_COHORT.equals(output.toolName())) {
+                    RequestedToolCall call = new RequestedToolCall("earlier-" + ++runs, output.toolName(), output.argumentsJson());
+                    calls.add(call);
+                    results.add(new ToolResultEntry(call.id(), call.name(), code ? output.content() + OUTPUT_NOT_KEPT : output.content()));
+                }
+            }
+            if (!calls.isEmpty()) {
+                entries.add(new AssistantToolCallEntry(null, calls));
+                entries.addAll(results);
+            }
             entries.add(new AssistantToolCallEntry(turn.reply(), List.of()));
         }
         return entries;

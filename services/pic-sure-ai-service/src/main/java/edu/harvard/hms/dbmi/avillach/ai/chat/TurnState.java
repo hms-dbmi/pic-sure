@@ -69,6 +69,10 @@ final class TurnState {
     boolean pathRepairAsked;
     /** Whether the model was already asked to fix a reply claiming the selected variables changed; asked at most once. */
     boolean selectionRepairAsked;
+    /** Whether this turn called a tool that runs code or loads data, so a reply that says it ran something has a call behind it. */
+    boolean asksAboutEarlierCode;
+    boolean analysisStepCalled;
+    boolean codeClaimRepairAsked;
     /** Every successful dictionary lookup this turn, kept with the conversation so later turns can rebuild what it showed. */
     final List<ConversationTurn.ToolOutput> toolOutputs = new ArrayList<>();
     /** Who owns the conversation, and so the workbench session ({@link CallerContext#owner()} of the original caller). */

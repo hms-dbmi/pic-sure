@@ -3,6 +3,8 @@ package edu.harvard.hms.dbmi.avillach.ai.chat;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -251,5 +253,32 @@ class ReplyTextTest {
         String recap = "**Current view**\n- query: none\n- facets: none\n- search: none";
 
         assertEquals(recap, ReplyText.withoutScreenRecap(recap));
+    }
+
+    @Test
+    void aReplyThatSaysCodeRanOrDataLoadedIsAClaim() {
+        for (
+            String text : List.of(
+                "I've run the code `x = 1`. The variable x now has the value 1.",
+                "The code raised an error: `ValueError: boom`. Would you like me to run something else?",
+                "The code returned HTML displaying **hi** in bold.", "Done. I loaded the NHANES age variable.",
+                "The cell executed successfully and printed 45."
+            )
+        ) {
+            assertTrue(ReplyText.claimsCodeRan(text), text);
+        }
+    }
+
+    @Test
+    void anOfferANegationOrAQuestionAboutRunningCodeIsNotAClaim() {
+        for (
+            String text : List.of(
+                "I haven't run anything yet.", "Would you like me to run it?", "I can run that once data is loaded.",
+                "Nothing was executed.", "Which variable should I load?", "The mean age is 54."
+            )
+        ) {
+            assertFalse(ReplyText.claimsCodeRan(text), text);
+        }
+        assertFalse(ReplyText.claimsCodeRan(null));
     }
 }

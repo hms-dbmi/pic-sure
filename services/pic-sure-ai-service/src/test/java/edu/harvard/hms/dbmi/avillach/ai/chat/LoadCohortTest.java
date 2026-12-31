@@ -729,6 +729,20 @@ class LoadCohortTest {
     }
 
     @Test
+    void aLoadThatSucceededIsKeptWithTheTurnSoALaterTurnCanSeeItHappened() {
+        stubHappyPath(CSV);
+        Harness harness = new Harness(tools(loader()), toolCall("load_cohort", "{}"), done("Loaded."));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        ConversationTurn.ToolOutput stored =
+            harness.store.turns(new ConversationStore.Key(CALLER.owner(), "conv-1")).get(0).toolResults().get(0);
+        assertEquals("load_cohort", stored.toolName());
+        assertTrue(stored.content().contains("\"rows\":3"), stored.content());
+        assertFalse(stored.content().contains(CANARY));
+    }
+
+    @Test
     void aFailedLoadLeavesNoCohortLoadInTheReply() {
         server.stubFor(post(urlEqualTo("/hpds/auth/query")).willReturn(aResponse().withStatus(403)));
         Harness harness = new Harness(tools(loader()), toolCall("load_cohort", "{}"), done("You do not have access."));

@@ -57,6 +57,11 @@ class WorkbenchTools {
     static final String SAVE_NOTEBOOK = "save_notebook";
     static final String RERUN_ALL = "rerun_all";
     static final Set<String> NAMES = Set.of(RUN_CODE, DESCRIBE_DATA, LOAD_COHORT, DROP_CELL, SAVE_NOTEBOOK, RERUN_ALL);
+    /** The tools that compute something or fetch the data for it. */
+    /** Tools whose result is what the sandbox printed or returned, which can hold a value from the data, so no log line may carry it. */
+    static final Set<String> SANDBOX_OUTPUT = Set.of(RUN_CODE, DESCRIBE_DATA);
+
+    static final Set<String> ANALYSIS_STEPS = Set.of(RUN_CODE, LOAD_COHORT, RERUN_ALL);
     /** The longest markdown item save_notebook accepts, so a notebook of the model's words stays a notebook and not a document dump. */
     static final int MAX_MARKDOWN_CHARS = 20_000;
     /** The most cells one replay runs when picsure.ai.workbench.replay.max-cells is not set. */
