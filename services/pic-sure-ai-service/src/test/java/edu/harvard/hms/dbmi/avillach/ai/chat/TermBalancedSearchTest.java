@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -171,16 +173,97 @@ class TermBalancedSearchTest {
         assertEquals(1 + TermBalancedSearch.MAX_EXTRA_PAGES, calls.size());
     }
 
+    /** A {@code terms} call for t1, t2, and so on. */
+    private static String numberedTerms(int count, int pageSize) {
+        return "{\"terms\":[" + IntStream.rangeClosed(1, count).mapToObj(i -> "\"t" + i + "\"").collect(Collectors.joining(","))
+            + "],\"pageSize\":" + pageSize + "}";
+    }
+
+    /** A dictionary where each term matches {@code perTerm} concepts of its own, and every term matches {@code \\shared\\} if asked. */
+    private static Function<String, ToolResult> dictionary(List<String> calls, int perTerm, boolean shared) {
+        return arguments -> {
+            calls.add(arguments);
+            try {
+                List<String> terms = new ArrayList<>();
+                JSON.readTree(arguments).path("terms").forEach(term -> terms.add(term.asText()));
+                List<String> concepts = new ArrayList<>();
+                if (shared) {
+                    concepts.add(concept("\\\\shared\\\\", terms.toArray(String[]::new)));
+                }
+                for (String term : terms) {
+                    for (int i = 0; i < perTerm; i++) {
+                        concepts.add(concept("\\\\" + term + "\\\\" + i + "\\\\", term));
+                    }
+                }
+                int each = perTerm + (shared ? 1 : 0);
+                String totals = terms.stream().map(term -> "\"" + term + "\":" + each).collect(Collectors.joining(",", "{", "}"));
+                return ToolResult.success(page(concepts.size(), totals, concepts.toArray(String[]::new)));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+    }
+
     @Test
-    void aTermsListOverTheToolsLimitIsPassedThroughForTheToolToRefuse() {
+    void aTermsListOverTheToolsLimitIsSearchedInPartsAndAnsweredAsOne() throws Exception {
+        List<String> calls = newCalls();
+
+        JsonNode out = JSON.readTree(TermBalancedSearch.search(numberedTerms(11, 25), dictionary(calls, 1, false)).content());
+
+        assertEquals(2, calls.size());
+        List<String> sent = new ArrayList<>();
+        for (String call : calls) {
+            JsonNode terms = JSON.readTree(call).path("terms");
+            assertTrue(terms.size() <= TermBalancedSearch.MAX_TERMS, call);
+            terms.forEach(term -> sent.add(term.asText()));
+        }
+        assertEquals(IntStream.rangeClosed(1, 11).mapToObj(i -> "t" + i).toList(), sent);
+        assertEquals(11, out.path("termTotals").size());
+        assertEquals(11, out.path("concepts").size());
+        assertEquals(11, out.path("total").asInt());
+    }
+
+    @Test
+    void aSearchInPartsShowsAsManyConceptsAsThePartsWouldHaveOnTheirOwn() throws Exception {
+        JsonNode out = JSON.readTree(TermBalancedSearch.search(numberedTerms(20, 25), dictionary(newCalls(), 4, false)).content());
+
+        assertEquals(2 * 25, out.path("concepts").size());
+        assertEquals(80, out.path("total").asInt());
+    }
+
+    @Test
+    void aConceptFoundByMoreThanOnePartIsListedAndCountedOnceWithEveryTermThatMatchedIt() throws Exception {
+        JsonNode out = JSON.readTree(TermBalancedSearch.search(numberedTerms(12, 25), dictionary(newCalls(), 1, true)).content());
+
+        List<JsonNode> shared = new ArrayList<>();
+        out.path("concepts").forEach(concept -> {
+            if (concept.path("conceptPath").asText().equals("\\shared\\")) {
+                shared.add(concept);
+            }
+        });
+        assertEquals(1, shared.size());
+        assertEquals(12, shared.getFirst().path("matchedTerms").size());
+        assertEquals(13, out.path("total").asInt());
+    }
+
+    @Test
+    void aPartThatFailsLeavesTheWholeCallToRunAsItCame() {
+        Function<String, ToolResult> works = dictionary(newCalls(), 1, false);
+
+        assertNull(
+            TermBalancedSearch.search(
+                numberedTerms(11, 25), arguments -> arguments.contains("\"t11\"") ? ToolResult.failure("down") : works.apply(arguments)
+            )
+        );
+    }
+
+    @Test
+    void aTermsListTooLongEvenForPartsIsPassedThroughForTheToolToRefuse() {
         Function<String, ToolResult> never = arguments -> {
             throw new AssertionError("should not be called");
         };
-        assertNull(TermBalancedSearch.search("{\"terms\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\"]}", never));
-        assertNotNull(
-            TermBalancedSearch
-                .search("{\"terms\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\"]}", pages(newCalls(), page(0, "{}")))
-        );
+        assertNull(TermBalancedSearch.search(numberedTerms(31, 25), never));
+        assertNotNull(TermBalancedSearch.search(numberedTerms(30, 25), dictionary(newCalls(), 1, false)));
     }
 
     @Test
