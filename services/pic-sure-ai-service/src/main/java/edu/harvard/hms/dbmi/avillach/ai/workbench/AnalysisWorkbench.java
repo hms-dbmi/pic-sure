@@ -1,6 +1,8 @@
 package edu.harvard.hms.dbmi.avillach.ai.workbench;
 
+import java.io.InputStream;
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Where model-written Python runs: one session per owner ({@code CallerContext#owner()}), which holds the loaded data, and one Python
@@ -34,6 +36,20 @@ public interface AnalysisWorkbench {
      * @throws WorkbenchException when the workbench itself fails or cannot be reached
      */
     CellResult run(String owner, String conversationId, String code, Duration timeout, int maxKernelsPerOwner);
+
+    /**
+     * Puts a file in the owner's session, starting the session (not the sandbox container) if there is none. Works at any time, also once
+     * the sandbox is running: kernels see the file at once and nothing restarts. A failed or short load ends the session: the file may be
+     * partial or may already have replaced an earlier one, so what the session held is removed and the cohort must be loaded again. Size
+     * caps belong to the caller ({@code load-cohort}).
+     *
+     * @param owner the session's owner
+     * @param name the file name inside the session folder, such as {@code <query_id>.csv}
+     * @param content the CSV bytes, whose first line is the header; closed by this call
+     * @return the header's column names, in file order. The first column is taken to be the patient id
+     * @throws WorkbenchException when the file name or header is not usable, or the workbench itself fails
+     */
+    List<String> loadData(String owner, String name, InputStream content);
 
     /**
      * @param owner the session's owner

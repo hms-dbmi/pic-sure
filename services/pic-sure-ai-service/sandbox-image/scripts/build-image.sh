@@ -9,6 +9,15 @@ tag="pic-sure-sandbox:local"
 out="${SBX_TARBALL:-sbx-image.tar}"
 # The BDC host is x86_64; an image built on an arm64 laptop would not run there.
 platform="${SBX_PLATFORM:-linux/amd64}"
+case "$(uname -m)" in
+    x86_64|amd64)  host_platform=linux/amd64 ;;
+    arm64|aarch64) host_platform=linux/arm64 ;;
+    *)             host_platform="" ;;
+esac
+if [[ -n "$host_platform" && "$platform" != "$host_platform" ]]; then
+    echo "WARNING: building for $platform on a $host_platform host. Right for the BDC tarball; for an image to run here, use" >&2
+    echo "         SBX_PLATFORM=$host_platform. Emulated, the sandbox starts but its kernel fails, and the runner refuses it." >&2
+fi
 
 # sha256sum on Linux, shasum on macOS
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }

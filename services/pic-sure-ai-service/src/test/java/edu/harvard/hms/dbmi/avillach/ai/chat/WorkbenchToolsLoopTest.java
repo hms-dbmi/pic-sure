@@ -596,6 +596,11 @@ class WorkbenchToolsLoopTest {
         }
 
         @Override
+        public List<String> loadData(String owner, String name, java.io.InputStream content) {
+            throw new UnsupportedOperationException("the chat tests never load data");
+        }
+
+        @Override
         public DataSchema schema(String owner) {
             if (failure != null) {
                 throw failure;

@@ -111,9 +111,15 @@ public class ScratchStorage {
         if (helperUser == null || !HELPER_USER.matcher(helperUser).matches()) {
             throw new IllegalArgumentException("The helper user must be a non-root numeric uid:gid.");
         }
+        RunnerConfig.requireImageName(helperImage);
         this.runtime = runtime;
         this.helperImage = helperImage;
         this.helperUser = helperUser;
+    }
+
+    /** Whether {@code write} would accept the name, so a caller can refuse a bad one before starting anything. */
+    public static boolean isValidFileName(String fileName) {
+        return fileName != null && FILE_NAME.matcher(fileName).matches();
     }
 
     /** The volume name for a session. */
@@ -179,7 +185,7 @@ public class ScratchStorage {
      */
     public void write(String sessionId, String fileName, InputStream content) {
         try {
-            if (fileName == null || !FILE_NAME.matcher(fileName).matches()) {
+            if (!isValidFileName(fileName)) {
                 throw new WorkbenchException("The file name is not valid for scratch.");
             }
             if (content == null) {
