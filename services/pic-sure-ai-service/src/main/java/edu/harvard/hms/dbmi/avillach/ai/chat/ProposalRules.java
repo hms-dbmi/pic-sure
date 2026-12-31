@@ -7,7 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -20,28 +19,17 @@ final class ProposalRules {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    /** Refusal for a filterless query the researcher did not ask for, when there is no search to show instead. */
-    static final String NO_FILTERS_TO_KEEP =
-        "This proposal has no filters, so it would export the selected variables for every participant the researcher can access, and "
-            + "nothing in their message asks to select or export variables. To show variables, call propose_query again with only search, "
-            + "set to the search text that found them, and no query. To select variables, the researcher must ask for that. To change "
-            + "their cohort, include at least one filter.";
-
     /**
-     * The researcher asking for variables in their export. A select-only query is a real export (with no filters, of every participant they
-     * can access), but gpt-oss also wrote nearly every lookup as one, so it is taken as an export only when the researcher's own words ask
-     * for one. "select", "export", "choose" and "pick" ask on their own; "add" and "include" also start filters ("add a filter", "include
-     * only women"), so they count only when followed by what a selection holds.
+     * Asked once when the model selects variables on a screen with no filters and no selected variables. That is a real export, of every
+     * participant the researcher can access, but gpt-oss also wrote nearly every lookup as one. Only the model can tell which was meant,
+     * from the whole conversation; matching words in the researcher's message refused "Yes, please look at these variables".
      */
-    private static final Pattern ASKS_TO_SELECT = Pattern.compile(
-        "(?i)\\b(?:select(?:ed|ing)?|export(?:ed|ing)?|choose|pick)\\b"
-            + "|\\b(?:add(?:ed|ing)?|includ(?:e|ing))\\b[^.!?\\n]{0,60}?\\b(?:variables?|columns?|fields?|data|selection|export)\\b"
-    );
-
-    /** @return whether the researcher's message asks to change their selected variables */
-    static boolean asksToSelect(String message) {
-        return message != null && ASKS_TO_SELECT.matcher(message).find();
-    }
+    static final String CONFIRM_SELECTION =
+        "Nothing has changed yet. The researcher has no filters and no selected variables, so this proposal would export the selected "
+            + "variables for every participant they can access. Decide from the whole conversation, not from particular words, what they "
+            + "want. If they want these variables in their selection, which includes agreeing to an offer you made to add them, send the "
+            + "same proposal again and it will be accepted. If they only want to see which variables exist, send only search, set to the "
+            + "search text that found them.";
 
     private ProposalRules() {}
 
@@ -70,9 +58,10 @@ final class ProposalRules {
             );
         }
         if (proposal.query() != null && !hasFilters(proposal.query())) {
-            proposal = keepingFilters(proposal, state, before);
-            if (proposal == null) {
-                return ToolResult.failure(NO_FILTERS_TO_KEEP);
+            proposal = keepingFilters(proposal, state);
+            if (startsASelection(proposal, before) && !state.selectionConfirmAsked) {
+                state.selectionConfirmAsked = true;
+                return ToolResult.failure(CONFIRM_SELECTION);
             }
         }
         String selectNote = null;
@@ -108,24 +97,18 @@ final class ProposalRules {
     /**
      * Dropping the current filters would silently change the cohort; clearing them is the UI reset button's job.
      *
-     * @return the proposal with the current filters; as it is when there are none but it changes the researcher's selected variables, or
-     *         the researcher asked to select variables; as a search when it only names variables nobody asked to select; null when there is
-     *         no search to fall back on
+     * @return the proposal with the current filters, or as it is when there are none
      */
-    private static Proposal keepingFilters(Proposal proposal, TurnState state, ProposeQueryInput before) {
+    private static Proposal keepingFilters(Proposal proposal, TurnState state) {
         ProposeQueryInput keep = hasFilters(state.query) ? state.query : state.currentQuery;
-        if (hasFilters(keep)) {
-            return proposal.withQuery(new ProposeQueryInput(proposal.query().select(), keep.phenotypicClause(), keep.genomicFilters()));
-        }
-        if (hasSelected(before) || !proposal.removeSelect().isEmpty() || state.asksToSelect) {
-            return proposal;
-        }
-        // No filters, nothing selected, and no request to select: a lookup the model wrote as a query. Without a search this turn, the
-        // variables are most likely
-        // from the search already on screen, which an earlier turn of the conversation proposed.
-        String lookup = proposal.search() != null ? proposal.search() : state.searches.lastMatchedSearchWithoutMisses();
-        lookup = lookup != null ? lookup : state.currentSearch;
-        return lookup == null || lookup.isBlank() ? null : proposal.withQuery(null).withSearch(lookup);
+        return hasFilters(keep)
+            ? proposal.withQuery(new ProposeQueryInput(proposal.query().select(), keep.phenotypicClause(), keep.genomicFilters()))
+            : proposal;
+    }
+
+    /** @return whether the proposal selects variables on a screen that has no filters and no selected variables */
+    private static boolean startsASelection(Proposal proposal, ProposeQueryInput before) {
+        return !hasFilters(proposal.query()) && !hasSelected(before) && proposal.removeSelect().isEmpty();
     }
 
     /**

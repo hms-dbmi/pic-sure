@@ -41,8 +41,8 @@ final class TurnState {
     final ProposeQueryInput currentQuery;
     /** The search text the request arrived with, or null. */
     String currentSearch;
-    /** Whether the researcher's message asks to change their selected variables ({@link ProposalRules#asksToSelect}). */
-    boolean asksToSelect;
+    /** Whether the model was already asked to confirm a selection on an empty screen ({@link ProposalRules#CONFIRM_SELECTION}). */
+    boolean selectionConfirmAsked;
 
     /** The most filters the model may propose, from {@link ProposeQueryTool#maxFilters}. */
     int maxFilters = ProposeQueryInput.DEFAULT_MAX_FILTERS;

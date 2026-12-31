@@ -265,7 +265,6 @@ class ToolUseLoopService implements ChatOrchestrator {
         state.removedByHand = EarlierTurns.removedPathsByHand(earlier, currentQuery, maxFilters);
         state.maxFilters = maxFilters;
         state.currentSearch = ChatStateValidator.searchText(request.search());
-        state.asksToSelect = ProposalRules.asksToSelect(request.message());
         // Before the request's own state, as the provenance.
         EarlierTurns.learnInto(state, earlier);
         // Only the modeled fields, the ones CurrentState shows the model: a path in authorizationFilters was never shown to it.
@@ -382,6 +381,8 @@ class ToolUseLoopService implements ChatOrchestrator {
         String arguments = ReplyText.proposalArguments(text);
         if (arguments != null) {
             stats.corrections.add("proposalFromReplyText");
+            // The loop is over, so the model could not answer the question.
+            state.selectionConfirmAsked = true;
             log.debug("Reply is a proposal written as text; checking it as a propose_query call");
             dispatchToolCalls(
                 List.of(new RequestedToolCall("reply-text", ProposeQueryTool.NAME, arguments)), history, caller, state, stats
@@ -393,6 +394,7 @@ class ToolUseLoopService implements ChatOrchestrator {
     private void proposeCountedQuery(String text, List<ConversationEntry> history, CallerContext caller, TurnState state, TurnStats stats) {
         if (state.lastCountedQuery != null && ReplyText.claimsQueryChanged(text)) {
             stats.corrections.add("countedQueryProposal");
+            state.selectionConfirmAsked = true;
             log.debug("Reply says the query changed but nothing was proposed; checking the counted query as a propose_query call");
             String arguments = JSON.createObjectNode().set("query", state.lastCountedQuery).toString();
             dispatchToolCalls(
