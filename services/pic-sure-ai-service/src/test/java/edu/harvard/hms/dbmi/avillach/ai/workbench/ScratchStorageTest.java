@@ -34,6 +34,8 @@ class ScratchStorageTest {
         int runExit = 0;
         /** What a helper running the publish script exits with. */
         int publishExit = 0;
+        /** How many more {@code volume rm} calls fail, as while a container that is being removed still holds the volume. */
+        int volumeInUse;
 
         @Override
         public Result run(List<String> args, InputStream stdin) throws IOException {
@@ -43,6 +45,10 @@ class ScratchStorageTest {
                     volumes.add(args.get(2));
                     return new Result(0, "");
                 case "volume rm":
+                    if (volumeInUse > 0) {
+                        volumeInUse--;
+                        return new Result(1, "");
+                    }
                     volumes.remove(args.getLast());
                     return new Result(0, "");
                 case "volume ls":
@@ -209,6 +215,39 @@ class ScratchStorageTest {
         storage.delete("s1");
 
         assertEquals(List.of("volume", "rm", "--force", "sbx-scratch-s1"), runtime.commands.getLast());
+    }
+
+    @Test
+    void deleteTriesAgainWhileTheRuntimeStillHoldsTheVolume() {
+        storage.create("s1");
+        runtime.volumeInUse = 2;
+
+        storage.delete("s1");
+
+        assertTrue(runtime.volumes.isEmpty());
+    }
+
+    @Test
+    void deleteGivesUpOnAVolumeThatStaysInUse() {
+        storage.create("s1");
+        runtime.volumeInUse = Integer.MAX_VALUE;
+
+        assertThrows(WorkbenchException.class, () -> storage.delete("s1"));
+
+        assertEquals(ScratchStorage.DELETE_ATTEMPTS, runtime.commands.stream().filter(c -> c.get(1).equals("rm")).count());
+    }
+
+    @Test
+    void helpersKeepNoContainerLog() {
+        storage.create("s1");
+        storage.write("s1", "q-1.csv", new ByteArrayInputStream(new byte[] {1}));
+
+        for (List<String> command : runtime.commands) {
+            if (command.getFirst().equals("run")) {
+                int flag = command.indexOf("--log-driver");
+                assertTrue(flag > 0 && command.get(flag + 1).equals("none"), command.toString());
+            }
+        }
     }
 
     @Test

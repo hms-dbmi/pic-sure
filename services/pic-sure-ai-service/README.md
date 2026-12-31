@@ -156,15 +156,7 @@ implementation; with the workbench on and no other `AnalysisWorkbench` bean it i
 
 ### The runner
 
-`SandboxRunner` starts one container per caller from the pinned sandbox image, through the container runtime's CLI (`docker` or
-`podman`, same arguments), with the caller's cohort file on a per-session runtime volume mounted at `/scratch`. It talks to the bridge in
-the container over stdin and stdout, one JSON message per line, and treats everything the bridge sends as hostile: a line that is
-malformed, over `AI_WORKBENCH_MAX_LINE_BYTES` or of an unknown type, a sandbox that is not the pinned image, or one that does not say
-`ready` within `AI_WORKBENCH_READY_TIMEOUT` ends the session. A cell that outruns its timeout is interrupted; after
-`AI_WORKBENCH_KILL_GRACE` its kernel is shut down; after that again the whole container is killed. Whenever a session ends, in any way, its
-container, volume and views are removed; a start-up sweep removes what a crash left. `run` refuses until `loadData` has put a file in
-the session. The container runtime's API socket must be reachable by the service (a mounted Docker socket is root on the host: prefer
-rootless Podman). The classes are in `ai.workbench`; the settings are in the table below.
+`SandboxRunner` starts one container per caller from the pinned sandbox image, through the container runtime's CLI (`docker` or `podman`, same arguments), with the caller's cohort file on a per-session runtime volume mounted at `/scratch`. It talks to the bridge in the container over stdin and stdout, one JSON message per line, and treats everything the bridge sends as hostile: a line that is malformed, over `AI_WORKBENCH_MAX_LINE_BYTES` or of an unknown type, a sandbox that is not the pinned image, or one that does not say `ready` within `AI_WORKBENCH_READY_TIMEOUT` ends the session. A cell that outruns its timeout is interrupted; after `AI_WORKBENCH_KILL_GRACE` its kernel is shut down; after that again the whole container is killed. Whenever a session ends, in any way, its container, volume and views are removed; a start-up sweep removes what a crash left. The containers run with `--log-driver none`, because their stdout carries what the cells print and the runtime would otherwise keep it in its log. `run` refuses until `loadData` has put a file in the session. The container runtime's API socket must be reachable by the service (a mounted Docker socket is root on the host: prefer rootless Podman). The classes are in `ai.workbench`; the settings are in the table below.
 
 - **What is kept.** The conversation keeps each `run_code` cell's code and how it ended (`succeeded`, `errored` or `timed_out`, reported
   by the workbench in `CellResult.outcome`), never its output. A call that never ran (bad arguments, over the run cap) or that failed

@@ -24,6 +24,7 @@ cleanup() {
 trap cleanup EXIT
 
 # The groups, as SandboxSpec.runArgs builds them. Keep in step with that class.
+g_log=(--log-driver none)
 g_ro=(--read-only)
 g_cap=(--cap-drop ALL)
 g_nnp=(--security-opt no-new-privileges)
@@ -32,7 +33,7 @@ g_mem=(--memory 1g --memory-swap 1g)
 g_cpu=(--cpus 1.0)
 g_tmp=(--tmpfs /tmp:rw,noexec,nosuid,size=64m)
 g_vol=(-v "$vol:/scratch")
-groups=(g_ro g_cap g_nnp g_pids g_mem g_cpu g_tmp g_vol)
+groups=(g_log g_ro g_cap g_nnp g_pids g_mem g_cpu g_tmp g_vol)
 
 "$runtime" volume create "$vol" >/dev/null
 

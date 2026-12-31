@@ -6,7 +6,8 @@ import java.util.regex.Pattern;
 
 /**
  * The one way a sandbox is started. The flags are compiled in: configuration chooses the image and the numeric limits and nothing else, so
- * no setting can add a mount, a port, a capability or a variable.
+ * no setting can add a mount, a port, a capability or a variable. The container's stdout carries what cells print, so the runtime keeps no
+ * log of it.
  */
 public final class SandboxSpec {
 
@@ -31,8 +32,8 @@ public final class SandboxSpec {
     public static List<String> runArgs(RunnerConfig config, String sessionId, String mountSpec) {
         List<String> args = new ArrayList<>(
             List.of(
-                "run", "--rm", "-i", "--name", containerName(sessionId), "--pull", "never", "--network", "none", "--read-only",
-                "--cap-drop", "ALL", "--security-opt", "no-new-privileges"
+                "run", "--rm", "-i", "--name", containerName(sessionId), "--pull", "never", "--log-driver", "none", "--network", "none",
+                "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"
             )
         );
         if (config.seccompProfile() != null) {

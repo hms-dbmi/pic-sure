@@ -167,6 +167,15 @@ class SandboxSessionTest {
     }
 
     @Test
+    void aContainerThatAppearsAfterItWasRemovedDoesNotKeepTheVolume() {
+        started();
+        runtime.containerAppearsLate = true;
+        session.kill("test");
+        assertTrue(runtime.containers.isEmpty(), "the late container is removed too");
+        assertTrue(runtime.volumes().isEmpty(), "and the volume it held is deleted");
+    }
+
+    @Test
     void sendAfterDeathIsAWorkbenchException() {
         started();
         session.kill("test");
