@@ -74,6 +74,24 @@ public class WorkbenchAudit {
         send("workbench.cohort.load", fields);
     }
 
+    /** The variants a cohort carries in some genes were put in the owner's session; no rows when it carries none. */
+    public void variantsLoaded(String owner, List<String> genes, long rows, int columns) {
+        Map<String, Object> fields = user(owner);
+        fields.put("genes", List.copyOf(genes));
+        fields.put("row_count", rows);
+        fields.put("column_count", columns);
+        fields.put("outcome", "success");
+        send("workbench.variants.load", fields);
+    }
+
+    /** Nothing was loaded, because a query failed or matched too many variants. */
+    public void variantsLoadFailed(String owner, List<String> genes) {
+        Map<String, Object> fields = user(owner);
+        fields.put("genes", List.copyOf(genes));
+        fields.put("outcome", "failure");
+        send("workbench.variants.load", fields);
+    }
+
     private static Map<String, Object> cohort(String owner, String queryId, List<String> conceptPaths) {
         Map<String, Object> fields = user(owner);
         if (queryId != null) {

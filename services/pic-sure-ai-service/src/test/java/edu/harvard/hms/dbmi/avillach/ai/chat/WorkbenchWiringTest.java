@@ -25,6 +25,7 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConverseModelClient;
 import edu.harvard.hms.dbmi.avillach.ai.model.ImageDescriber;
 import edu.harvard.hms.dbmi.avillach.ai.model.ModelTurnResult;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.gateway.CohortLoader;
+import edu.harvard.hms.dbmi.avillach.ai.mcp.gateway.VariantLoader;
 import edu.harvard.hms.dbmi.avillach.ai.model.RequestedToolCall;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
@@ -57,13 +58,20 @@ class WorkbenchWiringTest {
         .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
         .withUserConfiguration(
             InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CellLogStore.class, PaperStore.class,
-            CohortLoader.class, ImageTools.class, Fakes.class
+            CohortLoader.class, VariantLoader.class, ImageTools.class, Fakes.class
         ).withPropertyValues(
             "picsure.ai.conversation.idle-timeout=60m", "picsure.ai.conversation.max-turns=50",
             "picsure.ai.conversation.max-total-chars=1000000", "picsure.ai.conversation.max-conversations-per-owner=2",
             "picsure.ai.conversation.max-owners=10", "picsure.ai.workbench.max-runs-per-turn=3", "picsure.ai.workbench.cell-timeout=45s",
             "picsure.ai.mcp.gateway-url=http://localhost:1", "picsure.ai.workbench.load.max-loads-per-turn=1"
         );
+
+    @Test
+    void theVariantLimitFollowsItsSetting() {
+        runner
+            .withPropertyValues("picsure.ai.enabled=true", "picsure.ai.workbench.enabled=true", "picsure.ai.workbench.load.max-variants=0")
+            .run(context -> assertTrue(context.getStartupFailure() != null, "0 is refused, so the setting reaches the loader"));
+    }
 
     @Test
     void withBothFlagsOnTheWorkbenchTurnOffersTheToolsAndRunsCodeWithTheConfiguredLimits() {

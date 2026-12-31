@@ -62,6 +62,17 @@ class NotebookBuilderTest {
     }
 
     @Test
+    void theHeaderSaysAVariantsFileIsNotAPlainExport() throws Exception {
+        LoggedCell one = cell("c1", "x = 1", CellOutcome.SUCCEEDED);
+        List<NotebookItem> layout = NotebookItem.defaultLayout(List.of(one));
+
+        String text = joined(notebook(built(layout, byId(one), List.of("cohort-1a.csv", "variants-2b.csv"))).path("cells").get(0));
+
+        assertTrue(text.indexOf("cohort-1a.csv") < text.indexOf(DownloadHeader.VARIANTS), text);
+        assertTrue(text.indexOf(DownloadHeader.VARIANTS) < text.indexOf("variants-2b.csv"), text);
+    }
+
+    @Test
     void theHeaderSaysWhetherTheCodeWasReproduced() throws Exception {
         LoggedCell one = cell("c1", "x = 1", CellOutcome.SUCCEEDED);
         List<NotebookItem> layout = NotebookItem.defaultLayout(List.of(one));

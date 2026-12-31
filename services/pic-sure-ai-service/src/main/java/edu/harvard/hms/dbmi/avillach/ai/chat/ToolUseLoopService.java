@@ -134,6 +134,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
      */
     private static final Set<String> CROSS_COUNT_TOOLS = Set.of("cross_count", "authorized_cross_count", "authorized_study_counts");
     static final String SEARCH_CONCEPTS = "search_concepts";
+    static final String SEARCH_GENES = "search_genes";
 
     private static final int MAX_EMPTY_RETRIES = 2;
 
