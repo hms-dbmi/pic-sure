@@ -500,6 +500,52 @@ class WorkbenchToolsLoopTest {
         }
     }
 
+    @Test
+    void theReplyListsEachCellInRunOrderWithTheModelsCodeAndHowItEnded() {
+        Harness harness = new Harness(
+            5, toolCallTurn("run_code", RUN), toolCallTurn("run_code", "{\"language\":\"python\",\"code\":\"df.shape\"}"), doneTurn("done")
+        );
+        harness.workbench.nextOutcome = CellOutcome.ERRORED;
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(
+            List.of(
+                new CellEntry("cell-1", "python", "print(df.age.mean())", CellOutcome.ERRORED, "view-1"),
+                new CellEntry("cell-2", "python", "df.shape", CellOutcome.ERRORED, "view-2")
+            ), response.cells()
+        );
+    }
+
+    @Test
+    void aCellsEntryHoldsTheCodeOnlyNeverTheOutputOrTheViewContent() throws Exception {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("done"));
+        harness.workbench.nextView = JSON.createObjectNode().put("stdout", CANARY);
+
+        ChatResponse response = harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        String cells = JSON.writeValueAsString(response.cells());
+        assertFalse(cells.contains(CANARY), cells);
+        assertTrue(cells.contains("print(df.age.mean())"), cells);
+        assertEquals("[\"cellId\",\"language\",\"code\",\"outcome\",\"viewRef\"]", fieldNames(response.cells().get(0)));
+    }
+
+    @Test
+    void aTurnThatRanNoCodeCarriesNoCellsAndACellWithNoViewLeavesViewRefOut() throws Exception {
+        assertNull(new Harness(5, doneTurn("hello")).loop.handleWorkbench(REQUEST, CALLER).cells());
+
+        String json = JSON.writeValueAsString(new CellEntry("c1", "python", "x", CellOutcome.TIMED_OUT, null));
+        assertFalse(json.contains("viewRef"), json);
+        assertTrue(json.contains("\"outcome\":\"TIMED_OUT\""), json);
+        assertNull(JSON.readTree(JSON.writeValueAsString(ChatResponse.textOnly("hi"))).get("cells"));
+    }
+
+    private static String fieldNames(CellEntry entry) {
+        List<String> names = new ArrayList<>();
+        JSON.valueToTree(entry).fieldNames().forEachRemaining(names::add);
+        return JSON.valueToTree(names).toString();
+    }
+
     private static ModelTurnResult doneTurn(String text) {
         return new ModelTurnResult(true, text, List.of(), 10, 5);
     }

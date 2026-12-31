@@ -32,6 +32,9 @@ public class ScratchStorage {
 
     static final String VOLUME_PREFIX = "sbx-scratch-";
 
+    /** What {@link #PUBLISH_SCRIPT} exits with when it was told not to replace and the name is taken. */
+    static final int EXISTS_EXIT = 9;
+
     private static final Pattern SESSION_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
     private static final Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
 
@@ -73,12 +76,14 @@ public class ScratchStorage {
         """;
 
     /**
-     * Run as {@code sh -c SCRIPT sh <dir> <name> <token>} once the temp file has been verified: moves it onto the final name in one step.
-     * Only a link or folder that is in the way is removed first (made owner-writable and retried if the kernel left it read-only or
-     * unsearchable), so a failure here leaves an earlier file of that name as it was.
+     * Run as {@code sh -c SCRIPT sh <dir> <name> <token> [new]} once the temp file has been verified: moves it onto the final name in one
+     * step. Only a link or folder that is in the way is removed first (made owner-writable and retried if the kernel left it read-only or
+     * unsearchable), so a failure here leaves an earlier file of that name as it was. With {@code new} as the fourth argument, anything
+     * already at the final name makes it exit {@value #EXISTS_EXIT} and change nothing.
      */
     static final String PUBLISH_SCRIPT = """
         cd "$1" || exit 1
+        if [ "$4" = new ] && { [ -e "$2" ] || [ -L "$2" ]; }; then exit 9; fi
         if [ -L "$2" ] || [ -d "$2" ]; then
           if ! rm -rf -- "$2" 2>/dev/null; then
             [ -L "$2" ] || chmod -R u+rwX -- "$2" 2>/dev/null
@@ -171,7 +176,7 @@ public class ScratchStorage {
     }
 
     /**
-     * Writes one file at the top of the session's volume, replacing any file of that name.
+     * Writes one file at the top of the session's volume, replacing any file of that name (see {@link #writeNew} to refuse that).
      *
      * <p>Two steps, so a bad copy never has the final name. A helper saves the bytes as a temp file and prints its SHA-256; when that
      * matches the bytes that were sent (a {@code content} that fails partway looks to the helper like a clean end of input), a second
@@ -181,9 +186,24 @@ public class ScratchStorage {
      * the command timeout to bound this call.
      *
      * <p>A failure of the second helper is ambiguous: its client can die after the move has happened. The file may then already have
-     * replaced an earlier one, so the caller treats the session's cohort data as unusable on any failure, as above.
+     * replaced an earlier one, so a caller that cannot tolerate that uses {@link #writeNew}.
      */
     public void write(String sessionId, String fileName, InputStream content) {
+        write(sessionId, fileName, content, false);
+    }
+
+    /**
+     * As {@link #write}, but never replaces: a name that is already taken (a file, a link or a folder) fails the call and changes nothing.
+     * A failure then leaves every earlier file as it was. The one ambiguous failure, the second helper's client dying after the move, can
+     * leave the new, verified file under the new name, which nothing refers to.
+     *
+     * @throws WorkbenchException when the name is taken or the write fails
+     */
+    public void writeNew(String sessionId, String fileName, InputStream content) {
+        write(sessionId, fileName, content, true);
+    }
+
+    private void write(String sessionId, String fileName, InputStream content, boolean keepExisting) {
         try {
             if (!isValidFileName(fileName)) {
                 throw new WorkbenchException("The file name is not valid for scratch.");
@@ -204,10 +224,17 @@ public class ScratchStorage {
                 if (!result.stdout().strip().startsWith(HexFormat.of().formatHex(digest.digest()) + " ")) {
                     throw new WorkbenchException(failure);
                 }
-                succeed(
-                    helper(sessionId, false, containers.get(1), List.of("sh", "-c", PUBLISH_SCRIPT, "sh", SANDBOX_PATH, fileName, token)),
-                    null, failure
-                );
+                List<String> publish = new ArrayList<>(List.of("sh", "-c", PUBLISH_SCRIPT, "sh", SANDBOX_PATH, fileName, token));
+                if (keepExisting) {
+                    publish.add("new");
+                }
+                var published = exec(helper(sessionId, false, containers.get(1), publish), null, failure);
+                if (keepExisting && published.exitCode() == EXISTS_EXIT) {
+                    throw new WorkbenchException("A file with that name is already in the session, so nothing was written.");
+                }
+                if (published.exitCode() != 0) {
+                    throw new WorkbenchException(failure + " (the runtime command exited " + published.exitCode() + ")");
+                }
             } catch (RuntimeException | Error e) {
                 cleanUp(() -> {
                     containers.forEach(name -> bestEffort(List.of("rm", "--force", name)));

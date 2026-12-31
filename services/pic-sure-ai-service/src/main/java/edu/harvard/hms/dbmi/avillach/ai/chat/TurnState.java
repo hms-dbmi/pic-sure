@@ -83,6 +83,12 @@ final class TurnState {
     CellOutcome cellOutcome;
     /** The browser's view reference for each run this turn, in order. References only, never view content. */
     final List<String> viewRefs = new ArrayList<>();
+    /** Each run_code cell this turn, in run order: the model's code and how it ended, never output. */
+    final List<CellEntry> cells = new ArrayList<>();
+    /** The cohorts this turn loaded, in order: counts from the loaded file only, never what the model said. */
+    final List<CohortLoad> cohortLoads = new ArrayList<>();
+    /** load_cohort calls this turn that reached the gateway, failed or not, counted against the per-turn cap. */
+    int cohortLoadAttempts;
     /** The query of the latest successful count_participants or authorized_count_participants call, or null. */
     JsonNode lastCountedQuery;
 

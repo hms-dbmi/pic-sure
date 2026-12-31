@@ -32,6 +32,8 @@ class ScratchStorageTest {
         String lastSha = "";
         boolean corruptChecksum;
         int runExit = 0;
+        /** What a helper running the publish script exits with. */
+        int publishExit = 0;
 
         @Override
         public Result run(List<String> args, InputStream stdin) throws IOException {
@@ -46,6 +48,11 @@ class ScratchStorageTest {
                 case "volume ls":
                     return new Result(0, String.join("\n", volumes) + "\n");
                 default:
+                    if (args.contains(ScratchStorage.PUBLISH_SCRIPT)) {
+                        // Only a publish told "new" refuses a taken name, as the real script does.
+                        boolean refuses = publishExit == ScratchStorage.EXISTS_EXIT && args.getLast().equals("new");
+                        return new Result(publishExit == ScratchStorage.EXISTS_EXIT && !refuses ? 0 : publishExit, "");
+                    }
                     if (stdin != null) {
                         stdinSeen = stdin.readAllBytes();
                         lastSha = sha256(stdinSeen);
@@ -270,6 +277,55 @@ class ScratchStorageTest {
             assertFalse(Files.exists(dir.resolve(".part-tok-" + name), noFollow));
         }
         assertEquals("untouched", Files.readString(target));
+    }
+
+    @Test
+    void publishScriptInNewModeRefusesAnyNameThatIsTakenAndChangesNothing() throws Exception {
+        Path target = dir.resolve("target");
+        Files.writeString(target, "untouched");
+        Files.writeString(dir.resolve("q-1.csv"), "earlier");
+        Files.createSymbolicLink(dir.resolve("q-2.csv"), target);
+        Files.createDirectories(dir.resolve("q-3.csv"));
+        for (String name : new String[] {"q-1.csv", "q-2.csv", "q-3.csv", "q-4.csv"}) {
+            Files.writeString(dir.resolve(".part-tok-" + name), "new");
+            var process = new ProcessBuilder("sh", "-c", ScratchStorage.PUBLISH_SCRIPT, "sh", dir.toString(), name, "tok-" + name, "new")
+                .redirectErrorStream(true).start();
+            process.getInputStream().readAllBytes();
+            assertEquals(name.equals("q-4.csv") ? 0 : ScratchStorage.EXISTS_EXIT, process.waitFor(), name);
+        }
+        assertEquals("earlier", Files.readString(dir.resolve("q-1.csv")));
+        assertEquals("untouched", Files.readString(target));
+        assertTrue(Files.isSymbolicLink(dir.resolve("q-2.csv")));
+        assertTrue(Files.isDirectory(dir.resolve("q-3.csv")));
+        assertEquals("new", Files.readString(dir.resolve("q-4.csv")));
+    }
+
+    @Test
+    void thePublishScriptExitsWithTheCodeJavaWaitsFor() {
+        assertTrue(ScratchStorage.PUBLISH_SCRIPT.contains("exit " + ScratchStorage.EXISTS_EXIT));
+    }
+
+    @Test
+    void writeNewReportsATakenNameAndDropsItsTempFile() {
+        storage.create("s1");
+        runtime.publishExit = ScratchStorage.EXISTS_EXIT;
+
+        var thrown =
+            assertThrows(WorkbenchException.class, () -> storage.writeNew("s1", "q-1.csv", new ByteArrayInputStream("a\n".getBytes())));
+
+        assertTrue(thrown.getMessage().contains("already in the session"), thrown.getMessage());
+        var publish = runtime.commands.stream().filter(c -> c.contains(ScratchStorage.PUBLISH_SCRIPT)).findFirst().orElseThrow();
+        assertEquals("new", publish.getLast());
+        assertTrue(runtime.commands.stream().anyMatch(c -> c.contains(ScratchStorage.DISCARD_SCRIPT)));
+    }
+
+    @Test
+    void plainWriteStillReplacesAndNeverSendsTheNewFlag() {
+        storage.create("s1");
+        storage.write("s1", "q-1.csv", new ByteArrayInputStream("a\n".getBytes()));
+
+        var publish = runtime.commands.stream().filter(c -> c.contains(ScratchStorage.PUBLISH_SCRIPT)).findFirst().orElseThrow();
+        assertEquals("q-1.csv", publish.get(publish.size() - 2));
     }
 
     @Test

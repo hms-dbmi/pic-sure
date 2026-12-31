@@ -10,8 +10,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -83,8 +86,11 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
         volatile SandboxSession session;
         volatile boolean closed;
         volatile Instant lastUsed;
+        /** The file run_code and describe_data use: the one loaded or chosen last. */
         String dataFile;
         String patientIdColumn;
+        /** Every file loaded in this session, with its header; they stay in the volume until the session ends. */
+        final Map<String, LoadedFile> loaded = new HashMap<>();
         DataSchema schema;
         int cells;
 
@@ -135,6 +141,7 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             discard(owner, state); // its bridge died after the last call: the data went with it, so start over
             state.lock.unlock();
         }
+        boolean created = false;
         try {
             if (state.session == null) {
                 SandboxSession session = new SandboxSession(state.sessionId, scratch, runtime, launcher, config, clock);
@@ -147,18 +154,30 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
                     throw e;
                 }
                 state.session = session;
+                created = true;
                 if (state.closed) { // closed while the volume was being made
                     session.kill("closed");
                     closeQuietly(in);
                     throw new WorkbenchException("The analysis session was closed.");
                 }
             }
+            // A file this session has loaded is never replaced, and a failed copy never has its final name, so a failure here leaves the
+            // session's earlier data as it was: dataFile below only moves once the file is in place. A name it has not loaded may be on
+            // disk
+            // from a publish that failed ambiguously after the move; the caller's bytes are the same query's, so they take its place.
             try {
-                scratch.write(state.sessionId, name, in);
+                if (state.loaded.containsKey(name)) {
+                    scratch.writeNew(state.sessionId, name, in);
+                } else {
+                    scratch.write(state.sessionId, name, in);
+                }
             } catch (RuntimeException | Error e) {
-                discard(owner, state); // the file may be partial or already replaced: the session's data cannot be trusted
+                if (created) {
+                    discard(owner, state); // nothing was ever loaded: do not leave an empty session and its volume behind
+                }
                 throw e;
             }
+            state.loaded.put(name, new LoadedFile(header, -1));
             state.dataFile = name;
             state.patientIdColumn = header.getFirst();
             state.schema = null;
@@ -199,6 +218,44 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             }
             state.lastUsed = clock.instant();
             return new CellResult(cell, model, viewRef, run.outcome());
+        } finally {
+            state.lock.unlock();
+        }
+    }
+
+    @Override
+    public Optional<LoadedFile> useData(String owner, String name) {
+        OwnerState state = lockedState(owner, false);
+        if (state == null) {
+            return Optional.empty();
+        }
+        try {
+            LoadedFile file = state.loaded.get(name);
+            SandboxSession session = state.session;
+            if (file == null || session == null || session.isDead()) {
+                return Optional.empty();
+            }
+            state.dataFile = name;
+            state.patientIdColumn = file.columns().getFirst();
+            state.schema = null;
+            state.lastUsed = clock.instant();
+            return Optional.of(file);
+        } finally {
+            state.lock.unlock();
+        }
+    }
+
+    @Override
+    public void setRowCount(String owner, String name, long rows) {
+        OwnerState state = lockedState(owner, false);
+        if (state == null) {
+            return;
+        }
+        try {
+            LoadedFile file = state.loaded.get(name);
+            if (file != null) {
+                state.loaded.put(name, new LoadedFile(file.columns(), rows));
+            }
         } finally {
             state.lock.unlock();
         }

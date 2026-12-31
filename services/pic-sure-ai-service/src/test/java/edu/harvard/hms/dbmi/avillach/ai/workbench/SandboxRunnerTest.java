@@ -204,15 +204,73 @@ class SandboxRunnerTest {
     }
 
     @Test
-    void aFailedLoadEndsTheSessionSoNoPartialFileIsUsed() {
+    void aFailedLoadLeavesTheEarlierDataUsable() {
         load("alice");
         String viewRef = run("alice", "conv", "ok").viewRef();
         runtime.scratch.runExit = 1;
         assertThrows(WorkbenchException.class, () -> runner.loadData("alice", "q2.csv", bytes("other\n1\n")));
         runtime.scratch.runExit = 0;
-        assertThrows(WorkbenchException.class, () -> run("alice", "conv", "ok"), "the cohort must be loaded again");
-        assertTrue(views.get("alice", viewRef).isEmpty());
+        assertNotNull(run("alice", "conv", "ok"), "the earlier cohort and the session are still there");
+        assertTrue(views.get("alice", viewRef).isPresent());
+        assertEquals(1, runtime.volumes().size());
+    }
+
+    @Test
+    void useDataMakesAnEarlierFileActiveAgainAndKnowsNoOthers() {
+        load("alice");
+        runner.loadData("alice", "q2.csv", bytes("patient_id,bmi\n1,22\n"));
+        runner.setRowCount("alice", "q1.csv", 7);
+        assertEquals(-1, runner.useData("alice", "q2.csv").orElseThrow().rows(), "a count nobody set is unknown");
+        assertEquals(new LoadedFile(List.of("patient_id", "age", "sex"), 7), runner.useData("alice", "q1.csv").orElseThrow());
+        runner.schema("alice");
+        assertTrue(
+            bridge.last().sent.stream().anyMatch(line -> line.contains("_sbx_schema") && line.contains("q1.csv")),
+            "the schema is read from the chosen file"
+        );
+        assertTrue(runner.useData("alice", "nope.csv").isEmpty());
+        assertTrue(runner.useData("bob", "q1.csv").isEmpty());
+        runner.close("alice");
+        assertTrue(runner.useData("alice", "q1.csv").isEmpty(), "an ended session has no files");
+    }
+
+    @Test
+    void aNameOnDiskThatTheSessionNeverLoadedIsTakenOverNotRefused() {
+        load("alice");
+        runtime.scratch.publishExit = ScratchStorage.EXISTS_EXIT; // a file is there, left by a publish that failed after the move
+
+        assertEquals(List.of("other"), runner.loadData("alice", "q9.csv", bytes("other\n1\n")));
+
+        runtime.scratch.publishExit = 0;
+        assertEquals(List.of("other"), runner.useData("alice", "q9.csv").orElseThrow().columns());
+    }
+
+    @Test
+    void aFailedFirstLoadLeavesNoEmptySessionBehind() {
+        runtime.scratch.runExit = 1;
+        assertThrows(WorkbenchException.class, () -> load("alice"));
+        runtime.scratch.runExit = 0;
+
         assertNothingLeft("alice");
+        assertEquals(List.of("patient_id", "age", "sex"), load("alice"), "a later load starts a fresh session");
+    }
+
+    @Test
+    void setRowCountForAnUnknownOwnerOrFileChangesNothing() {
+        runner.setRowCount("nobody", "q1.csv", 5);
+        load("alice");
+        runner.setRowCount("alice", "unknown.csv", 5);
+
+        assertEquals(-1, runner.useData("alice", "q1.csv").orElseThrow().rows());
+    }
+
+    @Test
+    void aNameAlreadyInTheSessionIsRefusedAndTheEarlierDataStaysActive() {
+        load("alice");
+        runtime.scratch.publishExit = ScratchStorage.EXISTS_EXIT;
+        var thrown = assertThrows(WorkbenchException.class, () -> runner.loadData("alice", "q1.csv", bytes("other\n1\n")));
+        runtime.scratch.publishExit = 0;
+        assertTrue(thrown.getMessage().contains("already in the session"), thrown.getMessage());
+        assertNotNull(run("alice", "conv", "ok"));
     }
 
     @Test
