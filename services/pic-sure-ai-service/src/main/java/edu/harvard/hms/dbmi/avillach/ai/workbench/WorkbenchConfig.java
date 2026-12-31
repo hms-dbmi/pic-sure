@@ -21,11 +21,19 @@ import org.springframework.context.annotation.Configuration;
 class WorkbenchConfig {
 
     private static final Set<String> RUNTIMES = Set.of("docker", "podman");
+    /** What a figure's line carries besides the base64 PNG: the description, message framing and the rest of the JSON. */
+    private static final long FIGURE_LINE_HEADROOM = 64 * 1024;
 
     @Bean
     @ConditionalOnMissingBean(ViewSink.class)
     ViewSink viewSink(WorkbenchProperties properties) {
-        return new InMemoryViewSink(properties.viewsPerOwner());
+        return new InMemoryViewSink(properties.viewsPerOwner(), properties.view().bytesPerOwner());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ViewRenderer.class)
+    ViewRenderer viewRenderer(WorkbenchProperties properties) {
+        return new ViewRenderer(properties.view().limits());
     }
 
     @Bean(destroyMethod = "close")
@@ -49,6 +57,13 @@ class WorkbenchConfig {
         if (p.sandboxImage() == null || p.sandboxImage().isBlank()) {
             throw new IllegalStateException(
                 "picsure.ai.workbench.sandbox-image (AI_WORKBENCH_SANDBOX_IMAGE) must be set when the workbench is enabled."
+            );
+        }
+        long figureLine = (long) p.view().maxImageBytes() * 4 / 3 + FIGURE_LINE_HEADROOM;
+        if (p.maxLineBytes() < figureLine) {
+            throw new IllegalStateException(
+                "picsure.ai.workbench.max-line-bytes (AI_WORKBENCH_MAX_LINE_BYTES) must be at least " + figureLine
+                    + ", the base64 of the largest figure (view.max-image-bytes) plus headroom. A longer line ends the session."
             );
         }
         return new RunnerConfig(

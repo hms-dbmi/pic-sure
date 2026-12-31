@@ -69,6 +69,10 @@ public final class SbxRuntimeChecks {
         CHECKS.put("Runner: a frozen bridge gets its container killed, nothing left", SbxRuntimeChecks::runnerStoppedBridge);
         CHECKS.put("Runner: a sandbox that cannot start fails cleanly, nothing left", SbxRuntimeChecks::runnerCannotStart);
         CHECKS.put("Runner: restart keeps the folder and its files, drops variables", SbxRuntimeChecks::runnerRestart);
+        CHECKS.put(
+            "Runner: replay restarts the kernel, clears all but the cohort files and reproduces the output hashes",
+            SbxRuntimeChecks::runnerReplay
+        );
         CHECKS.put("Runner: the start-up sweep removes this check's leftovers only", SbxRuntimeChecks::runnerSweep);
     }
 
@@ -708,6 +712,45 @@ public final class SbxRuntimeChecks {
             sandbox.kill("check done");
         }
         requireNothingLeft(run, "kill");
+    }
+
+    /**
+     * The replay behind notebook-download: from a restarted kernel and a cleared folder, the kept cells give the same output hashes as
+     * their first run, a file a dropped cell wrote is gone (so a cell that needed it fails), and the cohort file stays.
+     */
+    private static void runnerReplay(Run run) throws Exception {
+        try (SandboxRunner runner = run.runner(c -> c, IMAGE)) {
+            runner.loadData("owner", "q1.csv", csv());
+            String load = "import pandas\ndf = pandas.read_csv('q1.csv')\nprint(df.shape)";
+            String sum = "print(int(df.age.sum()))";
+            CellResult one = runner.run("owner", "conv", load, CELL, 2);
+            CellResult two = runner.run("owner", "conv", sum, CELL, 2);
+            // A cell the model later drops leaves a file in the folder, and a variable in the kernel.
+            runner.run("owner", "conv", "open('intermediate.pkl', 'w').write('x')\nstray = 1", CELL, 2);
+            require(one.outcome() == CellOutcome.SUCCEEDED && two.outcome() == CellOutcome.SUCCEEDED, "the original cells did not succeed");
+
+            ReplayResult replayed = runner.replay("owner", "conv", List.of(new ReplayCell("c1", load), new ReplayCell("c2", sum)), CELL, 2);
+            require(
+                replayed.outcomes().equals(List.of(CellOutcome.SUCCEEDED, CellOutcome.SUCCEEDED)), "the replay ended " + replayed.outcomes()
+            );
+            require(
+                replayed.hashes().equals(List.of(one.hashes(), two.hashes())), "a replayed cell's output hash differs from its first run"
+            );
+
+            CellResult listing = runner.run("owner", "conv", "import os\nprint(sorted(os.listdir('.')))", CELL, 2);
+            require(shown(listing).contains("q1.csv"), "the cohort file is gone after the replay: " + shown(listing));
+            require(!shown(listing).contains("intermediate.pkl"), "the dropped cell's file survived the replay: " + shown(listing));
+            CellResult variable = runner.run("owner", "conv", "print(stray)", CELL, 2);
+            require(variable.outcome() == CellOutcome.ERRORED, "a variable from before the replay survived it");
+
+            // A cell that depended on the dropped cell's file cannot pass a replay.
+            runner.run("owner", "conv", "open('intermediate.pkl', 'w').write('x')", CELL, 2);
+            ReplayResult dependent =
+                runner.replay("owner", "conv", List.of(new ReplayCell("c9", "print(open('intermediate.pkl').read())")), CELL, 2);
+            require(dependent.outcomes().equals(List.of(CellOutcome.ERRORED)), "a cell that needed a cleared file passed: " + dependent);
+            runner.close("owner");
+            requireNothingLeft(run, "close");
+        }
     }
 
     /** The sweep, limited to this check's own leftovers: it must not remove other sandboxes on a shared runtime. */

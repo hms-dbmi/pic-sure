@@ -44,6 +44,7 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(SandboxRunner.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final java.util.concurrent.atomic.AtomicLong CELL_IDS = new java.util.concurrent.atomic.AtomicLong();
     private static final int MAX_HEADER_BYTES = 64 * 1024;
     private static final int MAX_COLUMNS = 10_000;
     private static final int MAX_NAME_CHARS = 256;
@@ -98,8 +99,12 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             this.lastUsed = now;
         }
 
+        /**
+         * Unique across every session of this runner, so a cell log keyed by the id never sees one twice, even after a session restarts.
+         */
         String nextCell() {
-            return "c" + (++cells);
+            cells++;
+            return "c" + CELL_IDS.incrementAndGet();
         }
 
         private static byte[] randomBytes(int n) {
@@ -217,9 +222,59 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
                 throw new WorkbenchException("The analysis session was closed.");
             }
             state.lastUsed = clock.instant();
-            return new CellResult(cell, model, viewRef, run.outcome());
+            return new CellResult(cell, model, viewRef, run.outcome(), OutputHashes.of(run.messages()));
         } finally {
             state.lock.unlock();
+        }
+    }
+
+    @Override
+    public ReplayResult replay(String owner, String conversationId, List<ReplayCell> cells, Duration timeout, int maxKernelsPerOwner) {
+        requireConversation(conversationId);
+        if (cells.isEmpty()) {
+            return new ReplayResult(List.of(), List.of());
+        }
+        OwnerState state = lockedState(owner, false);
+        if (state == null || state.dataFile == null) {
+            throw new WorkbenchException("Load a cohort first.");
+        }
+        try {
+            SandboxSession session = ensureRunning(owner, state);
+            // A kernel that has to be restarted, a folder that cannot be cleared: either leaves the replay unable to prove anything, so
+            // the session goes and its data with it, as for any other failure of the workbench.
+            guarded(owner, state, () -> {
+                session.restartKernel(conversationId);
+                scratch.clearExcept(state.sessionId, java.util.Set.copyOf(state.loaded.keySet()));
+                return null;
+            });
+            List<OutputHashes> hashes = new ArrayList<>();
+            List<CellOutcome> outcomes = new ArrayList<>();
+            for (ReplayCell cell : cells) {
+                String id = state.nextCell();
+                CellRun run =
+                    guarded(owner, state, () -> session.runInKernel(conversationId, id, cell.code(), timeout, maxKernelsPerOwner));
+                hashes.add(OutputHashes.of(run.messages()));
+                outcomes.add(run.outcome());
+                if (run.outcome() != CellOutcome.SUCCEEDED) {
+                    break;
+                }
+            }
+            if (state.closed) {
+                throw new WorkbenchException("The analysis session was closed.");
+            }
+            state.lastUsed = clock.instant();
+            return new ReplayResult(hashes, outcomes);
+        } finally {
+            state.lock.unlock();
+        }
+    }
+
+    /** Refuses a conversation id the bridge would refuse, before it can reach a call that ends the whole session. */
+    private static void requireConversation(String conversationId) {
+        if (SCHEMA_KERNEL.equals(conversationId) || !SandboxSession.isValidKernelId(conversationId)) {
+            throw new WorkbenchException(
+                SCHEMA_KERNEL.equals(conversationId) ? "That conversation id is reserved." : "The conversation id cannot name a kernel."
+            );
         }
     }
 

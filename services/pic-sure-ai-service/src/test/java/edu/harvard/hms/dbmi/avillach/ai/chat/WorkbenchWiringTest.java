@@ -52,7 +52,8 @@ class WorkbenchWiringTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
         .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
         .withUserConfiguration(
-            InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CohortLoader.class, Fakes.class
+            InMemoryConversationStore.class, ToolUseLoopService.class, WorkbenchTools.class, CellLogStore.class, CohortLoader.class,
+            Fakes.class
         ).withPropertyValues(
             "picsure.ai.conversation.idle-timeout=60m", "picsure.ai.conversation.max-turns=50",
             "picsure.ai.conversation.max-total-chars=1000000", "picsure.ai.conversation.max-conversations-per-owner=2",
