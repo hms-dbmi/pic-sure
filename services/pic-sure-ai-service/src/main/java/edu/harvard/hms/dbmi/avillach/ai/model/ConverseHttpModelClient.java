@@ -84,7 +84,7 @@ class ConverseHttpModelClient implements ConverseModelClient {
             response = restClient.post().uri("/model/{modelId}/converse", modelId).contentType(MediaType.APPLICATION_JSON)
                 .header("Authorization", "Bearer " + apiToken).body(body).retrieve().body(JsonNode.class);
         } catch (RestClientException e) {
-            throw new ModelUnavailableException("Converse-over-HTTP call failed: " + e.getMessage(), e);
+            throw new ModelUnavailableException("Converse-over-HTTP call failed", e);
         }
 
         if (response == null) {

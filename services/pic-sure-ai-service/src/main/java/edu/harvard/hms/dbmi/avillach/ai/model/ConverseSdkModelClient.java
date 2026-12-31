@@ -62,7 +62,7 @@ class ConverseSdkModelClient implements ConverseModelClient {
         try {
             response = chatModel.call(new Prompt(messages, options));
         } catch (RuntimeException e) {
-            throw new ModelUnavailableException("Bedrock Converse call failed: " + e.getMessage(), e);
+            throw new ModelUnavailableException("Bedrock Converse call failed", e);
         }
 
         Set<String> knownTools = tools.stream().map(ToolDefinition::name).collect(Collectors.toSet());
