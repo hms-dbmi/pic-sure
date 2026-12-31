@@ -20,6 +20,12 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.AssistantToolCallEntry;
 import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.ToolResultEntry;
@@ -36,6 +42,10 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
 class ConverseSdkModelClient implements ConverseModelClient {
 
     static final String UNKNOWN_TOOL = "unknown_tool";
+
+    private static final ObjectMapper STRICT = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private static final ObjectMapper CONTROL_CHARS_ALLOWED = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS).build();
 
     private final ChatModel chatModel;
 
@@ -65,8 +75,9 @@ class ConverseSdkModelClient implements ConverseModelClient {
         for (Generation generation : response.getResults()) {
             AssistantMessage output = generation.getOutput();
             if (output.hasToolCalls()) {
-                output.getToolCalls()
-                    .forEach(tc -> toolCalls.add(new RequestedToolCall(tc.id(), toolName(tc.name(), knownTools), tc.arguments())));
+                output.getToolCalls().forEach(
+                    tc -> toolCalls.add(new RequestedToolCall(tc.id(), toolName(tc.name(), knownTools), validJson(tc.arguments())))
+                );
             }
             if (output.getText() != null && !output.getText().isEmpty()) {
                 text.append(output.getText());
@@ -77,6 +88,24 @@ class ConverseSdkModelClient implements ConverseModelClient {
             toolCalls.isEmpty(), text.isEmpty() ? null : text.toString(), List.copyOf(toolCalls),
             tokenCount(usage == null ? null : usage.getPromptTokens()), tokenCount(usage == null ? null : usage.getCompletionTokens())
         );
+    }
+
+    /**
+     * Spring AI builds tool arguments from the AWS SDK {@code Document.toString()}, which leaves line breaks and tabs inside strings
+     * unescaped. That is invalid JSON: the tool refuses it, and replaying it in the next call throws. Arguments that are wrong in any other
+     * way are returned unchanged, for the tool loop to refuse.
+     */
+    private static String validJson(String arguments) {
+        try {
+            STRICT.readTree(arguments);
+            return arguments;
+        } catch (JsonProcessingException invalid) {
+            try {
+                return CONTROL_CHARS_ALLOWED.readTree(arguments).toString();
+            } catch (JsonProcessingException stillInvalid) {
+                return arguments;
+            }
+        }
     }
 
     /** Bedrock rejects a replayed tool name outside {@code [a-zA-Z0-9_-]+}, and gpt-oss leaks template tokens into names. */
