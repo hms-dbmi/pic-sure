@@ -89,6 +89,8 @@ class WorkbenchTools {
     /** The tools that compute something, fetch the data for it, or show results of it, so a reply after one may speak of code that ran. */
     static final Set<String> ANALYSIS_STEPS =
         Set.of(RUN_CODE, LOAD_COHORT, LOAD_VARIANTS, RERUN_ALL, ReportTools.READ_RESULTS, ReportTools.SAVE_REPORT);
+    /** The steps later code builds on: when one fails, the kernel still holds whatever was there before it. */
+    static final Set<String> DATA_STEPS = Set.of(RUN_CODE, LOAD_COHORT, LOAD_VARIANTS);
     /** The longest markdown item save_notebook accepts, so a notebook of the model's words stays a notebook and not a document dump. */
     static final int MAX_MARKDOWN_CHARS = 20_000;
     /** The most messages one turn may send with update_user. */

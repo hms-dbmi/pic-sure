@@ -227,6 +227,48 @@ class WorkbenchToolsLoopTest {
     }
 
     @Test
+    void codeSentTogetherWithACellThatFailedIsNotRunOnTheEarlierData() {
+        for (CellOutcome outcome : List.of(CellOutcome.ERRORED, CellOutcome.TIMED_OUT)) {
+            Harness harness = new Harness(5, runCodeTurn(5), toolCallTurn("run_code", RUN), doneTurn("ok"));
+            harness.workbench.nextOutcome = outcome;
+
+            harness.loop.handleWorkbench(REQUEST, CALLER);
+
+            assertEquals(2, harness.workbench.runs.size(), "the failed cell, then the one sent after reading its result");
+            assertEquals(
+                4,
+                Collections.frequency(
+                    harness.model.histories.get(1).stream().filter(ToolResultEntry.class::isInstance)
+                        .map(entry -> ((ToolResultEntry) entry).content()).toList(),
+                    ToolUseLoopService.EARLIER_STEP_FAILED_RESULT
+                )
+            );
+        }
+    }
+
+    @Test
+    void codeSentTogetherWithALoadThatFailedIsNotRunOnTheEarlierData() {
+        ModelTurnResult loadAndRun = new ModelTurnResult(
+            false, null, List.of(new RequestedToolCall("load", "load_cohort", "{}"), new RequestedToolCall("run", "run_code", RUN)), 10, 5
+        );
+        Harness harness = new Harness(5, loadAndRun, doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.workbench.runs.isEmpty());
+        assertEquals(ToolUseLoopService.EARLIER_STEP_FAILED_RESULT, lastToolResult(harness.model).content());
+    }
+
+    @Test
+    void codeSentTogetherAllRunsWhenEachCellSucceeds() {
+        Harness harness = new Harness(5, runCodeTurn(3), doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(3, harness.workbench.runs.size());
+    }
+
+    @Test
     void aTimeoutResultReachesTheModelAndTheTurnContinues() {
         Harness harness =
             new Harness(5, toolCallTurn("run_code", RUN), toolCallTurn("run_code", RUN), doneTurn("It timed out; I will sample."));
