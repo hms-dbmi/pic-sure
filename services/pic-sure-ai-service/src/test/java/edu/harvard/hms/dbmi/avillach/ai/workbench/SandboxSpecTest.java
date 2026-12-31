@@ -37,6 +37,7 @@ class SandboxSpecTest {
         assertTrue(args.contains("--read-only"));
         assertFlag(args, "--cap-drop", "ALL");
         assertFlag(args, "--security-opt", "no-new-privileges");
+        assertFlag(args, "--log-driver", "none");
         assertFlag(args, "--pids-limit", "256");
         assertFlag(args, "--memory", "1g");
         assertFlag(args, "--memory-swap", "1g");

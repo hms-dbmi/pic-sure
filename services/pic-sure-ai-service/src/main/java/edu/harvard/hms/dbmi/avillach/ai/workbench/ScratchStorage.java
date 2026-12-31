@@ -35,6 +35,11 @@ public class ScratchStorage {
     /** What {@link #PUBLISH_SCRIPT} exits with when it was told not to replace and the name is taken. */
     static final int EXISTS_EXIT = 9;
 
+    /** How often {@link #delete} asks the runtime to remove a volume before it gives up. */
+    static final int DELETE_ATTEMPTS = 6;
+
+    private static final long DELETE_PAUSE_MILLIS = 500;
+
     private static final Pattern SESSION_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
     private static final Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
 
@@ -100,8 +105,10 @@ public class ScratchStorage {
 
     private static final Pattern HELPER_USER = Pattern.compile("[1-9][0-9]*:[1-9][0-9]*");
 
-    private static final List<String> HELPER_FLAGS =
-        List.of("--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges");
+    private static final List<String> HELPER_FLAGS = List.of(
+        "--rm", "--pull", "never", "--log-driver", "none", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt",
+        "no-new-privileges"
+    );
 
     private final RuntimeCommands runtime;
     private final String helperImage;
@@ -157,11 +164,24 @@ public class ScratchStorage {
      * Deletes the session's volume and everything in it. A no-op when there is none ({@code --force} ignores a missing volume).
      *
      * <p>The caller stops the session's sandbox container first. Docker refuses to remove a volume a container still mounts, even with
-     * {@code --force}, and then this throws and the data stays until the start-up sweep.
+     * {@code --force}, and a killed {@code --rm} container holds it for a moment after {@code rm --force} has returned. So a refusal is
+     * tried again, up to {@value #DELETE_ATTEMPTS} times. After that this throws and the data stays until the start-up sweep.
      */
     public void delete(String sessionId) {
-        String name = volumeName(sessionId);
-        succeed(List.of("volume", "rm", "--force", name), null, "The scratch volume could not be deleted.");
+        List<String> remove = List.of("volume", "rm", "--force", volumeName(sessionId));
+        String failure = "The scratch volume could not be deleted.";
+        for (int attempt = 1; attempt < DELETE_ATTEMPTS; attempt++) {
+            if (exec(remove, null, failure).exitCode() == 0) {
+                return;
+            }
+            try {
+                Thread.sleep(DELETE_PAUSE_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new WorkbenchException(failure, e);
+            }
+        }
+        succeed(remove, null, failure);
     }
 
     /** The session ids that have a volume, for the start-up sweep to compare with its live sessions. */

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -142,5 +143,14 @@ class GeneSearchToolTest {
 
         assertThatThrownBy(() -> tool.searchGenes(context, List.of("FTO"))).isInstanceOf(ToolFailure.class).hasMessageContaining(expected)
             .hasMessageNotContaining(LEAK);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{}", "{\"total\":0}"})
+    void anAnswerWithoutResultsIsAFailedLookupNotAMissingGene(String body) {
+        server.expect(requestTo(url("FTO"))).andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> tool.searchGenes(context, List.of("FTO"))).isInstanceOf(ToolFailure.class)
+            .hasMessageContaining("unavailable");
     }
 }

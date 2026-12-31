@@ -23,7 +23,7 @@ def production_flags(volume):
     """A representative isolation spec for the tests; the real one belongs to
     whatever starts the container."""
     return [
-        "--rm", "--pull", "never", "--network", "none", "--read-only",
+        "--rm", "--pull", "never", "--log-driver", "none", "--network", "none", "--read-only",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--pids-limit", "256", "--memory", "2g", "--memory-swap", "2g",
         "--tmpfs", "/tmp:rw,size=64m", "-v", f"{volume}:/scratch",

@@ -91,7 +91,7 @@ final class SandboxSession {
         }
         if (dead.get()) {
             // A kill ran while the container was being created. It had nothing to remove, and it cannot run twice, so this does it.
-            removeLateStart();
+            removeContainer();
             throw new WorkbenchException(STOPPED);
         }
         reader = Thread.ofVirtual().name("sbx-reader-" + sessionId).start(this::readLoop);
@@ -107,16 +107,25 @@ final class SandboxSession {
         verifyImage();
     }
 
-    /** Removes a container that came up after the session was already killed. Never throws. */
-    private void removeLateStart() {
+    /** Stops the bridge and removes the container, whatever state they are in. Never throws. */
+    private void removeContainer() {
         BridgeChannel current = channel;
         if (current != null) {
-            current.destroy();
+            current.destroy(); // first: closing stdin can wait behind a write the frozen bridge never reads
             current.closeInput();
         }
         String name = SandboxSpec.containerName(sessionId);
         bestEffort(List.of("kill", name));
         bestEffort(List.of("rm", "--force", name));
+    }
+
+    private boolean deleteVolume() {
+        try {
+            scratch.delete(sessionId);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** True once the container has been started, whether or not it is still alive. */
@@ -180,18 +189,13 @@ final class SandboxSession {
         boolean interrupted = Thread.interrupted(); // an interrupted caller is when cleanup matters most, and it would abort at once
         try {
             LOG.info("Sandbox session {} ended: {}", sessionId, reason);
-            BridgeChannel current = channel;
-            if (current != null) {
-                current.destroy(); // first: closing stdin can wait behind a write the frozen bridge never reads
-                current.closeInput();
-            }
-            String name = SandboxSpec.containerName(sessionId);
-            bestEffort(List.of("kill", name));
-            bestEffort(List.of("rm", "--force", name));
-            try {
-                scratch.delete(sessionId);
-            } catch (RuntimeException e) {
-                LOG.warn("Sandbox session {}: the scratch volume could not be deleted; the start-up sweep will retry", sessionId);
+            removeContainer();
+            if (!deleteVolume()) {
+                // A container the runtime was still creating appears after it was removed, and holds the volume until it is removed again.
+                removeContainer();
+                if (!deleteVolume()) {
+                    LOG.warn("Sandbox session {}: the scratch volume could not be deleted; the start-up sweep will retry", sessionId);
+                }
             }
             Thread thread = reader;
             if (thread != null && thread != Thread.currentThread()) {

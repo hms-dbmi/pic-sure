@@ -24,6 +24,8 @@ class FakeContainerRuntime implements RuntimeCommands {
     volatile String reportedArchitecture;
     /** When set, a {@code kill} command waits for it, so a test can hold a cleanup half done. */
     volatile java.util.concurrent.CountDownLatch holdKill;
+    /** The runtime was still creating the container: the first {@code rm} finds none, and it then holds the volume until it is removed. */
+    volatile boolean containerAppearsLate;
     /** Answers {@code exec} with the command's stdin. Default: the container runtime knows no such command. */
     volatile Exec onExec = (args, stdin) -> new Result(126, "");
     private final String configuredImage;
@@ -66,7 +68,16 @@ class FakeContainerRuntime implements RuntimeCommands {
                 if (verb.equals("kill") && holdKill != null) {
                     holdKill.await();
                 }
+                if (verb.equals("rm") && containerAppearsLate) {
+                    containerAppearsLate = false;
+                    containers.add(args.getLast());
+                    scratch.volumeInUse = Integer.MAX_VALUE;
+                    return new Result(0, "");
+                }
                 containers.remove(args.getLast());
+                if (verb.equals("rm")) {
+                    scratch.volumeInUse = 0;
+                }
                 return new Result(0, "");
             }
             case "inspect" -> {

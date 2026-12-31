@@ -14,7 +14,7 @@ root="$(cd "$module/../.." && pwd)"
 out="$module/target/sbx-checks"
 reports="$module/target/surefire-reports"
 probe="edu.harvard.hms.dbmi.avillach.ai.workbench.BridgeProtocolTest"
-# The checks need only these: the runner uses Jackson and SLF4J, and ScratchStorage and the gate use nothing else.
+# The checks need only these, plus the logging client below: the runner uses Jackson and SLF4J, and ScratchStorage and the gate use nothing else.
 needed='/(jackson-(core|databind|annotations)|slf4j-api|logback-(classic|core))-[^/]*\.jar$'
 
 on_error() { echo "package-checks.sh failed on line $1" >&2; }
@@ -33,6 +33,8 @@ classpath="$(sed -n 's/.*name="surefire.test.class.path" value="\([^"]*\)".*/\1/
 rm -rf "$out"
 mkdir -p "$out/lib"
 cp -R "$module/target/classes" "$out/classes"
+# The runner's audit events use the logging client. A reactor build puts that module's classes on the classpath, not a jar.
+cp -R "$root/libs/pic-sure-logging-client/target/classes/." "$out/classes/"
 cp -R "$module/target/test-classes" "$out/test-classes"
 copied=0
 while IFS= read -r entry; do
