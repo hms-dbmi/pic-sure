@@ -14,6 +14,8 @@ import org.springframework.http.ResponseEntity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolResult;
@@ -43,7 +45,8 @@ class NotebookDownloadFlowTest {
     private final FakeCellWorkbench workbench = new FakeCellWorkbench();
     private final CellLogStore logs = new CellLogStore(Duration.ofHours(1), 100);
     private final ConversationStore store = ToolUseLoopService.newConversationStore();
-    private final WorkbenchDownloadController download = new WorkbenchDownloadController(logs, store);
+    private final WorkbenchDownloadController download =
+        new WorkbenchDownloadController(logs, store, org.mockito.Mockito.mock(AnalysisWorkbench.class), WorkbenchAudit.none());
 
     private static ModelTurnResult toolCall(String tool, String arguments) {
         return new ModelTurnResult(false, null, List.of(new RequestedToolCall("call-" + tool, tool, arguments)), 10, 5);

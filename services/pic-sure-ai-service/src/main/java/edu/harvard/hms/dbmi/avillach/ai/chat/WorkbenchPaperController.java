@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 import edu.harvard.hms.dbmi.avillach.ai.error.ErrorSummary;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperException;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperLimits;
@@ -47,8 +48,12 @@ public class WorkbenchPaperController {
     private final ConversationStore conversations;
     private final PaperStore papers;
     private final PaperLimits limits;
+    private final WorkbenchAudit audit;
 
-    WorkbenchPaperController(WorkbenchTools workbench, ConversationStore conversations, PaperStore papers, PaperLimits limits) {
+    WorkbenchPaperController(
+        WorkbenchTools workbench, ConversationStore conversations, PaperStore papers, PaperLimits limits, WorkbenchAudit audit
+    ) {
+        this.audit = audit;
         this.workbench = workbench;
         this.conversations = conversations;
         this.papers = papers;
@@ -93,6 +98,7 @@ public class WorkbenchPaperController {
             throw e;
         } finally {
             log.info("Paper upload: {}, {} pages, {} bytes", outcome, pages, pdf.length);
+            audit.paperUploaded(caller.owner(), pages, pdf.length, outcome);
         }
     }
 

@@ -27,6 +27,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.jayway.jsonpath.JsonPath;
 
+import edu.harvard.hms.dbmi.avillach.ai.audit.AuditCapture;
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 import edu.harvard.hms.dbmi.avillach.ai.config.WebSecurityConfig;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperException;
@@ -87,6 +89,8 @@ class WorkbenchPaperControllerTest {
         ConversationStore conversations;
         @Autowired
         PaperStore papers;
+        @Autowired
+        AuditCapture capture;
 
         private void refuses(ResultActions result, int status, String errorType, String message) throws Exception {
             result.andExpect(status().is(status)).andExpect(jsonPath("$.errorType").value(errorType))
@@ -104,6 +108,21 @@ class WorkbenchPaperControllerTest {
             assertThat(kept.text()).isEqualTo(TEXT);
             assertThat(JsonPath.<String>read(body, "$.paperId")).isEqualTo(kept.id());
             assertThat(body).doesNotContain("CANARY");
+        }
+
+        @Test
+        void anUploadGivesOneAuditEventWithTheUserPagesSizeAndOutcome() throws Exception {
+            when(workbench.readPaper("user:user-a", PDF, LIMITS)).thenReturn(TEXT)
+                .thenThrow(new PaperException(PaperException.Reason.DAMAGED));
+
+            mockMvc.perform(asOwner("conv-1")).andExpect(status().isOk());
+            mockMvc.perform(asOwner("conv-2")).andExpect(status().is(422));
+
+            assertThat(capture.of("workbench.paper.upload")).extracting(event -> event.getMetadata()).containsExactly(
+                Map.of("user_id", "user-a", "page_count", 2, "byte_size", (long) PDF.length, "outcome", "attached"),
+                Map.of("user_id", "user-a", "page_count", 0, "byte_size", (long) PDF.length, "outcome", "paper_damaged")
+            );
+            assertThat(capture.json()).doesNotContain("CANARY");
         }
 
         @Test
@@ -320,6 +339,16 @@ class WorkbenchPaperControllerTest {
 
     @TestConfiguration
     static class Config {
+
+        @Bean
+        AuditCapture auditCapture() {
+            return new AuditCapture();
+        }
+
+        @Bean
+        WorkbenchAudit workbenchAudit(AuditCapture capture) {
+            return capture.audit;
+        }
 
         @Bean
         AnalysisWorkbench analysisWorkbench() {

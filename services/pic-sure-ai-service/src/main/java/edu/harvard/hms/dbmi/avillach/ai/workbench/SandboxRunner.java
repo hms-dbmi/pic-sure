@@ -14,10 +14,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -27,6 +29,8 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.TextNode;
+
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 
 /**
  * The real {@link AnalysisWorkbench}: one sandbox container per owner ({@link SandboxSession}), one Python kernel per conversation inside
@@ -76,6 +80,7 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
     private final ModelViewGate gate;
     private final ViewSink views;
     private final Clock clock;
+    private final WorkbenchAudit audit;
     private final ConcurrentMap<String, OwnerState> owners = new ConcurrentHashMap<>();
     private volatile SessionReaper reaper;
 
@@ -87,22 +92,23 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
 
     public SandboxRunner(
         ScratchStorage scratch, RuntimeCommands runtime, RuntimeCommands paperRuntime, SandboxLauncher launcher, RunnerConfig config,
-        ModelViewGate gate, ViewSink views
+        ModelViewGate gate, ViewSink views, WorkbenchAudit audit
     ) {
-        this(scratch, runtime, paperRuntime, launcher, config, gate, views, Clock.systemUTC());
+        this(scratch, runtime, paperRuntime, launcher, config, gate, views, Clock.systemUTC(), audit);
     }
 
     SandboxRunner(
         ScratchStorage scratch, RuntimeCommands runtime, SandboxLauncher launcher, RunnerConfig config, ModelViewGate gate, ViewSink views,
         Clock clock
     ) {
-        this(scratch, runtime, runtime, launcher, config, gate, views, clock);
+        this(scratch, runtime, runtime, launcher, config, gate, views, clock, WorkbenchAudit.none());
     }
 
-    private SandboxRunner(
+    SandboxRunner(
         ScratchStorage scratch, RuntimeCommands runtime, RuntimeCommands paperRuntime, SandboxLauncher launcher, RunnerConfig config,
-        ModelViewGate gate, ViewSink views, Clock clock
+        ModelViewGate gate, ViewSink views, Clock clock, WorkbenchAudit audit
     ) {
+        this.audit = audit;
         this.scratch = scratch;
         this.runtime = runtime;
         this.paperRuntime = paperRuntime;
@@ -119,6 +125,10 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
         final ReentrantLock lock = new ReentrantLock();
         volatile SandboxSession session;
         volatile boolean closed;
+        /** Set with its audit event once there is a session, so only a session that was opened is recorded as closed. */
+        volatile boolean opened;
+        volatile CloseReason closeReason = CloseReason.FAILED;
+        final AtomicBoolean closeRecorded = new AtomicBoolean();
         volatile Instant lastUsed;
         /** The file run_code and describe_data use: the one loaded or chosen last. */
         String dataFile;
@@ -232,8 +242,11 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             throw e;
         }
         state.session = session;
+        audit.sessionOpened(owner, state.sessionId);
+        state.opened = true;
         if (state.closed) { // closed while the volume was being made
             session.kill("closed");
+            recordClose(owner, state, state.closeReason);
             throw new WorkbenchException("The analysis session was closed.");
         }
         return true;
@@ -296,7 +309,9 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             }
             SandboxSession session = ensureRunning(owner, state);
             String cell = state.nextCell();
-            CellRun run = guarded(owner, state, () -> session.runInKernel(conversationId, cell, code, timeout, maxKernelsPerOwner));
+            CellRun run = runAudited(
+                owner, state, cell, code, false, () -> session.runInKernel(conversationId, cell, code, timeout, maxKernelsPerOwner)
+            );
             ModelView model = gate.view(run.messages(), run.outcome(), state.patientIdColumn);
             if (state.closed) {
                 throw new WorkbenchException("The analysis session was closed.");
@@ -339,8 +354,10 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
             List<CellOutcome> outcomes = new ArrayList<>();
             for (ReplayCell cell : cells) {
                 String id = state.nextCell();
-                CellRun run =
-                    guarded(owner, state, () -> session.runInKernel(conversationId, id, cell.code(), timeout, maxKernelsPerOwner));
+                CellRun run = runAudited(
+                    owner, state, id, cell.code(), true,
+                    () -> session.runInKernel(conversationId, id, cell.code(), timeout, maxKernelsPerOwner)
+                );
                 hashes.add(OutputHashes.of(run.messages()));
                 outcomes.add(run.outcome());
                 if (run.outcome() != CellOutcome.SUCCEEDED) {
@@ -431,15 +448,28 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
 
     @Override
     public void close(String owner) {
+        close(owner, CloseReason.REQUESTED);
+    }
+
+    @Override
+    public Optional<String> sessionId(String owner) {
+        OwnerState state = owners.get(owner);
+        return state == null || !state.opened || state.closed ? Optional.empty() : Optional.of(state.sessionId);
+    }
+
+    @Override
+    public void close(String owner, CloseReason reason) {
         OwnerState state = owners.remove(owner);
         if (state != null) {
-            end(owner, state);
+            end(owner, state, reason);
         }
     }
 
     /** Ends a session already removed from the map: its sandbox, volume and views go. Never throws. */
-    private void end(String owner, OwnerState state) {
+    private void end(String owner, OwnerState state, CloseReason reason) {
+        state.closeReason = reason; // before closed: a call still opening the session reads it once it sees closed
         state.closed = true;
+        recordClose(owner, state, reason);
         try {
             SandboxSession session = state.session;
             if (session != null) {
@@ -480,7 +510,7 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
     public void closeAll() {
         for (String owner : List.copyOf(owners.keySet())) {
             try {
-                close(owner);
+                close(owner, CloseReason.SHUTDOWN);
             } catch (RuntimeException e) {
                 LOG.warn("Closing an analysis session failed");
             }
@@ -530,7 +560,7 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
                     }
                     if (state.lastUsed.isBefore(cutoff)) {
                         if (owners.remove(owner, state)) {
-                            end(owner, state);
+                            end(owner, state, CloseReason.IDLE);
                         }
                         continue;
                     }
@@ -645,8 +675,55 @@ public final class SandboxRunner implements AnalysisWorkbench, AutoCloseable {
         }
     }
 
+    /** Records the end of a session that was opened, once: a close can race the failure it causes in a running cell. */
+    private void recordClose(String owner, OwnerState state, CloseReason reason) {
+        if (state.opened && state.closeRecorded.compareAndSet(false, true)) {
+            audit.sessionClosed(owner, state.sessionId, reason.name().toLowerCase(Locale.ROOT));
+        }
+    }
+
+    /** Runs a researcher's cell as {@link #guarded} does, and records it however it ends. */
+    private CellRun runAudited(String owner, OwnerState state, String cell, String code, boolean replay, Supplier<CellRun> operation) {
+        long started = System.nanoTime();
+        CellRun run = null;
+        try {
+            run = guarded(owner, state, operation);
+            return run;
+        } finally {
+            audit.cellRan(
+                owner, state.sessionId, cell, run == null ? "failed" : run.outcome().name().toLowerCase(Locale.ROOT),
+                run == null ? null : exceptionType(run), code, Duration.ofNanos(System.nanoTime() - started),
+                run == null ? 0 : outputBytes(run), replay
+            );
+        }
+    }
+
+    private static String exceptionType(CellRun run) {
+        return run.messages().stream().filter(SandboxMessage.Error.class::isInstance).map(SandboxMessage.Error.class::cast)
+            .map(SandboxMessage.Error::ename).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /** The size of what the cell printed, showed and raised. */
+    private static long outputBytes(CellRun run) {
+        long bytes = 0;
+        for (SandboxMessage message : run.messages()) {
+            bytes += switch (message) {
+                case SandboxMessage.Stream stream -> utf8Length(stream.text());
+                case SandboxMessage.Result result -> result.body() == null ? 0 : utf8Length(result.body().toString());
+                case SandboxMessage.Error error -> error.traceback().stream().mapToLong(SandboxRunner::utf8Length).sum();
+                case SandboxMessage.Unknown unknown -> 0;
+            };
+        }
+        return bytes;
+    }
+
+    private static long utf8Length(String text) {
+        return text == null ? 0 : text.getBytes(StandardCharsets.UTF_8).length;
+    }
+
     private void discard(String owner, OwnerState state) {
         state.closed = true;
+        recordClose(owner, state, CloseReason.FAILED);
         owners.remove(owner, state);
         SandboxSession session = state.session;
         if (session != null) {

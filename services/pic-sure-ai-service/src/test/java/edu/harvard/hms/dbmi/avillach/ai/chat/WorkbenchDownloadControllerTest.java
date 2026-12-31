@@ -20,7 +20,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import edu.harvard.hms.dbmi.avillach.ai.audit.AuditCapture;
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
 import edu.harvard.hms.dbmi.avillach.ai.config.WebSecurityConfig;
+import edu.harvard.hms.dbmi.avillach.ai.workbench.AnalysisWorkbench;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.CellOutcome;
 import edu.harvard.hms.dbmi.avillach.ai.workbench.OutputHashes;
 
@@ -67,6 +70,8 @@ class WorkbenchDownloadControllerTest {
         @Autowired
         CellLogStore logs;
         @Autowired
+        AuditCapture capture;
+        @Autowired
         ConversationStore conversations;
 
         private CellLog hold(String user, String conversation) {
@@ -94,6 +99,18 @@ class WorkbenchDownloadControllerTest {
             JsonNode notebook = JSON.readTree(body);
             assertThat(notebook.path("nbformat").asInt()).isEqualTo(4);
             assertThat(body).contains("x = 1").doesNotContain("CANARY");
+        }
+
+        @Test
+        void aDownloadGivesOneAuditEventWithTheUserSessionAndFormatAndARefusedOneGivesNone() throws Exception {
+            hold("user-a", "conv-1").append(cell("c1", "CANARY = 1", CellOutcome.SUCCEEDED));
+
+            mockMvc.perform(asOwner("conv-1", "py")).andExpect(status().isOk());
+            mockMvc.perform(asOwner("conv-none", "py")).andExpect(status().isNotFound());
+
+            assertThat(capture.actions()).containsExactly("workbench.code.download");
+            assertThat(capture.events.getFirst().getMetadata())
+                .isEqualTo(java.util.Map.of("user_id", "user-a", "workbench_session", "session-1", "format", "py"));
         }
 
         @Test
@@ -244,6 +261,23 @@ class WorkbenchDownloadControllerTest {
 
     @TestConfiguration
     static class Config {
+
+        @Bean
+        AuditCapture auditCapture() {
+            return new AuditCapture();
+        }
+
+        @Bean
+        WorkbenchAudit workbenchAudit(AuditCapture capture) {
+            return capture.audit;
+        }
+
+        @Bean
+        AnalysisWorkbench analysisWorkbench() {
+            AnalysisWorkbench workbench = org.mockito.Mockito.mock(AnalysisWorkbench.class);
+            org.mockito.Mockito.when(workbench.sessionId("user:user-a")).thenReturn(java.util.Optional.of("session-1"));
+            return workbench;
+        }
 
         @Bean
         ConversationStore conversations() {

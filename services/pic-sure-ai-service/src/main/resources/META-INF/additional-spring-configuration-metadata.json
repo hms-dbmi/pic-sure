@@ -191,6 +191,12 @@
       "type": "java.time.Duration",
       "description": "Longest the result call may wait without receiving data. Maps from AI_WORKBENCH_LOAD_FETCH_TIMEOUT.",
       "defaultValue": "60s"
+    },
+    {
+      "name": "picsure.ai.workbench.paper.max-tool-iterations",
+      "type": "java.lang.Integer",
+      "description": "Hard cap on tool-call round-trips for a message sent with a paper; never less than picsure.ai.max-tool-iterations. Maps from the AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS environment variable.",
+      "defaultValue": 20
     }
   ]
 }

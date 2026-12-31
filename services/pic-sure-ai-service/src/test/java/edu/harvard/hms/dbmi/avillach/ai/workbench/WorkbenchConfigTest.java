@@ -9,6 +9,8 @@ import org.mockito.Mockito;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -22,6 +24,7 @@ class WorkbenchConfigTest {
     private static final String IMAGE = "sha256:" + "a".repeat(64);
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner().withUserConfiguration(WorkbenchConfig.class)
+        .withBean(WorkbenchAudit.class, WorkbenchAudit::none)
         // The application's conversions (SpringApplication sets them; the test runner does not): "60m" to a Duration.
         .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
         .withPropertyValues("picsure.ai.enabled=true", "picsure.ai.workbench.enabled=true", "picsure.ai.workbench.sweep-on-start=false");
@@ -62,7 +65,7 @@ class WorkbenchConfigTest {
 
     @Test
     void withTheFlagOffThereIsNoWorkbench() {
-        new ApplicationContextRunner().withUserConfiguration(WorkbenchConfig.class)
+        new ApplicationContextRunner().withUserConfiguration(WorkbenchConfig.class).withBean(WorkbenchAudit.class, WorkbenchAudit::none)
             .withPropertyValues(
                 "picsure.ai.enabled=true", "picsure.ai.workbench.enabled=false", "picsure.ai.workbench.sandbox-image=" + IMAGE
             ).run(context -> assertTrue(context.getBeansOfType(AnalysisWorkbench.class).isEmpty()));

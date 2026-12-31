@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
+import edu.harvard.hms.dbmi.avillach.ai.workbench.WorkbenchException;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,5 +34,13 @@ class ErrorSummaryTest {
 
         assertFalse(summary.contains(CANARY), summary);
         assertTrue(summary.startsWith("BadRequest @ "), summary);
+    }
+
+    @Test
+    void thisServicesOwnMessageIsKept() {
+        String summary = ErrorSummary.of(new WorkbenchException("The sandbox did not start in time.", new IllegalStateException(CANARY)));
+
+        assertTrue(summary.startsWith("WorkbenchException: The sandbox did not start in time. <- IllegalStateException"), summary);
+        assertFalse(summary.contains(CANARY), summary);
     }
 }

@@ -10,6 +10,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import edu.harvard.hms.dbmi.avillach.ai.audit.WorkbenchAudit;
+
 /**
  * With the workbench switched on, the real {@link SandboxRunner} is the {@link AnalysisWorkbench} unless the application supplies its own.
  * It starts only with a sandbox image configured: a switched-on workbench with no image is a deployment mistake, so startup fails and says
@@ -46,7 +48,8 @@ class WorkbenchConfig {
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(AnalysisWorkbench.class)
     SandboxRunner sandboxRunner(
-        WorkbenchProperties properties, ViewSink views, @Value("${picsure.ai.conversation.idle-timeout:60m}") Duration conversationIdle
+        WorkbenchProperties properties, ViewSink views, @Value("${picsure.ai.conversation.idle-timeout:60m}") Duration conversationIdle,
+        WorkbenchAudit audit
     ) {
         if (!RUNTIMES.contains(properties.runtime())) {
             throw new IllegalStateException("picsure.ai.workbench.runtime (AI_WORKBENCH_RUNTIME) must be docker or podman.");
@@ -57,7 +60,7 @@ class WorkbenchConfig {
         ModelViewGate gate = new ModelViewGate(limits(properties.gate()));
         SandboxRunner runner = new SandboxRunner(
             scratch, runtime, paperRuntime(properties.runtime(), properties.paper().limits()), SandboxLauncher.cli(properties.runtime()),
-            config, gate, views
+            config, gate, views, audit
         );
         runner.startBackground(properties.reapInterval(), properties.sweepOnStart());
         return runner;

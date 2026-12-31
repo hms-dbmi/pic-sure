@@ -85,6 +85,20 @@ public interface AnalysisWorkbench {
     void close(String owner);
 
     /**
+     * As {@link #close(String)}, which is for a close the researcher asked for, with the reason the audit log records.
+     */
+    default void close(String owner, CloseReason reason) {
+        close(owner);
+    }
+
+    /**
+     * @return the id the audit log knows the owner's session by, or empty when there is none
+     */
+    default Optional<String> sessionId(String owner) {
+        return Optional.empty();
+    }
+
+    /**
      * Restarts the conversation's Python kernel, dropping every variable and change the earlier cells made, and keeps everything else: the
      * session, the loaded data, the files, and the owner's other conversations' kernels. Quick by design, so the chat can call it after a
      * failed turn without paying to set the session up again. A no-op when there is no such kernel.
