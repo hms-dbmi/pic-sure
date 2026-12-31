@@ -18,6 +18,7 @@ import edu.harvard.hms.dbmi.avillach.mcp.codegen.BashGenerator;
 import edu.harvard.hms.dbmi.avillach.mcp.config.GatewayClientConfig;
 import edu.harvard.hms.dbmi.avillach.mcp.config.GatewayRequestInterceptor;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.GeneClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.AuthorizedQueryClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.OpenQueryClient;
 import edu.harvard.hms.dbmi.avillach.mcp.tool.AuthorizedChannelTool;
@@ -77,6 +78,8 @@ class ArchitectureTest {
     private static final String OPEN_QUERY_SYNC_PATH = "/hpds/open/query/sync";
     /** The one authorized path, allowed only as a constant of {@link AuthorizedQueryClient}, which sends counts as the caller. */
     private static final String AUTHORIZED_QUERY_SYNC_PATH = "/hpds/auth/query/sync";
+    /** The other authorized path, allowed only as a constant of {@link GeneClient}, which reads gene names and never participant data. */
+    private static final String GENE_SEARCH_PATH = "/hpds/auth/search/values";
     /** The package-private helper every authorized tool sends through. */
     private static final String AUTHORIZED_QUERY_CALLS = ROOT + ".tool.AuthorizedQueryCalls";
     private static final List<String> TRAVERSAL_MARKERS = List.of("/..", "../", "%2e");
@@ -122,9 +125,9 @@ class ArchitectureTest {
      * <p>One class file is exempt: {@link BashGenerator}'s own, {@link #TEXT_ONLY_CLASS_FILE}. That class writes a bash script for the user
      * to run, and the script has to name the authorized channel ({@code /picsure/hpds/auth/query}) as text. It is exempt by class, not by
      * package, and its nested classes are still scanned. What keeps it from making a request is {@link #codegenMakesNoRequest} (nothing in
-     * {@code codegen} depends on the gateway clients or configuration) and {@link #onlyTheThreeGatewayClientsStartRequests} (only the open
-     * query, authorized query, and dictionary clients start a request). The exempt file must exist, so the exemption cannot outlive the
-     * class it names.
+     * {@code codegen} depends on the gateway clients or configuration) and {@link #onlyTheFourGatewayClientsStartRequests} (only the open
+     * query, authorized query, gene, and dictionary clients start a request). The exempt file must exist, so the exemption cannot outlive
+     * the class it names.
      */
     @Test
     void noClassNamesTheAuthorizedChannel() throws IOException {
@@ -132,9 +135,11 @@ class ArchitectureTest {
         List<String> violations = new ArrayList<>();
         boolean sawOpenQueryPath = false;
         boolean sawAuthorizedQueryPath = false;
+        boolean sawGeneSearchPath = false;
         boolean sawTextOnlyClass = false;
         String openQueryClientFile = OpenQueryClient.class.getName().replace('.', '/') + ".class";
         String authorizedQueryClientFile = AuthorizedQueryClient.class.getName().replace('.', '/') + ".class";
+        String geneClientFile = GeneClient.class.getName().replace('.', '/') + ".class";
         String gatewayDirectory = ROOT.replace('.', '/') + "/gateway/";
         try (Stream<Path> files = Files.walk(classes)) {
             for (Path file : files.filter(f -> f.toString().endsWith(".class")).toList()) {
@@ -145,9 +150,10 @@ class ArchitectureTest {
                 }
                 boolean inGateway = relative.startsWith(gatewayDirectory);
                 for (String constant : utf8Constants(Files.readAllBytes(file))) {
-                    boolean permitted = relative.equals(authorizedQueryClientFile) && constant.equals(AUTHORIZED_QUERY_SYNC_PATH);
-                    if (permitted) {
+                    if (relative.equals(authorizedQueryClientFile) && constant.equals(AUTHORIZED_QUERY_SYNC_PATH)) {
                         sawAuthorizedQueryPath = true;
+                    } else if (relative.equals(geneClientFile) && constant.equals(GENE_SEARCH_PATH)) {
+                        sawGeneSearchPath = true;
                     } else if (
                         namesAuthorizedChannel(constant) || isQueryPathOtherThanSync(constant) || containsTraversal(constant)
                             || (inGateway && isChannelSegment(constant))
@@ -163,8 +169,8 @@ class ArchitectureTest {
         assertTrue(
             violations.isEmpty(),
             "The service may call only " + OPEN_QUERY_SYNC_PATH + " and, from AuthorizedQueryClient, " + AUTHORIZED_QUERY_SYNC_PATH
-                + ". These class constants name " + AUTHORIZED_PATH + ", a " + BACKEND_TEMPLATE
-                + " template, an HPDS or query path other than " + OPEN_QUERY_SYNC_PATH
+                + " and, from GeneClient, " + GENE_SEARCH_PATH + ". These class constants name " + AUTHORIZED_PATH + ", a "
+                + BACKEND_TEMPLATE + " template, an HPDS or query path other than " + OPEN_QUERY_SYNC_PATH
                 + ", a dot segment (/.., ../, %2e), or, in the gateway package, a bare " + CHANNEL_SEGMENTS + " segment: " + violations
         );
         assertTrue(
@@ -175,6 +181,7 @@ class ArchitectureTest {
             sawAuthorizedQueryPath,
             "The class scan did not find " + AUTHORIZED_QUERY_SYNC_PATH + " in " + authorizedQueryClientFile + " under " + classes
         );
+        assertTrue(sawGeneSearchPath, "The class scan did not find " + GENE_SEARCH_PATH + " in " + geneClientFile + " under " + classes);
         assertTrue(
             sawOpenQueryPath,
             "The class scan did not find " + OPEN_QUERY_SYNC_PATH + " in " + openQueryClientFile + " under " + classes
@@ -251,15 +258,13 @@ class ArchitectureTest {
      */
     @Test
     void onlyGatewayClientsUseTheRestClient() {
-        noClasses().that().resideOutsideOfPackages(GATEWAY, CONFIG).should()
-            .dependOnClassesThat(
-                DescribedPredicate.describe(
-                    "are RestClient or its nested types", c -> c.getName().equals(REST_CLIENT) || c.getName().startsWith(REST_CLIENT + "$")
-                )
+        noClasses().that().resideOutsideOfPackages(GATEWAY, CONFIG).should().dependOnClassesThat(
+            DescribedPredicate.describe(
+                "are RestClient or its nested types", c -> c.getName().equals(REST_CLIENT) || c.getName().startsWith(REST_CLIENT + "$")
             )
-            .because(
-                "tools must call the gateway through DictionaryClient, OpenQueryClient, or AuthorizedQueryClient, whose paths are fixed"
-            ).check(mainClasses);
+        ).because(
+            "tools must call the gateway through DictionaryClient, OpenQueryClient, AuthorizedQueryClient, or GeneClient, whose paths are fixed"
+        ).check(mainClasses);
     }
 
     /**
@@ -272,28 +277,32 @@ class ArchitectureTest {
         classes().that().resideOutsideOfPackage(GATEWAY).and().doNotHaveFullyQualifiedName(AUTHORIZED_QUERY_CALLS)
             .and(
                 DescribedPredicate.describe(
-                    "use AuthorizedQueryClient or AuthorizedQueryCalls",
-                    c -> c.getDirectDependenciesFromSelf().stream().map(d -> d.getTargetClass().getName())
-                        .anyMatch(name -> name.equals(AuthorizedQueryClient.class.getName()) || name.equals(AUTHORIZED_QUERY_CALLS))
+                    "use AuthorizedQueryClient, AuthorizedQueryCalls or GeneClient",
+                    c -> c.getDirectDependenciesFromSelf().stream().map(d -> d.getTargetClass().getName()).anyMatch(
+                        name -> name.equals(AuthorizedQueryClient.class.getName()) || name.equals(AUTHORIZED_QUERY_CALLS)
+                            || name.equals(GeneClient.class.getName())
+                    )
                 )
             ).should().implement(AuthorizedChannelTool.class)
             .because("the audit aspect records channel=authorized only for AuthorizedChannelTool beans").check(mainClasses);
     }
 
     /**
-     * Only {@link OpenQueryClient}, {@link AuthorizedQueryClient}, and {@link DictionaryClient} start a {@code RestClient} request, so no
-     * other class, in {@code gateway} or {@code config}, can assemble a gateway URL. Those three clients hold every path the service calls
-     * as a fixed constant. A method reference such as {@code restClient::post} counts as starting a request.
+     * Only {@link OpenQueryClient}, {@link AuthorizedQueryClient}, {@link GeneClient}, and {@link DictionaryClient} start a
+     * {@code RestClient} request, so no other class, in {@code gateway} or {@code config}, can assemble a gateway URL. Those four clients
+     * hold every path the service calls as a fixed constant. A method reference such as {@code restClient::post} counts as starting a
+     * request.
      */
     @Test
-    void onlyTheThreeGatewayClientsStartRequests() {
-        noClasses().that().doNotBelongToAnyOf(OpenQueryClient.class, AuthorizedQueryClient.class, DictionaryClient.class).should()
+    void onlyTheFourGatewayClientsStartRequests() {
+        noClasses().that().doNotBelongToAnyOf(OpenQueryClient.class, AuthorizedQueryClient.class, GeneClient.class, DictionaryClient.class)
+            .should()
             .accessTargetWhere(
                 methodAccess(
                     "starts a RestClient request",
                     access -> access.getTargetOwner().getName().equals(REST_CLIENT) && REQUEST_METHODS.contains(access.getName())
                 )
-            ).because("the open query, authorized query, and dictionary clients are the only classes that choose a gateway path")
+            ).because("the open query, authorized query, gene, and dictionary clients are the only classes that choose a gateway path")
             .check(mainClasses);
     }
 

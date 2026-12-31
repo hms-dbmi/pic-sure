@@ -4,6 +4,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -63,7 +64,7 @@ class McpProtocolIT {
     private static final String QUERY_SYNC = "/hpds/open/query/sync";
     private static final Set<String> TOOL_NAMES = Set.of(
         "search_concepts", "list_facets", "get_concept", "count_participants", "cross_count", "get_adapter_code", "get_concepts",
-        "authorized_count_participants", "authorized_cross_count", "authorized_study_counts"
+        "authorized_count_participants", "authorized_cross_count", "authorized_study_counts", "search_genes"
     );
     private static final Set<String> QUERY_TOOLS = Set.of("count_participants", "cross_count", "get_adapter_code");
 
@@ -230,6 +231,32 @@ class McpProtocolIT {
         assertThat(category.path("facets").path(0).path("name").asText()).isEqualTo("phs999999");
         assertThat(category.path("facets").path(0).path("count").asInt()).isEqualTo(12);
         assertLoopBackCarriesCallerHeaders();
+    }
+
+    @Test
+    @Order(5)
+    void searchGenesAnswersForNamesTheDataDoesNotHold() throws Exception {
+        GATEWAY.stubFor(
+            get(urlPathEqualTo("/hpds/auth/search/values")).withQueryParam("query", equalTo("FTO"))
+                .willReturn(okJson("{\"results\":[\"FTO\"],\"page\":1,\"total\":1}"))
+        );
+        GATEWAY.stubFor(
+            get(urlPathEqualTo("/hpds/auth/search/values")).withQueryParam("query", equalTo("ORMDL"))
+                .willReturn(okJson("{\"results\":[\"ORMDL2\",\"ORMDL3\"],\"page\":1,\"total\":2}"))
+        );
+        GATEWAY.stubFor(
+            get(urlPathEqualTo("/hpds/auth/search/values")).withQueryParam("query", equalTo("MADEUP1"))
+                .willReturn(okJson("{\"results\":[],\"page\":1,\"total\":0}"))
+        );
+
+        JsonNode genes = successfulCall("search_genes", """
+            {"names":["FTO","ORMDL","MADEUP1"]}""").path("genes");
+
+        assertThat(genes.path(0).path("gene").asText()).isEqualTo("FTO");
+        assertThat(genes.path(1).has("gene")).isFalse();
+        assertThat(genes.path(1).path("similar")).extracting(JsonNode::asText).containsExactly("ORMDL2", "ORMDL3");
+        assertThat(genes.path(2).has("gene")).isFalse();
+        assertThat(genes.path(2).path("similar")).isEmpty();
     }
 
     @Test
