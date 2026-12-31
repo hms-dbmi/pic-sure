@@ -764,8 +764,7 @@ class WorkbenchTools {
             }
         }
         if (state.codeRuns >= maxRunsPerTurn) {
-            state.toolsStopped = true;
-            return ToolResult.failure(LIMIT_REACHED_RESULT);
+            return refuseOverRunLimit(state);
         }
         state.codeRuns++;
         lastUse.put(owner, sequence.incrementAndGet());
@@ -834,8 +833,7 @@ class WorkbenchTools {
             return tooMany;
         }
         if (state.codeRuns >= maxRunsPerTurn) {
-            state.toolsStopped = true;
-            return ToolResult.failure(LIMIT_REACHED_RESULT);
+            return refuseOverRunLimit(state);
         }
         if (layout == null) {
             cellLog.clearLayout();
@@ -857,10 +855,16 @@ class WorkbenchTools {
             return tooMany;
         }
         if (state.codeRuns >= maxRunsPerTurn) {
-            state.toolsStopped = true;
-            return ToolResult.failure(LIMIT_REACHED_RESULT);
+            return refuseOverRunLimit(state);
         }
         return replayAndReport(owner, state, cellLog, kept);
+    }
+
+    /** The model still wanted to run code, so the reply it now writes covers only part of the work. */
+    private static ToolResult refuseOverRunLimit(TurnState state) {
+        state.toolsStopped = true;
+        state.runRefusedAtLimit = true;
+        return ToolResult.failure(LIMIT_REACHED_RESULT);
     }
 
     private ToolResult refuseTooManyToReplay(int cells) {

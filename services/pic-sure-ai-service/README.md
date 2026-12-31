@@ -116,6 +116,9 @@ characters. The finished reply repeats them as `updates`. Each of the first two 
 workbench turn makes at most three times that many model calls, plus one. A message sent with a paper starts with
 `AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS` rounds instead, and an update never leaves it fewer than it had. The limits on code runs and loads never start again.
 
+A reply that ran out of steps, or was refused a run at `AI_WORKBENCH_MAX_RUNS_PER_TURN`, and kept what it had carries `unfinished: true`, on
+either chat endpoint, and sending "continue" carries on from it. It is absent from every other reply, including the "please try rephrasing" one, which keeps nothing.
+
 `POST /ai/workbench/paper?conversationId=...` attaches a research paper to a conversation. The body is the PDF itself
 (`Content-Type: application/pdf`), and the answer is `{"paperId", "pages", "figuresReadable"}`. The PDF is read in the caller's sandbox, never in this service.
 A refusal carries a message for the researcher and one of these `errorType`s: `paper_too_large` (413), `paper_not_pdf` (415, or 422 when the

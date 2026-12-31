@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param search the updated dictionary search text, or null if this turn didn't change it
  * @param notice something about the service the researcher should be told, such as that their earlier conversation was closed for room; or
  *        null
+ * @param unfinished true when the turn stopped early and "continue" carries on from it, or null
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "The model's reply to a chat turn, plus any query, facet or search state the turn changed.")
@@ -58,14 +59,19 @@ public record ChatResponse(
     @Schema(
         description = "Workbench turns only: the messages the assistant sent while it was still working, in the order sent. They come before "
             + "the reply. Absent outside the workbench or when it sent none."
-    ) List<TurnUpdate> updates
+    ) List<TurnUpdate> updates,
+    @Schema(
+        description = "True when the turn ran out of steps before it was finished and kept what it had, so sending \"continue\" carries on "
+            + "from there. Absent otherwise.",
+        example = "true"
+    ) Boolean unfinished
 ) implements TurnAnswer {
 
     public ChatResponse(
         String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views,
         List<CohortLoad> cohortLoads
     ) {
-        this(response, query, facets, search, notice, views, cohortLoads, null, null);
+        this(response, query, facets, search, notice, views, cohortLoads, null, null, null);
     }
 
     public ChatResponse(String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views) {
@@ -82,14 +88,14 @@ public record ChatResponse(
 
     /** @return this response carrying the notice */
     public ChatResponse withNotice(String notice) {
-        return new ChatResponse(response, query, facets, search, notice, views, cohortLoads, cells, updates);
+        return new ChatResponse(response, query, facets, search, notice, views, cohortLoads, cells, updates, unfinished);
     }
 
     /** @return this response carrying the view references; an empty list is left out */
     public ChatResponse withViews(List<String> views) {
         return new ChatResponse(
             response, query, facets, search, notice, views == null || views.isEmpty() ? null : List.copyOf(views), cohortLoads, cells,
-            updates
+            updates, unfinished
         );
     }
 
@@ -97,7 +103,7 @@ public record ChatResponse(
     public ChatResponse withCohortLoads(List<CohortLoad> cohortLoads) {
         return new ChatResponse(
             response, query, facets, search, notice, views, cohortLoads == null || cohortLoads.isEmpty() ? null : List.copyOf(cohortLoads),
-            cells, updates
+            cells, updates, unfinished
         );
     }
 
@@ -105,7 +111,7 @@ public record ChatResponse(
     public ChatResponse withCells(List<CellEntry> cells) {
         return new ChatResponse(
             response, query, facets, search, notice, views, cohortLoads, cells == null || cells.isEmpty() ? null : List.copyOf(cells),
-            updates
+            updates, unfinished
         );
     }
 
@@ -113,8 +119,13 @@ public record ChatResponse(
     public ChatResponse withUpdates(List<TurnUpdate> updates) {
         return new ChatResponse(
             response, query, facets, search, notice, views, cohortLoads, cells,
-            updates == null || updates.isEmpty() ? null : List.copyOf(updates)
+            updates == null || updates.isEmpty() ? null : List.copyOf(updates), unfinished
         );
+    }
+
+    /** @return this response marked as one "continue" carries on from; false is left out */
+    public ChatResponse withUnfinished(boolean unfinished) {
+        return new ChatResponse(response, query, facets, search, notice, views, cohortLoads, cells, updates, unfinished ? true : null);
     }
 
     /**

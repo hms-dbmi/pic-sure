@@ -103,6 +103,8 @@ final class TurnState {
     boolean workbenchOffered;
     /** run_code calls made this turn, counted against the per-turn cap. */
     int codeRuns;
+    /** Whether a run was refused because {@link #codeRuns} had reached the cap, so the researcher is offered to continue. */
+    boolean runRefusedAtLimit;
     /** Pictures asked about this turn, charts and paper pages together, counted against the per-turn cap. */
     int imageRequests;
     /** How the latest run_code cell ended, set by the workbench tools; null if it did not reach the workbench or the workbench failed. */

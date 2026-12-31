@@ -1023,6 +1023,7 @@ class ToolUseLoopServiceTest {
         assertEquals(4, model.callCount, "the cap bounds model calls, not just tool calls: the cap plus one last call to answer");
         assertEquals(2, tools.calls.size(), "only two rounds are dispatched before the third call hits the cap");
         assertEquals(ToolUseLoopService.CONTINUE_TEXT, response.response());
+        assertEquals(Boolean.TRUE, response.unfinished());
     }
 
     @Test
