@@ -85,7 +85,7 @@ class ToolUseLoopService implements ChatOrchestrator {
      */
     static final String AUTHORIZED_PROMPT = PROMPT_TEMPLATE.replace(
         "{{capabilities}}",
-        "You can search the data dictionary, list facets, and run exact counts filtered by the researcher's own consents,"
+        "You can search the data dictionary and list facets, both limited to the studies the researcher can access, and run exact counts filtered by the researcher's own consents,"
     ).replace(
         "{{counts}}",
         "The authorized count tools give exact counts, limited to the studies and consents the researcher can access. A count of zero is a real result: report it as zero and do not guess why. If a count is refused for lack of access, say so and that they may need to request access to that data. You have no open-access counts here; if they ask for an open-access number or a feasibility check beyond their access, say the Discover page gives those."

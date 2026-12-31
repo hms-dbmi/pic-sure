@@ -14,6 +14,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import edu.harvard.hms.dbmi.avillach.mcp.caller.CallerHeaders;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClients;
+import edu.harvard.hms.dbmi.avillach.mcp.gateway.ConsentClient;
 import edu.harvard.hms.dbmi.avillach.mcp.gateway.DictionaryClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -52,7 +54,7 @@ class GatewayClientConfigTest {
         .withConfiguration(AutoConfigurations.of(HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
         .withUserConfiguration(GatewayClientConfig.class).withPropertyValues(
             "picsure.mcp.enabled=true", "picsure.mcp.gateway-url=http://gateway.test:8080", "picsure.mcp.service-token=" + MCP_TOKEN,
-            "picsure.mcp.adapter.base-url=https://picsure.test"
+            "picsure.mcp.adapter.base-url=https://picsure.test", "picsure.mcp.psama-url=http://psama.test:8090"
         );
 
     @Test
@@ -70,6 +72,29 @@ class GatewayClientConfigTest {
             builder.build().post().uri("/dictionary/concepts").headers(h -> caller.applyTo(h)).body("{}").retrieve().toBodilessEntity();
 
             server.verify();
+        });
+    }
+
+    @Test
+    void thePsamaClientTargetsPsamaAndNeverCarriesTheMcpToken() {
+        runner.run(context -> {
+            RestClient.Builder builder = context.getBean(GatewayClientConfig.PSAMA_REST_CLIENT, RestClient.class).mutate();
+            MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+            server.expect(requestTo("http://psama.test:8090/auth/user/me/consents")).andExpect(headerDoesNotExist("X-PIC-SURE-MCP-TOKEN"))
+                .andRespond(withSuccess("{\"consents\":[\"phs000007.c1\"]}", MediaType.APPLICATION_JSON));
+
+            assertThat(new ConsentClient(builder.build()).consents(new CallerHeaders(BEARER, null, null, null)))
+                .containsExactly("phs000007.c1");
+
+            server.verify();
+        });
+    }
+
+    @Test
+    void aMissingPsamaUrlFailsStartup() {
+        runner.withPropertyValues("picsure.mcp.psama-url=").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("picsure.mcp.psama-url is required");
         });
     }
 
@@ -102,7 +127,7 @@ class GatewayClientConfigTest {
                 MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
                 server.expect(method(HttpMethod.POST)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
-                new DictionaryClient(builder.build())
+                new DictionaryClient(builder.build(), ConsentClients.neverAsked())
                     .conceptDetail("nhanes\r\nERROR forged line", "\\demo\\age\\", new CallerHeaders(null, null, null, null));
 
                 server.verify();

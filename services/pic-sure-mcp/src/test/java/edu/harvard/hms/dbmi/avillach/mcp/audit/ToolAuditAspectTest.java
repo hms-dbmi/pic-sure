@@ -73,7 +73,7 @@ class ToolAuditAspectTest {
         dictionary = mock(DictionaryClient.class);
         openQuery = mock(OpenQueryClient.class);
         context = McpTransportContext
-            .create(Map.of(CallerHeaders.KEY, new CallerHeaders("Bearer " + BEARER, API_KEY, "req-42", "203.0.113.7", "user-7")));
+            .create(Map.of(CallerHeaders.KEY, new CallerHeaders("Bearer " + BEARER, API_KEY, "req-42", "203.0.113.7", "user-7", false)));
         ToolAuditAspect aspect = new ToolAuditAspect(client);
         search = proxy(new ConceptSearchTool(dictionary), aspect);
         detail = proxy(new ConceptDetailTool(dictionary), aspect);

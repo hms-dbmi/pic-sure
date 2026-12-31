@@ -24,8 +24,12 @@ import java.util.Map;
  * @param requestId the inbound {@code X-Request-Id} header, or null
  * @param forwardedFor every inbound {@code X-Forwarded-For} value joined with {@code ", "}, or null
  * @param userId the {@code X-User-Id} the gateway set after verifying the caller, or null. Read only for audit, never replayed
+ * @param consentedSearch whether the caller asked for dictionary searches limited to the studies they can access, by sending
+ *        {@value #SEARCH_SCOPE_HEADER}. It can only narrow what a search returns, so it is taken from any caller. Never replayed
  */
-public record CallerHeaders(String authorization, String apiKey, String requestId, String forwardedFor, String userId) {
+public record CallerHeaders(
+    String authorization, String apiKey, String requestId, String forwardedFor, String userId, boolean consentedSearch
+) {
 
     /**
      * Strips CR and LF from the request ID and the forwarded-for chain.
@@ -33,6 +37,7 @@ public record CallerHeaders(String authorization, String apiKey, String requestI
      * @param requestId the inbound {@code X-Request-Id} header, or null
      * @param forwardedFor the inbound {@code X-Forwarded-For} chain, or null
      * @param userId the inbound {@code X-User-Id} header, or null
+     * @param consentedSearch whether searches are limited to the caller's studies
      */
     public CallerHeaders {
         requestId = stripLineBreaks(requestId);
@@ -41,7 +46,7 @@ public record CallerHeaders(String authorization, String apiKey, String requestI
     }
 
     /**
-     * Creates headers with no user ID.
+     * Creates headers with no user ID and an open dictionary search.
      *
      * @param authorization the inbound {@code Authorization} header, or null
      * @param apiKey the inbound {@code X-PICSURE-API-Key} header, or null
@@ -49,7 +54,7 @@ public record CallerHeaders(String authorization, String apiKey, String requestI
      * @param forwardedFor the inbound {@code X-Forwarded-For} chain, or null
      */
     public CallerHeaders(String authorization, String apiKey, String requestId, String forwardedFor) {
-        this(authorization, apiKey, requestId, forwardedFor, null);
+        this(authorization, apiKey, requestId, forwardedFor, null, false);
     }
 
     /** Transport context key the extractor stores this record under. */
@@ -66,6 +71,12 @@ public record CallerHeaders(String authorization, String apiKey, String requestI
 
     /** Header carrying the verified user ID the gateway sets. */
     public static final String USER_ID_HEADER = "X-User-Id";
+
+    /** Header asking for dictionary searches limited to the studies the caller can access, with {@link #CONSENTED_SCOPE}. */
+    public static final String SEARCH_SCOPE_HEADER = "X-PIC-SURE-Search-Scope";
+
+    /** The one value of {@link #SEARCH_SCOPE_HEADER} that limits a search; without it a search is open. */
+    public static final String CONSENTED_SCOPE = "consented";
 
     /** MDC key the request ID is bound to, shared with the rest of the reactor. */
     public static final String MDC_KEY = RequestIdFilter.MDC_KEY;
@@ -84,7 +95,8 @@ public record CallerHeaders(String authorization, String apiKey, String requestI
         ServerRequest.Headers inbound = request.headers();
         CallerHeaders headers = new CallerHeaders(
             inbound.firstHeader(HttpHeaders.AUTHORIZATION), inbound.firstHeader(API_KEY_HEADER), inbound.firstHeader(REQUEST_ID_HEADER),
-            joined(inbound.header(FORWARDED_FOR_HEADER)), inbound.firstHeader(USER_ID_HEADER)
+            joined(inbound.header(FORWARDED_FOR_HEADER)), inbound.firstHeader(USER_ID_HEADER),
+            CONSENTED_SCOPE.equalsIgnoreCase(inbound.firstHeader(SEARCH_SCOPE_HEADER))
         );
         log.debug("Extracted caller headers {}", headers);
         return McpTransportContext.create(Map.of(KEY, headers));
@@ -99,6 +111,15 @@ public record CallerHeaders(String authorization, String apiKey, String requestI
     public static CallerHeaders from(McpTransportContext context) {
         Object value = context == null ? null : context.get(KEY);
         return value instanceof CallerHeaders headers ? headers : NONE;
+    }
+
+    /**
+     * The same caller with an open dictionary search, for a lookup whose answer is shared between callers.
+     *
+     * @return these headers without the limit to the caller's studies
+     */
+    public CallerHeaders withOpenSearch() {
+        return new CallerHeaders(authorization, apiKey, requestId, forwardedFor, userId, false);
     }
 
     /**
@@ -144,7 +165,7 @@ public record CallerHeaders(String authorization, String apiKey, String requestI
     @Override
     public String toString() {
         return "CallerHeaders[authorization=" + presence(authorization) + ", apiKey=" + presence(apiKey) + ", requestId=" + requestId
-            + ", forwardedFor=" + forwardedFor + ", userId=" + userId + "]";
+            + ", forwardedFor=" + forwardedFor + ", userId=" + userId + ", consentedSearch=" + consentedSearch + "]";
     }
 
     private static void setIfPresent(HttpHeaders headers, String name, String value) {

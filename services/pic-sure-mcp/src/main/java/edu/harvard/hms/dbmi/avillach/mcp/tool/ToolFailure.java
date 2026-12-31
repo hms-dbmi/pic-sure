@@ -63,6 +63,18 @@ public class ToolFailure extends RuntimeException {
     }
 
     /**
+     * The failure for a search limited to the caller's studies when those could not be looked up. The search was not sent, since without
+     * the limit it would show every study.
+     *
+     * @return a failure saying the user's study access could not be checked
+     */
+    public static ToolFailure consentsUnavailable() {
+        return new ToolFailure(
+            "Could not check which studies the user can access, so nothing was searched. Try again once; if it fails again, tell the user."
+        );
+    }
+
+    /**
      * The failure for a tool call that ended in an exception the tool did not map itself, such as a null pointer from a malformed
      * downstream response. Its message is fixed and names nothing about the exception.
      *

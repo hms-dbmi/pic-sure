@@ -38,11 +38,12 @@ import java.util.Objects;
  * <p>It leads with study consents, when the open channel will list them. The open channel's CROSS_COUNT is keyed by every concept path
  * under {@code \_studies_consents\}, so when it comes back with cells besides the root total, one exact CROSS_COUNT over those paths is the
  * answer. Many deployments return only the total (the open backend's {@code cross-count-total-only}, on by default) and others have no
- * consent concepts at all; in both the tool falls back to the dictionary, which is the route most deployments will take. The dictionary is
- * open and says nothing about who is asking, so the work that needs only it is what is cached: for each dataset, a short list of candidate
- * concepts that most participants would have, chosen by demographic terms such as sex and age. No count is cached and no count is used to
- * choose, because a count depends on the caller's consents. Each call counts the candidates as the caller and takes the largest per
- * dataset. The cache is built only when there are no study consents.
+ * consent concepts at all; in both the tool falls back to the dictionary, which is the route most deployments will take. The datasets are
+ * those the caller's dictionary search shows, so a search limited to their studies lists only those. What is cached is the same for every
+ * caller and always read from the open dictionary: for each dataset, a short list of candidate concepts that most participants would have,
+ * chosen by demographic terms such as sex and age. No count is cached and no count is used to choose, because a count depends on the
+ * caller's consents. Each call counts the candidates as the caller and takes the largest per dataset. The cache is built only when there
+ * are no study consents.
  *
  * <p>Registered as a tool specification bean by {@code QueryToolConfig}, which calls {@link #handle} through this bean so the audit aspect
  * sees every call.
@@ -211,8 +212,8 @@ public class StudyCountsTool implements AuthorizedChannelTool {
     }
 
     /**
-     * The candidate concept paths for each dataset, asking the dictionary for any dataset not remembered yet. The dictionary is open, so
-     * nothing here depends on the caller.
+     * The candidate concept paths for each dataset, asking the dictionary for any dataset not remembered yet. They are remembered for every
+     * caller, so they are always searched for in the open view and nothing remembered depends on who asked first.
      *
      * @return dataset name to candidate paths; a dataset with no concept has no entry
      */
@@ -239,19 +240,18 @@ public class StudyCountsTool implements AuthorizedChannelTool {
 
     /** The demographic-term hits first, and the dictionary's own first page for a dataset those terms find nothing in. */
     private List<String> candidatesFor(String dataset, CallerHeaders caller) {
+        CallerHeaders open = caller.withOpenSearch();
         List<FacetFilter> facet = List.of(new FacetFilter(DATASET_CATEGORY, dataset));
         List<String> found = paths(
             DictionaryCalls.run(
-                DictionaryClient.CONCEPTS_PATH,
-                () -> dictionary.searchConceptTerms(CANDIDATE_TERMS, facet, 0, CANDIDATES_PER_DATASET, caller)
+                DictionaryClient.CONCEPTS_PATH, () -> dictionary.searchConceptTerms(CANDIDATE_TERMS, facet, 0, CANDIDATES_PER_DATASET, open)
             )
         );
         if (!found.isEmpty()) {
             return found;
         }
         return paths(
-            DictionaryCalls
-                .run(DictionaryClient.CONCEPTS_PATH, () -> dictionary.searchConcepts("", facet, 0, CANDIDATES_PER_DATASET, caller))
+            DictionaryCalls.run(DictionaryClient.CONCEPTS_PATH, () -> dictionary.searchConcepts("", facet, 0, CANDIDATES_PER_DATASET, open))
         );
     }
 

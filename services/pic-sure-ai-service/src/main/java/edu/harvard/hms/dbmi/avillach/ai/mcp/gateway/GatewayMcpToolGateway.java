@@ -26,6 +26,7 @@ import edu.harvard.hms.dbmi.avillach.ai.mcp.McpToolGateway;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolDefinition;
 import edu.harvard.hms.dbmi.avillach.ai.mcp.ToolResult;
 import edu.harvard.hms.dbmi.avillach.commons.audit.VerifiedCaller;
+import edu.harvard.hms.dbmi.avillach.commons.identity.GatewayUserResolver;
 import edu.harvard.hms.dbmi.avillach.commons.request.LogSanitizer;
 import edu.harvard.hms.dbmi.avillach.commons.request.RequestIdFilter;
 
@@ -62,6 +63,14 @@ public class GatewayMcpToolGateway implements McpToolGateway {
 
     /** Header carrying the shared secret that tells the gateway a {@code /mcp} call comes from this service. */
     static final String SERVICE_TOKEN_HEADER = VerifiedCaller.AI_SERVICE_TOKEN_HEADER;
+
+    /**
+     * Header asking pic-sure-mcp to limit dictionary searches to the caller's studies, with {@link #CONSENTED_SCOPE}. The names are its.
+     */
+    static final String SEARCH_SCOPE_HEADER = "X-PIC-SURE-Search-Scope";
+
+    /** The value of {@link #SEARCH_SCOPE_HEADER} that limits the search. */
+    static final String CONSENTED_SCOPE = "consented";
 
     /**
      * The count tools, open and authorized, which can take far longer than a dictionary call, so they get the count read timeout. The names
@@ -213,6 +222,7 @@ public class GatewayMcpToolGateway implements McpToolGateway {
                     if (caller != null) {
                         caller.applyTo(headers);
                         applyRequestId(headers, caller);
+                        applySearchScope(headers, caller);
                     }
                 }).body(body).retrieve().body(JsonNode.class);
         } catch (HttpClientErrorException.Unauthorized e) {
@@ -228,6 +238,13 @@ public class GatewayMcpToolGateway implements McpToolGateway {
     private static void applyRequestId(HttpHeaders headers, CallerContext caller) {
         if (caller.requestId() != null && !caller.requestId().isBlank()) {
             headers.set(RequestIdFilter.HEADER, caller.requestId());
+        }
+    }
+
+    /** An open-access page (Discover) searches every study; every other page searches only the studies the researcher can access. */
+    private static void applySearchScope(HttpHeaders headers, CallerContext caller) {
+        if (GatewayUserResolver.ACCESS_TYPE_AUTHORIZED.equals(caller.accessType())) {
+            headers.set(SEARCH_SCOPE_HEADER, CONSENTED_SCOPE);
         }
     }
 

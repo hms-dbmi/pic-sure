@@ -13,36 +13,43 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Binds {@code picsure.mcp.*}. While the service is switched on, startup fails when the gateway URL, the service token, or the adapter base
- * URL is blank. Switched off, any of the three may be blank, because nothing uses them. On or off, startup fails when a gateway URL that is
- * set is not a bare origin (see {@link #requireGatewayUrl}), or an adapter base URL that is set is not a bare site URL (see
- * {@link Adapter#requireSiteUrl}). A rejected URL is named in the startup error with its user info replaced by {@value #REDACTED}.
+ * Binds {@code picsure.mcp.*}. While the service is switched on, startup fails when the gateway URL, the service token, the PSAMA URL, or
+ * the adapter base URL is blank. Switched off, any of the four may be blank, because nothing uses them. On or off, startup fails when a
+ * gateway or PSAMA URL that is set is not a bare origin (see {@link #requireGatewayUrl}), or an adapter base URL that is set is not a bare
+ * site URL (see {@link Adapter#requireSiteUrl}). A rejected URL is named in the startup error with its user info replaced by
+ * {@value #REDACTED}.
  *
  * @param enabled whether {@code /mcp} is served, from {@code MCP_ENABLED}; {@code false} when unset, so an install that never turned it on
  *        exposes nothing
  * @param gatewayUrl base URL of the PIC-SURE gateway every outbound call goes through, from {@code PICSURE_GATEWAY_URL}
  * @param serviceToken the credential sent as {@code X-PIC-SURE-MCP-TOKEN} on every loop-back call, from {@code MCP_SERVICE_TOKEN}
+ * @param psamaUrl base URL of PSAMA, from {@code PSAMA_URL}, asked only for the caller's own consents
  * @param adapter settings for the adapter code this service generates
  */
 @Validated
 @ConfigurationProperties("picsure.mcp")
-public record McpProperties(boolean enabled, String gatewayUrl, String serviceToken, @Valid @NotNull Adapter adapter) {
+public record McpProperties(boolean enabled, String gatewayUrl, String serviceToken, String psamaUrl, @Valid @NotNull Adapter adapter) {
 
     /** What a rejected URL's user info is replaced with in a startup error. */
     public static final String REDACTED = "<redacted>";
 
     private static final String GATEWAY_URL_PROPERTY = "picsure.mcp.gateway-url";
 
+    private static final String PSAMA_URL_PROPERTY = "picsure.mcp.psama-url";
+
     private static final String BASE_URL_PROPERTY = "picsure.mcp.adapter.base-url";
 
     /**
-     * Checks the gateway URL. A blank one is left to {@link #isGatewayUrlSetWhenEnabled}.
+     * Checks the gateway and PSAMA URLs. A blank one is left to {@link #isGatewayUrlSetWhenEnabled} or {@link #isPsamaUrlSetWhenEnabled}.
      *
-     * @throws IllegalArgumentException if a non-blank gateway URL is not a bare origin, which fails startup
+     * @throws IllegalArgumentException if a non-blank gateway or PSAMA URL is not a bare origin, which fails startup
      */
     public McpProperties {
         if (gatewayUrl != null && !gatewayUrl.isBlank()) {
             requireGatewayUrl(gatewayUrl);
+        }
+        if (psamaUrl != null && !psamaUrl.isBlank()) {
+            requireServiceOrigin(PSAMA_URL_PROPERTY, psamaUrl);
         }
     }
 
@@ -56,6 +63,12 @@ public record McpProperties(boolean enabled, String gatewayUrl, String serviceTo
     @AssertTrue(message = "picsure.mcp.service-token is required when picsure.mcp.enabled=true")
     public boolean isServiceTokenSetWhenEnabled() {
         return !enabled || isSet(serviceToken);
+    }
+
+    /** @return false, which fails startup, when the service is on with no PSAMA URL */
+    @AssertTrue(message = "picsure.mcp.psama-url is required when picsure.mcp.enabled=true")
+    public boolean isPsamaUrlSetWhenEnabled() {
+        return !enabled || isSet(psamaUrl);
     }
 
     /** @return false, which fails startup, when the service is on with no adapter base URL */
@@ -78,14 +91,18 @@ public record McpProperties(boolean enabled, String gatewayUrl, String serviceTo
      * @throws IllegalArgumentException naming the property and what is wrong with the value
      */
     static URI requireGatewayUrl(String gatewayUrl) {
-        URI uri = parse(GATEWAY_URL_PROPERTY, gatewayUrl);
+        return requireServiceOrigin(GATEWAY_URL_PROPERTY, gatewayUrl);
+    }
+
+    private static URI requireServiceOrigin(String property, String url) {
+        URI uri = parse(property, url);
         String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("https") && !scheme.equals("http")) {
-            throw invalid(GATEWAY_URL_PROPERTY, gatewayUrl, "it must use http or https");
+            throw invalid(property, url, "it must use http or https");
         }
-        requireBareOrigin(GATEWAY_URL_PROPERTY, gatewayUrl, uri);
+        requireBareOrigin(property, url, uri);
         if (!isRootPath(uri)) {
-            throw invalid(GATEWAY_URL_PROPERTY, gatewayUrl, "it must be the gateway origin alone, with no path");
+            throw invalid(property, url, "it must be the origin alone, with no path");
         }
         return uri;
     }
@@ -168,7 +185,8 @@ public record McpProperties(boolean enabled, String gatewayUrl, String serviceTo
      */
     @Override
     public String toString() {
-        return "McpProperties[enabled=" + enabled + ", gatewayUrl=" + gatewayUrl + ", serviceToken=<redacted>, adapter=" + adapter + "]";
+        return "McpProperties[enabled=" + enabled + ", gatewayUrl=" + gatewayUrl + ", serviceToken=<redacted>, psamaUrl=" + psamaUrl
+            + ", adapter=" + adapter + "]";
     }
 
     /**
