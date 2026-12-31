@@ -21,7 +21,7 @@ class CellLogTest {
     private static final OutputHashes HASHES = new OutputHashes("s", "f");
 
     private static LoggedCell cell(String id, CellOutcome outcome, String... replaces) {
-        return new LoggedCell(id, "code " + id, outcome, List.of(replaces), false, HASHES);
+        return new LoggedCell(id, "code " + id, outcome, List.of(replaces), false, HASHES, null);
     }
 
     private static List<String> keptIds(CellLog log) {

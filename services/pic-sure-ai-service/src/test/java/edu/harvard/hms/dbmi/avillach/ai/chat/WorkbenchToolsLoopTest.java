@@ -274,6 +274,7 @@ class WorkbenchToolsLoopTest {
 
         List<ConversationTurn> turns = harness.store.turns(new ConversationStore.Key(OWNER, "conv-1"));
         ConversationTurn.ToolOutput stored = turns.get(0).toolResults().get(0);
+        assertEquals("call-run_code", stored.callId());
         assertEquals("run_code", stored.toolName());
         assertTrue(stored.argumentsJson().contains("print(df.age.mean())"));
         assertEquals("succeeded (cell_id: cell-1)", stored.content());
@@ -698,6 +699,15 @@ class WorkbenchToolsLoopTest {
 
         assertTrue(harness.model.lastSystemPrompt.contains("Python 3.8"), harness.model.lastSystemPrompt);
         assertTrue(harness.model.lastSystemPrompt.contains("backslash inside an f-string"), harness.model.lastSystemPrompt);
+    }
+
+    @Test
+    void thePromptAsksForChartsToBeShownBecauseASavedOneNeverReachesTheResearcher() {
+        Harness harness = new Harness(5, doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.model.lastSystemPrompt.contains("plt.show()"), harness.model.lastSystemPrompt);
     }
 
     private static final String CLAIM = "I've run the code `x = 1`. The variable x now has the value 1.";

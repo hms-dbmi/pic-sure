@@ -83,6 +83,23 @@ A model must also be in the deployment's allowlist: an IAM role only permits the
 ids, and anything else should fail with a 403 (`... is not authorized to perform:
 bedrock:InvokeModel`), which surfaces from this service as `model_unavailable`.
 
+### Images
+
+`AI_WORKBENCH_GATE_INCLUDE_IMAGES` lets the model ask about charts and the pages of an attached paper. The pictures go to the same model as the
+chat, so switch it on only with one that takes images. With one that does not, each request fails, the log names the setting, and the turn goes
+on without the picture.
+
+Tried through Bedrock Converse in `us-east-1` on 2026-12-23, with one made-up scatter plot of three clusters:
+
+| Model | Takes images | The answer |
+| ----- | ------------ | ---------- |
+| `moonshotai.kimi-k2.5` | yes | Right |
+| `mistral.mistral-large-3-675b-instruct` | yes | Named the wrong cluster as the smallest |
+| `amazon.nova-pro-v1:0`, `qwen.qwen3-vl-235b-a22b` | not known | The account could not call them |
+
+One plot is not a benchmark. `zai.glm-5` takes text only. Any model can misread a picture, which is why the prompts tell it to check numbers
+with code.
+
 ### Telltale signs of a model that is not using its tools
 
 The final response is prose that describes searching ("Searching the data dictionary...") or lists

@@ -53,7 +53,7 @@ public record WorkbenchProperties(
     public record Gate(
         @DefaultValue("25") int tableRowLimit, @DefaultValue("5") int tableEdgeRows, @DefaultValue("100") int maxColumns,
         @DefaultValue("100") int maxCellChars, @DefaultValue("8000") int maxOutputChars, @DefaultValue("4000") int maxErrorChars,
-        @DefaultValue("10") int maxResults, @DefaultValue("2000000") int maxImageBytes, @DefaultValue("true") boolean includeImages
+        @DefaultValue("10") int maxResults, @DefaultValue("2000000") int maxImageBytes, @DefaultValue("false") boolean includeImages
     ) {
     }
 }

@@ -11,6 +11,7 @@ import edu.harvard.hms.dbmi.avillach.ai.workbench.PaperText;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A paper lives exactly as long as its conversation: the store has no timer of its own and follows the conversation store. */
@@ -92,6 +93,38 @@ class PaperStoreTest {
         conversations.append(ONE, new ConversationTurn("hello", "reply", List.of(), null));
 
         assertEquals("new", papers.find(ONE).orElseThrow().id());
+    }
+
+    private static Paper paper(String id, int pdfBytes) {
+        return new Paper(id, new PaperText(List.of("text of " + id)), new byte[pdfBytes]);
+    }
+
+    @Test
+    void pastTheTotalTheOldestPdfGoesAndItsTextStays() {
+        PaperStore small = new PaperStore(conversations, 100);
+        small.putIfAbsent(ONE, paper("p1", 60));
+        small.putIfAbsent(TWO, paper("p2", 40));
+        assertEquals(60, small.find(ONE).orElseThrow().pdf().length, "exactly at the limit");
+
+        small.putIfAbsent(THREE, paper("p3", 1));
+
+        assertNull(small.find(ONE).orElseThrow().pdf());
+        assertEquals(List.of("text of p1"), small.find(ONE).orElseThrow().text().pages());
+        assertEquals(40, small.find(TWO).orElseThrow().pdf().length);
+        assertEquals(1, small.find(THREE).orElseThrow().pdf().length);
+    }
+
+    @Test
+    void aDroppedPaperNoLongerCountsTowardsTheTotal() {
+        PaperStore small = new PaperStore(conversations, 100);
+        small.putIfAbsent(ONE, paper("p1", 60));
+        small.dropOwner("owner-a");
+        ConversationStore.Key other = new ConversationStore.Key("owner-b", "c1");
+        small.putIfAbsent(other, paper("p2", 60));
+
+        small.putIfAbsent(new ConversationStore.Key("owner-b", "c2"), paper("p3", 40));
+
+        assertEquals(60, small.find(other).orElseThrow().pdf().length);
     }
 
     @Test

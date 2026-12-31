@@ -231,28 +231,32 @@ class ModelViewGateTest {
         return new Result(ModelViewGate.PNG_MIME, JSON.getNodeFactory().textNode(Base64.getEncoder().encodeToString(png)), description);
     }
 
-    @Test
-    void figureReachesTheModelAsTheImageWithItsTitleAndAxisLabels() {
-        JsonNode figure = view(figure(PNG, "Mean age")).path("results").get(0);
+    private static final Limits IMAGES_ON = new Limits(25, 5, 100, 100, 8_000, 4_000, 10, 2_000_000, true);
 
-        assertEquals("figure", figure.path("kind").asText());
-        assertEquals("Mean age", figure.path("title").asText());
-        assertEquals("By sex", figure.path("axes").get(0).path("title").asText());
-        assertEquals("Age", figure.path("axes").get(0).path("xlabel").asText());
-        assertTrue(figure.path("axes").get(0).path("ylabel").isMissingNode());
-        assertEquals("image/png", figure.path("image").path("mime").asText());
-        assertEquals(Base64.getEncoder().encodeToString(PNG), figure.path("image").path("base64").asText());
+    @Test
+    void figureIsItsTitleAndAxisLabelsAndNeverTheImage() {
+        for (Limits limits : List.of(IMAGES_ON, Limits.defaults())) {
+            JsonNode figure = view(limits, figure(PNG, "Mean age")).path("results").get(0);
+
+            assertEquals("figure", figure.path("kind").asText());
+            assertEquals("Mean age", figure.path("title").asText());
+            assertEquals("By sex", figure.path("axes").get(0).path("title").asText());
+            assertEquals("Age", figure.path("axes").get(0).path("xlabel").asText());
+            assertTrue(figure.path("axes").get(0).path("ylabel").isMissingNode());
+            assertTrue(figure.path("image").isMissingNode());
+            assertFalse(figure.toString().contains(Base64.getEncoder().encodeToString(PNG)));
+        }
     }
 
     @Test
-    void figureIsLabelsOnlyWhenTheModelTakesNoImages() {
-        Limits limits = new Limits(25, 5, 100, 100, 8_000, 4_000, 10, 2_000_000, false);
-        JsonNode figure = view(limits, figure(PNG, "Mean age")).path("results").get(0);
-
-        assertEquals("Mean age", figure.path("title").asText());
-        assertTrue(figure.path("image").isMissingNode());
-        assertTrue(figure.path("image_note").isTextual());
-        assertFalse(figure.toString().contains(Base64.getEncoder().encodeToString(PNG)));
+    void theImageNoteNamesTheToolThatReadsChartsOnlyWhenImagesAreOn() {
+        assertEquals(
+            "call view_chart to ask what it shows", view(IMAGES_ON, figure(PNG, "T")).path("results").get(0).path("image_note").asText()
+        );
+        assertEquals(
+            "not sent: the model does not take images", view(figure(PNG, "T")).path("results").get(0).path("image_note").asText(),
+            "off by default"
+        );
     }
 
     @Test
@@ -263,7 +267,7 @@ class ModelViewGateTest {
         Result badBase64 = new Result(ModelViewGate.PNG_MIME, JSON.getNodeFactory().textNode("!!not base64!!"), null);
 
         for (Result bad : List.of(figure(notPng, "T"), figure(big, "T"), badBase64)) {
-            JsonNode figure = view(bad).path("results").get(0);
+            JsonNode figure = view(IMAGES_ON, bad).path("results").get(0);
             assertTrue(figure.path("image_note").asText().startsWith("withheld"), bad.toString().substring(0, 40));
         }
         assertEquals("T", view(figure(notPng, "T")).path("results").get(0).path("title").asText());

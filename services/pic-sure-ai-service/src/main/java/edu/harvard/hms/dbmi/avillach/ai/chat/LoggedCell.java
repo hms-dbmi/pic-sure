@@ -14,14 +14,17 @@ import edu.harvard.hms.dbmi.avillach.ai.workbench.OutputHashes;
  * @param replaces the ids of the cells this one supersedes
  * @param dropped whether the model dropped it
  * @param hashes hashes of the cell's output from its original run, for the replay to compare; may be null
+ * @param viewRef names what the browser is shown of the run, for view_chart to find its charts; may be null
  */
-public record LoggedCell(String cellId, String code, CellOutcome outcome, List<String> replaces, boolean dropped, OutputHashes hashes) {
+public record LoggedCell(
+    String cellId, String code, CellOutcome outcome, List<String> replaces, boolean dropped, OutputHashes hashes, String viewRef
+) {
 
     public LoggedCell {
         replaces = replaces == null ? List.of() : List.copyOf(replaces);
     }
 
     LoggedCell asDropped() {
-        return new LoggedCell(cellId, code, outcome, replaces, true, hashes);
+        return new LoggedCell(cellId, code, outcome, replaces, true, hashes, viewRef);
     }
 }

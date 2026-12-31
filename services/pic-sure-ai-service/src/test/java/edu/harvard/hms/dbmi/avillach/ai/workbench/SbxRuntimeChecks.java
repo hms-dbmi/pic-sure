@@ -138,7 +138,7 @@ public final class SbxRuntimeChecks {
             // The scratch helpers always run from the real image, so a bad sandbox image fails at the sandbox and not at the first load.
             return new SandboxRunner(
                 new ScratchStorage(runtime, IMAGE, SANDBOX_USER), runtime,
-                WorkbenchConfig.paperRuntime(RUNTIME, new PaperLimits(1_000_000, 50, 100_000, 5, Duration.ofSeconds(30))),
+                WorkbenchConfig.paperRuntime(RUNTIME, new PaperLimits(1_000_000, 50, 100_000, 5, Duration.ofSeconds(30)), 2_000_000),
                 SandboxLauncher.cli(RUNTIME), config, new ModelViewGate(ModelViewGate.Limits.defaults()), new InMemoryViewSink(20),
                 WorkbenchAudit.none()
             );
@@ -759,8 +759,8 @@ public final class SbxRuntimeChecks {
     }
 
     /**
-     * The parse script through the real {@code exec}, beside a loaded cohort: before it there is no session, after it the data is as it
-     * was.
+     * The paper scripts through the real {@code exec}, beside a loaded cohort: before them there is no session, after them the data is as
+     * it was.
      */
     private static void runnerPaper(Run run) throws Exception {
         PaperLimits limits = new PaperLimits(1_000_000, 50, 100_000, 5, Duration.ofSeconds(30));
@@ -781,6 +781,8 @@ public final class SbxRuntimeChecks {
             } catch (PaperException e) {
                 require(e.reason() == PaperException.Reason.NOT_PDF, "a file that is not a PDF was refused as " + e.reason());
             }
+            byte[] page = runner.renderPaperPage("owner", pdf("a page"), 1, limits);
+            require(page.length > 100 && page[1] == 'P', "the page drawn is " + page.length + " bytes");
 
             CellResult after = runner.run("owner", "conv", list, CELL, 2);
             require(shown(after).equals(shown(before)), "the folder changed: " + shown(before) + " became " + shown(after));

@@ -179,4 +179,12 @@ class WorkbenchConfigTest {
         }
         return String.valueOf(t.getMessage());
     }
+
+    @Test
+    void thePaperScriptsMayPrintTheLargestPageImageAndTheLongestText() {
+        PaperLimits limits = new PaperLimits(1_000_000, 50, 100_000, 5, Duration.ofSeconds(30));
+
+        assertTrue(WorkbenchConfig.paperStdoutBytes(limits, 2_000_000) > 2_000_000 * 4 / 3 + 1_000, "a 2 MB page as base64");
+        assertTrue(WorkbenchConfig.paperStdoutBytes(new PaperLimits(1, 1, 1_000_000, 1, Duration.ofSeconds(1)), 1) > 12_000_000);
+    }
 }

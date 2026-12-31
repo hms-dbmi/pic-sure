@@ -193,6 +193,18 @@
       "defaultValue": "60s"
     },
     {
+      "name": "picsure.ai.workbench.gate.include-images",
+      "type": "java.lang.Boolean",
+      "description": "Whether the model may ask what a chart or a page of an attached paper shows. Each picture goes to the model in a request of its own, so switch it on only with a model that takes images. Off, no picture leaves the service. Maps from the AI_WORKBENCH_GATE_INCLUDE_IMAGES environment variable.",
+      "defaultValue": false
+    },
+    {
+      "name": "picsure.ai.workbench.gate.max-image-bytes",
+      "type": "java.lang.Integer",
+      "description": "The largest PNG, in bytes, that the model may ask about. A larger chart is withheld, and a larger page of a paper is drawn smaller. Maps from the AI_WORKBENCH_GATE_MAX_IMAGE_BYTES environment variable.",
+      "defaultValue": 2000000
+    },
+    {
       "name": "picsure.ai.workbench.paper.max-tool-iterations",
       "type": "java.lang.Integer",
       "description": "Hard cap on tool-call round-trips for a message sent with a paper; never less than picsure.ai.max-tool-iterations. Maps from the AI_WORKBENCH_PAPER_MAX_TOOL_ITERATIONS environment variable.",

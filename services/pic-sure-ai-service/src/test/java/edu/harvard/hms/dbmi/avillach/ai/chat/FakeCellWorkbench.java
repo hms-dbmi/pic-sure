@@ -72,6 +72,20 @@ final class FakeCellWorkbench implements AnalysisWorkbench {
         );
     }
 
+    /** What renderPaperPage answers, and the pages it was asked for. */
+    byte[] page;
+    RuntimeException pageFailure;
+    final List<Integer> pagesDrawn = new ArrayList<>();
+
+    @Override
+    public byte[] renderPaperPage(String owner, byte[] pdf, int number, edu.harvard.hms.dbmi.avillach.ai.workbench.PaperLimits limits) {
+        if (pageFailure != null) {
+            throw pageFailure;
+        }
+        pagesDrawn.add(number);
+        return page;
+    }
+
     @Override
     public List<String> loadData(String owner, String name, java.io.InputStream content) {
         throw new UnsupportedOperationException();

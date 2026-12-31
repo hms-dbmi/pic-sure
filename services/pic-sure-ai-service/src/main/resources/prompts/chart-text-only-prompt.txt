@@ -1,0 +1,3 @@
+You cannot see charts: you know only the numbers your code printed.
+If the researcher wants a chart described, print summary numbers for it in the same run_code call, such as quantiles by group, and describe those.
+Every number and pattern you give about a chart must be in a printed result; if it was not printed, run code to print it or say you cannot see the chart.

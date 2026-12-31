@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,9 +27,9 @@ import edu.harvard.hms.dbmi.avillach.ai.model.ConversationEntry.UserEntry;
  */
 final class EarlierTurns {
 
-    /** Besides run_code: a load, so the model knows what is there, and an update, so it knows what it has told the researcher. */
-    private static final Set<String> KEPT_AS_CALLS = Set.of(WorkbenchTools.LOAD_COHORT, WorkbenchTools.UPDATE_USER);
     private static final String OUTPUT_NOT_KEPT = ". Its output is not kept; run code again to see any result.";
+
+    private static final Pattern NUMBERED_BY_FUNCTION = Pattern.compile("functions\\.[a-zA-Z0-9_-]+:\\d+");
 
     /** Most characters of earlier lookups shown again (about 25,000 tokens), the latest first, so cut-off turns in a row stay readable. */
     static final int MAX_REPLAYED_CHARS = 100_000;
@@ -52,8 +53,8 @@ final class EarlierTurns {
             List<ConversationEntry> results = new ArrayList<>();
             for (ToolOutput output : turn.toolResults()) {
                 boolean code = WorkbenchTools.RUN_CODE.equals(output.toolName());
-                if (code || KEPT_AS_CALLS.contains(output.toolName()) || lookups.contains(output)) {
-                    RequestedToolCall call = new RequestedToolCall("earlier-" + ++runs, output.toolName(), output.argumentsJson());
+                if (code || WorkbenchTools.KEPT_FOR_LATER_TURNS.contains(output.toolName()) || lookups.contains(output)) {
+                    RequestedToolCall call = new RequestedToolCall(replayedId(output, runs++), output.toolName(), output.argumentsJson());
                     calls.add(call);
                     results.add(new ToolResultEntry(call.id(), call.name(), code ? output.content() + OUTPUT_NOT_KEPT : output.content()));
                 }
@@ -65,6 +66,18 @@ final class EarlierTurns {
             entries.add(new AssistantToolCallEntry(turn.reply(), List.of()));
         }
         return entries;
+    }
+
+    /**
+     * The model's own id is not reused, because Kimi numbers its calls from 0 again each turn. But it copies the style of the ids it is
+     * shown, and Bedrock answers with no content at all when its id is not {@code functions.<tool>:<number>}. Claude refuses the dot and
+     * colon, so only a model that wrote such an id sees one.
+     *
+     * @param index how many calls are replayed before this one
+     */
+    private static String replayedId(ToolOutput output, int index) {
+        boolean numberedByFunction = output.callId() != null && NUMBERED_BY_FUNCTION.matcher(output.callId()).matches();
+        return numberedByFunction ? "functions." + output.toolName() + ":" + index : "earlier-" + (index + 1);
     }
 
     /**

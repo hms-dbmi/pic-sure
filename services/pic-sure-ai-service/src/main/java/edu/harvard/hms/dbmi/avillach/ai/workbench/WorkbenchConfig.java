@@ -59,18 +59,23 @@ class WorkbenchConfig {
         ScratchStorage scratch = new ScratchStorage(runtime, config.image(), config.helperUser());
         ModelViewGate gate = new ModelViewGate(limits(properties.gate()));
         SandboxRunner runner = new SandboxRunner(
-            scratch, runtime, paperRuntime(properties.runtime(), properties.paper().limits()), SandboxLauncher.cli(properties.runtime()),
-            config, gate, views, audit
+            scratch, runtime, paperRuntime(properties.runtime(), properties.paper().limits(), properties.gate().maxImageBytes()),
+            SandboxLauncher.cli(properties.runtime()), config, gate, views, audit
         );
         runner.startBackground(properties.reapInterval(), properties.sweepOnStart());
         return runner;
     }
 
-    /** The parse script's own limit fires first, so a slow paper is a refusal and not a failure. */
-    static RuntimeCommands paperRuntime(String binary, PaperLimits limits) {
+    /** The scripts' own limit fires first, so a slow paper is a refusal and not a failure. */
+    static RuntimeCommands paperRuntime(String binary, PaperLimits limits, int maxImageBytes) {
+        return RuntimeCommands.cli(binary, limits.parseTimeout().plusSeconds(5), paperStdoutBytes(limits, maxImageBytes));
+    }
+
+    /** @return the most a paper script may print: a paper's text, or one page as a base64 PNG */
+    static int paperStdoutBytes(PaperLimits limits, int maxImageBytes) {
         // The script prints ASCII, where one character outside the basic plane takes 12 bytes.
-        long stdout = Math.max(PAPER_STDOUT_BYTES, limits.maxTextChars() * 12L + FIGURE_LINE_HEADROOM);
-        return RuntimeCommands.cli(binary, limits.parseTimeout().plusSeconds(5), (int) Math.min(stdout, Integer.MAX_VALUE));
+        long stdout = Math.max(PAPER_STDOUT_BYTES, Math.max(limits.maxTextChars() * 12L, maxImageBytes * 4L / 3) + FIGURE_LINE_HEADROOM);
+        return (int) Math.min(stdout, Integer.MAX_VALUE);
     }
 
     static RunnerConfig runnerConfig(WorkbenchProperties p, Duration conversationIdle) {

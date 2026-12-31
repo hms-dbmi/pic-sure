@@ -33,8 +33,9 @@ import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * {@code POST /ai/workbench/paper}: reads a PDF in the caller's sandbox and keeps its text with the conversation, for the model to see from
- * the next message on. The body is the file itself, so all of the 10 MB the gateway lets through is usable. The file's name is never sent
- * here, and neither the file nor its text is logged. Exists only with the workbench on, like the chat endpoint.
+ * the next message on, and the file too when the model may ask about pictures of its pages. The body is the file itself, so all of the 10
+ * MB the gateway lets through is usable. The file's name is never sent here, and neither the file nor its text is logged. Exists only with
+ * the workbench on, like the chat endpoint.
  */
 @Tag(name = "AI workbench paper", description = "Attach a research paper to an analysis conversation")
 @RestController
@@ -119,14 +120,16 @@ public class WorkbenchPaperController {
                 HttpStatus.PAYLOAD_TOO_LARGE, "paper_too_large", "This PDF is over the " + megabytes(limits.maxBytes()) + " MB limit."
             );
         }
-        Paper paper = new Paper(UUID.randomUUID().toString(), read(owner, pdf));
+        PaperText text = read(owner, pdf);
+        // The file itself is kept only to draw its pages from.
+        Paper paper = new Paper(UUID.randomUUID().toString(), text, workbench.imagesOn() ? pdf : null);
         // Opening it reports the drops it causes or finds before it returns, so none of them can take the paper added after it.
         conversations.open(key);
         if (!papers.putIfAbsent(key, paper)) {
             throw alreadyAttached();
         }
         conversations.open(key); // registers it again if it was dropped in between, or nothing would ever drop the paper
-        return new PaperUpload(paper.id(), paper.text().pages().size());
+        return new PaperUpload(paper.id(), text.pages().size(), workbench.imagesOn());
     }
 
     private PaperText read(String owner, byte[] pdf) {

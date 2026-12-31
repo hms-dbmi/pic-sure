@@ -15,8 +15,9 @@ whatever starts the container, not by the image.
 | `bridge/bridge.py` | The bridge. Protocol in its docstring. |
 | `bridge/kernel_startup.py` | Runs in each kernel first: PNG, JSON tables and text only. |
 | `bridge/parse_pdf.py` | Turns a PDF into text by page. Run by the service, not by a kernel. |
+| `bridge/render_page.py` | Draws one page of a PDF as a PNG. Run by the service, not by a kernel. |
 | `scripts/build-image.sh` | Build, `save` to a tarball, print the image ID and tarball sha256. |
-| `tests/` | `test_bridge.py` (protocol, real kernel), `test_parse_pdf.py` (PDF script) and `test_image.py` (container). |
+| `tests/` | `test_bridge.py` (protocol, real kernel), `test_parse_pdf.py` and `test_render_page.py` (PDF scripts) and `test_image.py` (container). |
 
 ## Build and carry to a host with no internet
 
@@ -53,7 +54,7 @@ python3.12 -m venv .venv
 .venv/bin/pip install pytest  # separate: requirements.txt is hash-locked
 
 # 1. bridge and PDF tests (no container)
-.venv/bin/python -m pytest tests/test_bridge.py tests/test_parse_pdf.py
+.venv/bin/python -m pytest tests/test_bridge.py tests/test_parse_pdf.py tests/test_render_page.py
 
 # 2. build the image, then run everything against it
 docker build --tag pic-sure-sandbox:local .
@@ -141,6 +142,29 @@ It prints one JSON object on one line and exits 0, whatever the file holds:
 
 It writes nothing to disk. A PDF is untrusted, so the caller should check the
 shape and size of the output again.
+
+## Drawing a page of a PDF
+
+`render_page.py` draws one page, for a model that takes images to be asked about its
+figures. The service runs it the same way, only when images are switched on:
+
+```sh
+docker exec -i <container> /opt/venv/bin/python -I /opt/sandbox/render_page.py \
+  <page> <max_side_px> <timeout_seconds> <max_png_bytes> < paper.pdf
+```
+
+It prints `{"ok": true, "png": "<base64>"}` or `{"ok": false, "error": "<code>"}`, on
+one line, and exits 0. The longest side is `max_side_px`, or less when the PNG would be
+over `max_png_bytes`.
+
+| Code | Meaning |
+| ---- | ------- |
+| `no_such_page` | The page is not in the paper. Pages count from 1 |
+| `damaged` | It could not be drawn, or needed more than 512 MB of memory |
+| `timeout` | It took longer than `timeout_seconds` |
+
+The drawing runs in a child process, because the library (`pypdfium2`) is native: only
+killing it stops a slow page. It writes nothing to disk.
 
 ## Linting
 

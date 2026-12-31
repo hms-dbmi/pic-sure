@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -108,6 +109,15 @@ class WorkbenchPaperControllerTest {
             assertThat(kept.text()).isEqualTo(TEXT);
             assertThat(JsonPath.<String>read(body, "$.paperId")).isEqualTo(kept.id());
             assertThat(body).doesNotContain("CANARY");
+        }
+
+        @Test
+        void withImagesOffThePdfIsNotKeptAndTheAnswerSaysOnlyTheTextWasRead() throws Exception {
+            when(workbench.readPaper("user:user-a", PDF, LIMITS)).thenReturn(TEXT);
+
+            mockMvc.perform(asOwner("conv-1")).andExpect(status().isOk()).andExpect(jsonPath("$.figuresReadable").value(false));
+
+            assertThat(papers.find(KEY).orElseThrow().pdf()).isNull();
         }
 
         @Test
@@ -324,6 +334,32 @@ class WorkbenchPaperControllerTest {
 
     @Nested
     @WebMvcTest(WorkbenchPaperController.class)
+    @TestPropertySource(
+        properties = {"picsure.ai.enabled=true", "picsure.ai.workbench.enabled=true", "picsure.ai.workbench.gate.include-images=true"}
+    )
+    @Import({WebSecurityConfig.class, Config.class})
+    @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+    class ImagesOn {
+
+        @Autowired
+        MockMvc mockMvc;
+        @Autowired
+        AnalysisWorkbench workbench;
+        @Autowired
+        PaperStore papers;
+
+        @Test
+        void thePdfIsKeptAndTheAnswerSaysFiguresCanBeRead() throws Exception {
+            when(workbench.readPaper("user:user-a", PDF, LIMITS)).thenReturn(TEXT);
+
+            mockMvc.perform(asOwner("conv-1")).andExpect(status().isOk()).andExpect(jsonPath("$.figuresReadable").value(true));
+
+            assertThat(papers.find(KEY).orElseThrow().pdf()).isEqualTo(PDF);
+        }
+    }
+
+    @Nested
+    @WebMvcTest(WorkbenchPaperController.class)
     @TestPropertySource(properties = {"picsure.ai.workbench.enabled=true"})
     @Import({WebSecurityConfig.class, Config.class})
     class AssistantFlagUnset {
@@ -356,8 +392,14 @@ class WorkbenchPaperControllerTest {
         }
 
         @Bean
-        WorkbenchTools workbenchTools(AnalysisWorkbench workbench) {
-            return new WorkbenchTools(workbench, new com.fasterxml.jackson.databind.ObjectMapper(), 5, Duration.ofSeconds(30), 2);
+        WorkbenchTools workbenchTools(
+            AnalysisWorkbench workbench, @Value("${picsure.ai.workbench.gate.include-images:false}") boolean images
+        ) {
+            com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+            return new WorkbenchTools(
+                workbench, json, 5, Duration.ofSeconds(30), 2, new CellLogStore(Duration.ofHours(1), 10),
+                new ImageTools(null, null, json, LIMITS, images, 1_000)
+            );
         }
 
         @Bean

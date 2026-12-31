@@ -117,7 +117,7 @@ picsure:
         max-error-chars: ${AI_WORKBENCH_GATE_MAX_ERROR_CHARS:4000}
         max-results: ${AI_WORKBENCH_GATE_MAX_RESULTS:10}
         max-image-bytes: ${AI_WORKBENCH_GATE_MAX_IMAGE_BYTES:2000000}
-        include-images: ${AI_WORKBENCH_GATE_INCLUDE_IMAGES:true}
+        include-images: ${AI_WORKBENCH_GATE_INCLUDE_IMAGES:false}
     model:
       # aws-sdk (default): ConverseSdkModelClient, real AWS Bedrock Converse over SigV4/IAM.
       # http: ConverseHttpModelClient, the same Converse wire shape over a plain bearer token to a

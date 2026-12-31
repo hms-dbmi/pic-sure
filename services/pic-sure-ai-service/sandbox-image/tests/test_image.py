@@ -5,6 +5,7 @@
 Run on a machine with Docker or Podman, with the image loaded (scripts/build-image.sh).
 """
 
+import base64
 import json
 import re
 import subprocess
@@ -25,6 +26,7 @@ BANNED = ["curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "netcat", "telnet"
           "gcc", "cc", "c++", "g++", "clang", "make", "ld", "as", "rustc", "go",
           "apt", "apt-get", "dpkg", "pip", "pip3", "conda", "npm"]
 PARSE_PDF = ["/opt/sandbox/parse_pdf.py", "50", "100000", "5", "30"]
+RENDER_PAGE = ["/opt/sandbox/render_page.py", "1", "1568", "30", "2000000"]
 SECRET_NAME = re.compile(r"SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIAL|AWS_", re.I)
 
 
@@ -57,7 +59,7 @@ def test_root_is_read_only_and_only_tmp_and_the_session_folder_are_writable(volu
 
 def test_the_bridge_files_are_readable_but_not_writable_by_the_sandbox_user(volume):
     # The modes come from the build checkout unless the Dockerfile sets them; a build host with umask 027 once made them root-only.
-    for name in ("bridge.py", "kernel_startup.py", "parse_pdf.py"):
+    for name in ("bridge.py", "kernel_startup.py", "parse_pdf.py", "render_page.py"):
         assert sh(volume, f"cat /opt/sandbox/{name} > /dev/null").returncode == 0
         assert sh(volume, f"test ! -w /opt/sandbox/{name}").returncode == 0
 
@@ -121,6 +123,19 @@ def test_the_parse_script_reads_a_pdf_and_leaves_the_session_folder_alone(volume
     )
     assert json.loads(result.stdout) == {"ok": True, "pages": TWO_COLUMN_TEXT}
     assert "cohort.csv" in before
+    assert sh(volume, listing).stdout == before
+
+
+def test_the_page_script_draws_a_page_and_leaves_the_session_folder_alone(volume):
+    listing = "find /scratch -printf '%p %s %T@\\n' | sort"
+    before = sh(volume, listing).stdout
+    result = subprocess.run(
+        [RUNTIME, "run", "-i", *production_flags(volume), "--entrypoint", "/opt/venv/bin/python",
+         IMAGE, "-I", *RENDER_PAGE], input=TWO_COLUMN, capture_output=True, timeout=120,
+    )
+    answer = json.loads(result.stdout)
+    assert answer["ok"] is True, answer
+    assert base64.b64decode(answer["png"]).startswith(b"\x89PNG")
     assert sh(volume, listing).stdout == before
 
 

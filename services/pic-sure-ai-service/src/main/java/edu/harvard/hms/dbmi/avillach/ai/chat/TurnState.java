@@ -85,6 +85,8 @@ final class TurnState {
     boolean workbenchOffered;
     /** run_code calls made this turn, counted against the per-turn cap. */
     int codeRuns;
+    /** Pictures asked about this turn, charts and paper pages together, counted against the per-turn cap. */
+    int imageRequests;
     /** How the latest run_code cell ended, set by the workbench tools; null if it did not reach the workbench or the workbench failed. */
     CellOutcome cellOutcome;
     /** The browser's view reference for each run this turn, in order. References only, never view content. */

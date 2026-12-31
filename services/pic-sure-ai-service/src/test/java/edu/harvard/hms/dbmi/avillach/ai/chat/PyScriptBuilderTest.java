@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PyScriptBuilderTest {
 
     private static LoggedCell cell(String id, String code) {
-        return new LoggedCell(id, code, CellOutcome.SUCCEEDED, List.of(), false, new OutputHashes("CANARY-strict", "CANARY-fig"));
+        return new LoggedCell(id, code, CellOutcome.SUCCEEDED, List.of(), false, new OutputHashes("CANARY-strict", "CANARY-fig"), null);
     }
 
     private static Map<String, LoggedCell> byId(LoggedCell... cells) {
