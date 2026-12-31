@@ -31,6 +31,10 @@ final class ProposalRules {
             + "same proposal again and it will be accepted. If they only want to see which variables exist, send only search, set to the "
             + "search text that found them.";
 
+    /** Added to {@link #CONFIRM_SELECTION} when the workbench is offered. */
+    static final String LOAD_INSTEAD = " If they want an analysis and you have load_cohort, you can pass it these paths in select without "
+        + "changing their selection first.";
+
     private ProposalRules() {}
 
     /**
@@ -61,7 +65,7 @@ final class ProposalRules {
             proposal = keepingFilters(proposal, state);
             if (startsASelection(proposal, before) && !state.selectionConfirmAsked) {
                 state.selectionConfirmAsked = true;
-                return ToolResult.failure(CONFIRM_SELECTION);
+                return ToolResult.failure(state.workbenchOffered ? CONFIRM_SELECTION + LOAD_INSTEAD : CONFIRM_SELECTION);
             }
         }
         String selectNote = null;

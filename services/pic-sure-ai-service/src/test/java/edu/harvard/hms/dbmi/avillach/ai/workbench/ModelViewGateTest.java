@@ -170,6 +170,44 @@ class ModelViewGateTest {
         assertTrue(view(new Result(ModelViewGate.TABLE_MIME, null, null)).path("results").get(0).has("withheld"));
     }
 
+    // ---- printed rows ----
+
+    @Test
+    void printedRowsWithThePatientIdColumnAreWithheld() {
+        for (
+            String text : List.of(
+                "\n--- First 5 rows ---\n   patient_num  AGE\n0    771234   45\n1    771235   46\n", "patient_num,AGE\n771234,45\n",
+                "             AGE\npatient_num     \n771234        45\n", "|    |   patient_num |\n|  0 |  771234 |\n",
+                "[{'patient_num': 771234, 'AGE': 45}]", "{'patient_num': {0: 771234}}"
+            )
+        ) {
+            for (
+                SandboxMessage message : List.of(
+                    new Stream("stdout", text), new Stream("stderr", text),
+                    new Result(ModelViewGate.TEXT_MIME, JSON.getNodeFactory().textNode(text), null)
+                )
+            ) {
+                String view = view(message).toString();
+                assertFalse(view.contains("771234"), text);
+                assertTrue(view.contains(ModelViewGate.PATIENT_TEXT_WITHHELD), text);
+            }
+        }
+    }
+
+    @Test
+    void printedSummariesThatNameThePatientIdColumnAreKept() {
+        for (
+            String text : List.of(
+                "Index(['patient_num', 'AGE'], dtype='object')", "patient_num      int64\nAGE    float64\n",
+                "patient_num: 500 unique\nAGE: 70\n",
+                " #   Column       Non-Null Count  Dtype\n 0   patient_num  500 non-null    int64\n 1   AGE          480 non-null    int64\n",
+                "       patient_num   AGE\ncount  500.0  480.0\n25%  12.0  40.0\n", "AGE\n45    12\n46    9\n"
+            )
+        ) {
+            assertEquals(text, view(new Stream("stdout", text)).path("stdout").path("excerpt").asText());
+        }
+    }
+
     // ---- errors ----
 
     @Test

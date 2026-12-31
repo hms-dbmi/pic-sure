@@ -119,6 +119,19 @@ class WorkbenchToolsLoopTest {
     }
 
     @Test
+    void codeThatShowsRowsIsRefusedWithoutUsingARunAndTheModelCanCorrectIt() {
+        Harness harness = new Harness(
+            1, toolCallTurn("run_code", "{\"language\":\"python\",\"code\":\"print(df.head())\"}"), toolCallTurn("run_code", RUN),
+            doneTurn("ok")
+        );
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertEquals(List.of("print(df.age.mean())"), harness.workbench.runs);
+        assertTrue(harness.model.histories.toString().contains(WorkbenchTools.ROWS_REFUSED_RESULT));
+    }
+
+    @Test
     void unparseableArgumentsAreReportedAsInvalidJsonNotAsAWrongLanguage() {
         Harness harness = new Harness(5, toolCallTurn("run_code", "{\"language\":\"python\",\"code\":\"print(\"x\")\"}"), doneTurn("ok"));
 
@@ -505,6 +518,16 @@ class WorkbenchToolsLoopTest {
         assertTrue(harness.model.lastSystemPrompt.contains("self-contained"));
     }
 
+    @Test
+    void thePromptTellsTheModelNeverToPrintRows() {
+        Harness harness = new Harness(5, doneTurn("ok"));
+
+        harness.loop.handleWorkbench(REQUEST, CALLER);
+
+        assertTrue(harness.model.lastSystemPrompt.contains("Never print, display or return rows of the data"));
+        assertTrue(harness.model.lastSystemPrompt.contains("no head()"));
+    }
+
     private static ToolResultEntry lastToolResult(FakeModel model) {
         return lastToolResult(model, model.histories.size());
     }
@@ -802,6 +825,18 @@ class WorkbenchToolsLoopTest {
         Harness harness = new Harness(5, doneTurn(CLAIM));
 
         assertEquals(CLAIM, harness.loop.handle(REQUEST, CALLER).response());
+    }
+
+    @Test
+    void onlyTheWorkbenchIsToldItCanLoadVariablesWithoutSelectingThem() {
+        String selectOnly = "{\"query\":{\"addSelect\":[]}}";
+        Harness workbench = new Harness(5, toolCallTurn("propose_query", selectOnly), doneTurn("ok"));
+        workbench.loop.handleWorkbench(REQUEST, CALLER);
+        Harness plain = new Harness(5, toolCallTurn("propose_query", selectOnly), doneTurn("ok"));
+        plain.loop.handle(REQUEST, CALLER);
+
+        assertEquals(ProposalRules.CONFIRM_SELECTION + ProposalRules.LOAD_INSTEAD, lastToolResult(workbench.model).content());
+        assertEquals(ProposalRules.CONFIRM_SELECTION, lastToolResult(plain.model).content());
     }
 
     private static ModelTurnResult doneTurn(String text) {

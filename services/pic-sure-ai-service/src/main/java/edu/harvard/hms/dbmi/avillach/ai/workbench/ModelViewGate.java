@@ -23,8 +23,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * patient-id column, or one that is not the expected shape, is withheld whole.</li> <li>An error passes through unfiltered but
  * length-limited, as type, message and line.</li> <li>A figure is the title and axis labels the figure object reported, never its image.
  * {@code image_note} says how to ask what it shows, or why that is not possible.</li> <li>Output text (stdout, stderr and text results) is
- * a line count and a truncated excerpt. No other byte of it is kept.</li> <li>Anything else, a message type or a result type, is
- * withheld.</li> </ul>
+ * a line count and a truncated excerpt. No other byte of it is kept. Text that shows rows under the patient-id column's name is withheld
+ * whole; ids printed without that name are not recognised.</li> <li>Anything else, a message type or a result type, is withheld.</li> </ul>
  *
  * <p>The result holds the gated content only. The {@code untrusted_sandbox_output} envelope is applied by the tool layer.
  */
@@ -38,10 +38,17 @@ public final class ModelViewGate {
     static final String PATIENT_TABLE_WITHHELD = "This table was withheld: it has the patient-id column, so it is patient-level data. "
         + "Do not ask for individual patients' rows; compute aggregates (counts, means, distributions) instead.";
 
+    static final String PATIENT_TEXT_WITHHELD =
+        "This output was withheld: it shows rows with the patient-id column, so it is patient-level "
+            + "data. Do not print individual patients' rows; print aggregates (counts, means, distributions) instead.";
+
     private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
     private static final Pattern ANSI = Pattern.compile("\u001B\\[[0-9;?]*[ -/]*[@-~]");
     private static final Pattern CELL_LINE = Pattern.compile("Cell In\\[\\d+\\], line (\\d+)");
     private static final Pattern STRIPPED_FOR_COMPARISON = Pattern.compile("[^\\p{L}\\p{N}]|\\p{Lm}");
+    /** A printed row: it starts with a whole number, the row's index or a patient id. {@code 25%}, as describe() prints, is not one. */
+    private static final Pattern PRINTED_ROW = Pattern.compile("[\\s|]*\\d+(?:[\\s|,;].*)?");
+    private static final Pattern QUOTED_NAME_AND_VALUE = Pattern.compile("['\"]([^'\"\\n]{1,200})['\"]\\s*:\\s*[\\[{]?\\s*['\"]?\\d");
     private static final Pattern ANY_LINE = Pattern.compile("line (\\d+)");
 
     /**
@@ -134,7 +141,7 @@ public final class ModelViewGate {
                 case SandboxMessage.Result result -> {
                     resultsSeen++;
                     if (results.size() < limits.maxResults()) {
-                        results.add(result(result, isPatientId));
+                        results.add(result(result, patientId, isPatientId));
                     }
                 }
                 case SandboxMessage.Error error -> {
@@ -154,10 +161,10 @@ public final class ModelViewGate {
             case TIMED_OUT -> "timeout";
         });
         if (stdout.any()) {
-            view.set("stdout", stdout.toJson());
+            view.set("stdout", text(stdout, patientId));
         }
         if (stderr.any()) {
-            view.set("stderr", stderr.toJson());
+            view.set("stderr", text(stderr, patientId));
         }
         if (!results.isEmpty()) {
             view.set("results", results);
@@ -178,7 +185,7 @@ public final class ModelViewGate {
         return new ModelView(view);
     }
 
-    private ObjectNode result(SandboxMessage.Result result, Predicate<String> isPatientId) {
+    private ObjectNode result(SandboxMessage.Result result, String patientId, Predicate<String> isPatientId) {
         String mime = result.mime();
         if (TABLE_MIME.equals(mime)) {
             return table(result.body(), isPatientId);
@@ -189,11 +196,45 @@ public final class ModelViewGate {
         if (TEXT_MIME.equals(mime) && result.body() != null && result.body().isTextual()) {
             TextExcerpt text = new TextExcerpt(limits.maxOutputChars());
             text.add(result.body().textValue());
-            ObjectNode out = text.toJson();
+            ObjectNode out = text(text, patientId);
             out.put("kind", "text");
             return out;
         }
         return withheld("result", "A result of a type that is not shown was withheld.");
+    }
+
+    // ---- text ----
+
+    private static ObjectNode text(TextExcerpt text, String patientId) {
+        ObjectNode out = text.toJson();
+        if (showsPatientRows(out.path("excerpt").textValue(), patientId)) {
+            out.remove(List.of("excerpt", "dropped_chars"));
+            out.put("withheld", PATIENT_TEXT_WITHHELD);
+        }
+        return out;
+    }
+
+    /**
+     * Whether the text has the patient-id column's name in a line with a printed row right under it, as a printed data frame does, or as a
+     * quoted name with a number after it, as a printed dictionary does.
+     */
+    private static boolean showsPatientRows(String excerpt, String patientId) {
+        Matcher quoted = QUOTED_NAME_AND_VALUE.matcher(excerpt);
+        while (quoted.find()) {
+            if (patientId.equals(normalize(quoted.group(1)))) {
+                return true;
+            }
+        }
+        String above = "";
+        for (String line : excerpt.split("\\R")) {
+            boolean row = PRINTED_ROW.matcher(line).matches();
+            // A line that is itself a row is not a heading: df.info() lists the column's name in numbered lines.
+            if (row && normalize(above).contains(patientId)) {
+                return true;
+            }
+            above = row ? "" : line;
+        }
+        return false;
     }
 
     // ---- tables ----
