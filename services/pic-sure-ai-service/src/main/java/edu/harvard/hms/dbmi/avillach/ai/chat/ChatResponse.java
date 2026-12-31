@@ -55,7 +55,7 @@ public record ChatResponse(
         description = "Workbench turns only: each cell of code the turn ran, in run order, with the model's own code and how it ended. "
             + "Absent outside the workbench or when the turn ran no code."
     ) List<CellEntry> cells
-) {
+) implements TurnAnswer {
 
     public ChatResponse(
         String response, JsonNode query, List<FacetSelection> facets, String search, String notice, List<String> views,

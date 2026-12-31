@@ -5,12 +5,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
 import com.github.benmanes.caffeine.cache.Ticker;
 
 import edu.harvard.hms.dbmi.avillach.commons.error.PicsureException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,7 +48,7 @@ class TurnGateTest {
     void aReplyIsNotFetchableThroughTheOtherEndpoint() {
         workbench.run(REQUEST, CALLER, (request, caller) -> ChatResponse.textOnly("workbench"));
 
-        assertEquals(HttpStatus.OK, workbench.result("req-1", CALLER).getStatusCode());
+        assertEquals(HttpStatus.OK, workbench.resultWithProgress("req-1", CALLER).getStatusCode());
         PicsureException missing = assertThrows(PicsureException.class, () -> chat.result("req-1", CALLER));
         assertEquals(HttpStatus.NOT_FOUND, missing.getStatus());
     }
@@ -63,5 +65,38 @@ class TurnGateTest {
 
         assertEquals(HttpStatus.CONFLICT, refused.getStatus());
         assertTrue(refused.getMessage().contains("other chat endpoint"), refused.getMessage());
+    }
+
+    @Test
+    void aRunningWorkbenchTurnAnswers202WithItsProgress() {
+        ChatResponse reply = workbench.runWithProgress(REQUEST, CALLER, (request, caller, progress) -> {
+            assertRunningWithoutBody(workbench.resultWithProgress("req-1", CALLER));
+
+            progress.cellStarted("df.shape");
+            progress.update("Loading the cohort");
+
+            ResponseEntity<?> running = workbench.resultWithProgress("req-1", CALLER);
+            assertEquals(HttpStatus.ACCEPTED, running.getStatusCode());
+            assertEquals(progress.snapshot(), running.getBody());
+            return ChatResponse.textOnly("done");
+        });
+
+        ResponseEntity<?> finished = workbench.resultWithProgress("req-1", CALLER);
+        assertEquals(HttpStatus.OK, finished.getStatusCode());
+        assertEquals(reply, finished.getBody());
+    }
+
+    @Test
+    void aRunningPlainChatTurnNeverSendsProgress() {
+        chat.runWithProgress(REQUEST, CALLER, (request, caller, progress) -> {
+            progress.update("not for plain chat");
+            assertRunningWithoutBody(chat.result("req-1", CALLER));
+            return ChatResponse.textOnly("done");
+        });
+    }
+
+    private static void assertRunningWithoutBody(ResponseEntity<?> answer) {
+        assertEquals(HttpStatus.ACCEPTED, answer.getStatusCode());
+        assertNull(answer.getBody());
     }
 }

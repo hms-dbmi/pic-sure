@@ -19,8 +19,9 @@ public interface TurnResultStore {
     /**
      * @param response the turn's response, or null while it is still running
      * @param fingerprint {@link RequestFingerprint#of} of the request that claimed the turn
+     * @param progress what the turn has done so far, or null once it has finished
      */
-    record TurnResult(ChatResponse response, String fingerprint) {
+    record TurnResult(ChatResponse response, String fingerprint, TurnProgress progress) {
 
         boolean running() {
             return response == null;
@@ -30,8 +31,12 @@ public interface TurnResultStore {
     /** What {@link #claim} found. */
     sealed interface Claim {
 
-        /** Nothing was stored: the caller runs the turn, and must then {@link #complete} or {@link #release} it. */
-        record Granted() implements Claim {
+        /**
+         * Nothing was stored: the caller runs the turn, and must then {@link #complete} or {@link #release} it.
+         *
+         * @param progress where the turn records what it has done; {@link #find} returns it while the turn runs
+         */
+        record Granted(TurnProgress progress) implements Claim {
         }
 
         /** The {@code requestId} already has a turn, running or finished. */

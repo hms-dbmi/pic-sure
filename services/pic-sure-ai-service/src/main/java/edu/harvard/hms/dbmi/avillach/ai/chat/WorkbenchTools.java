@@ -510,11 +510,14 @@ class WorkbenchTools {
         }
         state.codeRuns++;
         lastUse.put(owner, sequence.incrementAndGet());
+        int started = state.progress.cellStarted(code);
         try {
             CellResult result = workbench.run(owner, state.conversationId, code, cellTimeout, maxKernelsPerOwner);
             cellLog.append(new LoggedCell(result.cellId(), code, result.outcome(), replaces, false, result.hashes()));
             state.cellOutcome = result.outcome();
-            state.cells.add(new CellEntry(result.cellId(), "python", code, result.outcome(), result.viewRef()));
+            CellEntry cell = new CellEntry(result.cellId(), "python", code, result.outcome(), result.viewRef());
+            state.cells.add(cell);
+            state.progress.cellFinished(started, cell);
             if (result.viewRef() != null) {
                 state.viewRefs.add(result.viewRef());
             }
@@ -523,9 +526,11 @@ class WorkbenchTools {
             envelope.set(ENVELOPE, result.model().content());
             return ToolResult.success(envelope.toString());
         } catch (WorkbenchException e) {
+            state.progress.cellFailed(started);
             log.warn("Workbench run failed: {}", ErrorSummary.of(e));
             return ToolResult.failure(e.getMessage());
         } catch (RuntimeException e) {
+            state.progress.cellFailed(started);
             log.warn("Workbench run failed unexpectedly: {}", ErrorSummary.of(e));
             return ToolResult.failure(UNAVAILABLE_RESULT);
         }

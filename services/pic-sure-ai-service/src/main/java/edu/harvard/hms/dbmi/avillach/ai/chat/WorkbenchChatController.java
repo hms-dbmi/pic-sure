@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import edu.harvard.dbmi.avillach.logging.AuditEvent;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -50,18 +52,26 @@ public class WorkbenchChatController {
     @PreAuthorize("hasAuthority('ASSISTED_SEARCH')")
     @PostMapping("/workbench/chat")
     public ChatResponse chat(@Valid @RequestBody ChatRequest request, CallerContext caller) {
-        return gate.run(request, caller, orchestrator::handleWorkbench);
+        return gate.runWithProgress(request, caller, orchestrator::handleWorkbench);
     }
 
     @Operation(summary = "Fetch the reply to a workbench message sent earlier")
-    @ApiResponse(responseCode = "200", description = "The reply, as the original request would have returned it")
-    @ApiResponse(responseCode = "202", description = "The message is still being answered; try again shortly")
+    @ApiResponse(
+        responseCode = "200", description = "The reply, as the original request would have returned it",
+        content = @Content(schema = @Schema(implementation = ChatResponse.class))
+    )
+    @ApiResponse(
+        responseCode = "202",
+        description = "The message is still being answered; try again shortly. The body lists the cells started so far, each running or done, "
+            + "and the assistant's updates. There is no body until there is one of either.",
+        content = @Content(schema = @Schema(implementation = TurnProgress.View.class))
+    )
     @ApiResponse(responseCode = "403", description = "The caller lacks the assisted-search privilege")
     @ApiResponse(responseCode = "404", description = "No reply is stored: the message never arrived, failed, or its reply has expired")
     @AuditEvent(type = "SEARCH", action = "ai.workbench.chat.result")
     @PreAuthorize("hasAuthority('ASSISTED_SEARCH')")
     @GetMapping("/workbench/chat/{requestId}")
-    public ResponseEntity<ChatResponse> result(@PathVariable String requestId, CallerContext caller) {
-        return gate.result(requestId, caller);
+    public ResponseEntity<TurnAnswer> result(@PathVariable String requestId, CallerContext caller) {
+        return gate.resultWithProgress(requestId, caller);
     }
 }

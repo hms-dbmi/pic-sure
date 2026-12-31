@@ -221,18 +221,18 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
 
     @Override
     public ChatResponse handle(ChatRequest request, CallerContext caller) {
-        return handle(request, caller, false);
+        return handle(request, caller, false, new TurnProgress());
     }
 
     @Override
-    public ChatResponse handleWorkbench(ChatRequest request, CallerContext caller) {
+    public ChatResponse handleWorkbench(ChatRequest request, CallerContext caller, TurnProgress progress) {
         if (workbenchTools == null) {
             throw new IllegalStateException("The workbench is switched off");
         }
-        return handle(request, caller, true);
+        return handle(request, caller, true, progress);
     }
 
-    private ChatResponse handle(ChatRequest request, CallerContext caller, boolean workbench) {
+    private ChatResponse handle(ChatRequest request, CallerContext caller, boolean workbench, TurnProgress progress) {
         MDC.put("conversationId", request.conversationId());
         MDC.put("chatRequestId", request.requestId());
         TurnStats stats = new TurnStats();
@@ -253,7 +253,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
             }
             // An open-access page narrows the tools and prompt only; the conversation stays keyed by who the caller really is.
             CallerContext effective = request.openAccessRequested() ? caller.asOpenAccess() : caller;
-            return handleTurn(request, caller.owner(), effective, stats, currentQuery, workbench);
+            return handleTurn(request, caller.owner(), effective, stats, currentQuery, workbench, progress);
         } catch (PicsureException e) {
             resetKernelAfterFailedTurn(caller.owner(), request.conversationId(), stats);
             logFailedTurn(caller, stats, e.getStatus(), e.getErrorType(), e.getCause() == null ? e : e.getCause());
@@ -318,7 +318,8 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
     }
 
     private ChatResponse handleTurn(
-        ChatRequest request, String owner, CallerContext caller, TurnStats stats, ProposeQueryInput currentQuery, boolean workbench
+        ChatRequest request, String owner, CallerContext caller, TurnStats stats, ProposeQueryInput currentQuery, boolean workbench,
+        TurnProgress progress
     ) {
         List<ToolDefinition> tools = new ArrayList<>(listTools(caller).stream().filter(tool -> !isExcluded(tool.name(), caller)).toList());
         String systemPrompt = isAuthorized(caller) ? AUTHORIZED_PROMPT : OPEN_PROMPT;
@@ -339,6 +340,7 @@ class ToolUseLoopService implements ChatOrchestrator, WorkbenchOrchestrator {
         history.add(new UserEntry(message));
         TurnState state = new TurnState(currentQuery);
         state.workbenchOffered = workbench;
+        state.progress = progress;
         state.owner = owner;
         state.conversationId = request.conversationId();
         state.removedByHand = EarlierTurns.removedPathsByHand(earlier, currentQuery, maxFilters);

@@ -102,6 +102,12 @@ test-run logs: the two services are developed in the same tree and have drifted 
 A request that asks for open access is refused with 403. So is, with 400, a `conversationId` that is not 1 to 128 letters, digits, `.`,
 `:`, `_` or `-`, because it names a kernel in the sandbox.
 
+While a turn is still running, `GET /ai/workbench/chat/{requestId}` answers 202 with what it has done so far, so the browser can poll it:
+`{"cells": [{cellId?, language, code, status, outcome?, viewRef?}], "updates": [{text}]}`, both in order. `status` is `running` or
+`done`; `cellId`, `outcome` and `viewRef` come only once a cell is `done`, because the sandbox names a cell when it ends. A cell the
+sandbox could not run is taken out again. An entry never holds output, error text or view content. A turn with no cells and no updates
+answers a 202 with no body, as plain chat always does. Nothing sends updates yet.
+
 `GET /ai/workbench/view/{viewRef}` returns what one cell produced, for the reference a reply's `cells[].viewRef` / `views[]` carries:
 `{"items": [...]}` in the order produced. Each item is one of `text` (`stream?`, `text`), `table` (`columns[{name,dtype}]`, `rows`,
 `totalRows`, `truncated`), `figure` (`png` base64, `alt?`), `error` (`ename`, `evalue`, `traceback[]`) or `withheld` (`type`,

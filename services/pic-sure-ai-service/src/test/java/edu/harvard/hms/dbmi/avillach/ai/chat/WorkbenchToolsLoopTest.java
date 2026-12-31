@@ -569,6 +569,53 @@ class WorkbenchToolsLoopTest {
         assertNull(JSON.readTree(JSON.writeValueAsString(ChatResponse.textOnly("hi"))).get("cells"));
     }
 
+    @Test
+    void aCellIsListedAsRunningBeforeTheWorkbenchReturns() {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("done"));
+        TurnProgress progress = new TurnProgress();
+        List<TurnProgress.View> duringRun = new ArrayList<>();
+        harness.workbench.onRun = () -> duringRun.add(progress.snapshot());
+
+        harness.loop.handleWorkbench(REQUEST, CALLER, progress);
+
+        assertEquals(
+            List.of(new ProgressCell(null, "python", "print(df.age.mean())", "running", null, null)), duringRun.getFirst().cells()
+        );
+        assertEquals(
+            List.of(new ProgressCell("cell-1", "python", "print(df.age.mean())", "done", CellOutcome.SUCCEEDED, "view-1")),
+            progress.snapshot().cells()
+        );
+    }
+
+    @Test
+    void aProgressEntryHoldsNoOutput() throws Exception {
+        Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("done"));
+        harness.workbench.nextView = JSON.createObjectNode().put("stdout", CANARY);
+        TurnProgress progress = new TurnProgress();
+
+        harness.loop.handleWorkbench(REQUEST, CALLER, progress);
+
+        String sent = JSON.writeValueAsString(progress.snapshot());
+        assertTrue(sent.contains("print(df.age.mean())"), sent);
+        assertFalse(sent.contains(CANARY), sent);
+    }
+
+    @Test
+    void aCellTheWorkbenchFailedToRunLeavesNoProgressEntryAndNoErrorText() {
+        for (RuntimeException failure : List.of(new WorkbenchException("sandbox down"), new IllegalStateException("socket refused"))) {
+            Harness harness = new Harness(5, toolCallTurn("run_code", RUN), doneTurn("done"));
+            harness.workbench.failure = failure;
+            TurnProgress progress = new TurnProgress();
+            List<TurnProgress.View> duringRun = new ArrayList<>();
+            harness.workbench.onRun = () -> duringRun.add(progress.snapshot());
+
+            harness.loop.handleWorkbench(REQUEST, CALLER, progress);
+
+            assertEquals(1, duringRun.getFirst().cells().size());
+            assertTrue(progress.snapshot().cells().isEmpty());
+        }
+    }
+
     private static String fieldNames(CellEntry entry) {
         List<String> names = new ArrayList<>();
         JSON.valueToTree(entry).fieldNames().forEachRemaining(names::add);
@@ -793,12 +840,16 @@ class WorkbenchToolsLoopTest {
         CellOutcome nextOutcome = CellOutcome.SUCCEEDED;
         Duration lastTimeout;
         RuntimeException failure;
+        /** Called when a run reaches the workbench, before it returns or fails. */
+        Runnable onRun = () -> {
+        };
         DataSchema schema = new DataSchema(List.of());
         JsonNode nextView = JSON.createObjectNode().put("stdout", "mean 54");
         private int cells;
 
         @Override
         public CellResult run(String owner, String conversationId, String code, Duration timeout, int maxKernelsPerOwner) {
+            onRun.run();
             if (failure != null) {
                 throw failure;
             }

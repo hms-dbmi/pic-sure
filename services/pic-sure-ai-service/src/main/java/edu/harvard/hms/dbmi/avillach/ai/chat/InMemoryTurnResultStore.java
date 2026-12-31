@@ -140,7 +140,7 @@ class InMemoryTurnResultStore implements TurnResultStore {
         if (done != null) {
             return new Claim.Existing(done);
         }
-        TurnResult mine = new TurnResult(null, fingerprint);
+        TurnResult mine = new TurnResult(null, fingerprint, new TurnProgress());
         TurnResult earlier = inFlight.asMap().putIfAbsent(key, mine);
         if (earlier != null) {
             return new Claim.Existing(earlier);
@@ -156,12 +156,12 @@ class InMemoryTurnResultStore implements TurnResultStore {
             inFlight.asMap().remove(key, mine);
             return new Claim.Duplicate(other);
         }
-        return new Claim.Granted();
+        return new Claim.Granted(mine.progress());
     }
 
     @Override
     public void complete(Key key, String fingerprint, ChatResponse response) {
-        store(key, new TurnResult(response, fingerprint));
+        store(key, new TurnResult(response, fingerprint, null));
         inFlight.asMap().remove(key);
         running.asMap().remove(new Key(key.owner(), fingerprint), key.requestId());
     }
