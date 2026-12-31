@@ -14,12 +14,13 @@ Nothing here approves or merges a PR. The workflows only set a label and publish
 | `workflows/risk-classifier.yml` | Job **Risk classifier**: label and the **`Review policy`** check run |
 | `workflows/review-trigger.yml` | A no-op that fires when a review is submitted/dismissed, so `Review policy` is recomputed (via `workflow_run`, which runs trusted code) |
 | `workflows/quality-gates.yml` | Job **Duplication delta**, for every PR |
+| `workflows/sandbox-image.yml` | Builds the workbench sandbox image and runs its Python tests. Path-filtered, so it is **not** a required check (a required check that does not run on other PRs blocks them). Everything under `services/pic-sure-ai-service/sandbox-image/` is `risk:needs-review`: Python is outside **Diff coverage** and **Duplication delta**, so no check stands in for a reviewer |
 | `workflows/github-actions-test.yml` | **Full reactor** also produces JaCoCo reports and uploads them with the surefire XML; **Diff coverage** and **Surefire report** read that artifact, so the suite runs once |
 | `risk/policy.json` | All tunable rules: categories, limits, red-flag patterns, trusted bots |
 | `scripts/risk/*.mjs` | Dependency-free Node scripts; `risk.test.mjs` holds the unit tests (`node --test .github/scripts/risk/risk.test.mjs`) |
 | `scripts/risk/package.json` | Pins jscpd for **Duplication delta**. The scripts themselves need no install. |
 | `CODEOWNERS` | Sensitive paths that need a named owner (replace the placeholder teams) |
-| `dependabot.yml` | Weekly Maven, GitHub Actions and jscpd update PRs |
+| `dependabot.yml` | Weekly Maven, GitHub Actions, jscpd, and sandbox-image (pip and base image) update PRs |
 
 ### Why `review-trigger.yml` is a separate file
 

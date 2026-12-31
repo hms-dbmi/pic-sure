@@ -1,0 +1,5 @@
+# Extra pins for running the tests natively on macOS only. ipykernel imports appnope on
+# darwin, and requirements.txt is locked on Linux, so it is not there. Not used by the image.
+appnope==1.0.0 \
+    --hash=sha256:6fe0c04218aab65c54c4ff81638cdbf848d89f5653b74d68638a137f200dd16e \
+    --hash=sha256:685db59cb6043c3c2e528adc0b3bce3a5f8d09bcf7492c6ea650d1b7421f3c49
